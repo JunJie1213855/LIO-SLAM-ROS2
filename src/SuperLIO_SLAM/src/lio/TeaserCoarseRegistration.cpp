@@ -1,4 +1,4 @@
-#include "loop/SubmapRegistration.hpp"
+#include "lio/Registration.h"
 
 #include <algorithm>
 #include <chrono>

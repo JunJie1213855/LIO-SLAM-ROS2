@@ -55,7 +55,6 @@ namespace LI2Sup
     void Observe();
     virtual void UpdateMap();
     virtual void Output();
-    void PublishKeyframe();
     void caceData();
     void ProcessCaceMap();
     void PublishObservationDiagnostics(const BASIC::SE3 &prior_pose);
@@ -108,17 +107,6 @@ namespace LI2Sup
     std::vector<std::pair<BASIC::M6, BASIC::V6>> H_R_;
     std::vector<std::array<double, 4>> abcd_vec_;
     int pcd_index_ = -1;
-
-    bool keyframe_enabled_ = true;
-    bool have_keyframe_ = false;
-    double keyframe_distance_ = 1.5;
-    double keyframe_angle_rad_ = 10.0 * 3.14159265358979323846 / 180.0;
-    double keyframe_max_interval_ = 3.0;
-    double keyframe_voxel_leaf_ = 0.5;
-    int keyframe_min_points_ = 100;
-    uint32_t next_keyframe_id_ = 0;
-    double last_keyframe_time_ = 0.0;
-    BASIC::SE3 last_keyframe_pose_;
 
     Timer time_record_;
   };

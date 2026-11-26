@@ -2,13 +2,14 @@
 <package format="3">
   <name>super_lio_slam</name>
   <version>2.0.0</version>
-  <description>Super-LIO with Scan Context loop detection, submap GICP, iSAM2 optimization, and reference-map relocation.</description>
+  <description>Super-LIO frontend mapping/localization and reference-map relocation. Loop optimization is provided by the separate rpgo package.</description>
   <maintainer email="lswang@mail.ecust.edu.cn">LS.Wang</maintainer>
   <license>GPLv3</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
 
+  <depend>rpgo</depend>
   <depend>rclcpp</depend>
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>

@@ -1,5 +1,5 @@
 // Offline reproduction of the production coarseRegister() path; no ROS/DDS.
-#include "loop/SubmapRegistration.hpp"
+#include "lio/Registration.h"
 #include <pcl/common/transforms.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>

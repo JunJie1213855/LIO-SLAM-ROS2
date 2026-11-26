@@ -17,7 +17,7 @@ using namespace BASIC;
 namespace LI2Sup
 {
   // LIO 阅读顺序：process -> 初始化状态机 -> stateProcess。
-  // 正常帧依次执行 IMU 传播/去畸变、降采样、点到面迭代更新、地图插入和关键帧发布。
+  // 正常帧依次执行 IMU 传播/去畸变、降采样、点到面迭代更新、地图插入和输出。
   // 本文件中的 world 表示前端参考系；回环后端另用 map 保存优化结果，不回写前端 ESKF。
 
   // 用地图中 4/5 个近邻拟合 n^T p + d = 0，归一化后残差的单位为米。
@@ -118,20 +118,6 @@ namespace LI2Sup
         "/lio/observation/points", rclcpp::SensorDataQoS());
     observation_metrics_pub_ = data_wrapper_->create_publisher<std_msgs::msg::Float64MultiArray>(
         "/lio/observation/metrics", rclcpp::SensorDataQoS());
-
-    keyframe_enabled_ = data_wrapper_->declare_parameter<bool>(
-        "slam.keyframe.enable", true);
-    keyframe_distance_ = std::max(0.0, data_wrapper_->declare_parameter<double>(
-                                           "slam.keyframe.distance", 1.5));
-    const double angle_deg = std::max(0.0, data_wrapper_->declare_parameter<double>(
-                                               "slam.keyframe.angle_deg", 10.0));
-    keyframe_angle_rad_ = angle_deg * M_PI / 180.0;
-    keyframe_max_interval_ = std::max(0.0, data_wrapper_->declare_parameter<double>(
-                                               "slam.keyframe.max_interval", 3.0));
-    keyframe_min_points_ = std::max<int>(1, data_wrapper_->declare_parameter<int>(
-                                                "slam.keyframe.min_points", 100));
-    keyframe_voxel_leaf_ = std::max(0.0, data_wrapper_->declare_parameter<double>(
-                                             "slam.keyframe.voxel_leaf", 0.5));
 
     ivox_.reset(new OctVoxMapType(OctVoxMapType::Options{g_ivox_resolution, g_ivox_capacity}));
     kf_.reset(new ESKF());
@@ -294,59 +280,7 @@ namespace LI2Sup
       UpdateMap();
     }
     Output();
-    PublishKeyframe();
     caceData();
-  }
-
-  void SuperLIO::PublishKeyframe()
-  {
-    // 距离、转角或时间任一达到门限即可触发；关键帧频率独立于逐帧 LIO 更新频率。
-    if (!keyframe_enabled_ || !scan_undistort_full_ || scan_undistort_full_->empty())
-    {
-      return;
-    }
-
-    const auto state = kf_->GetNavState();
-    const BASIC::SE3 pose(state.R.R_, state.p);
-    if (have_keyframe_)
-    {
-      const double distance = (pose.t_ - last_keyframe_pose_.t_).norm();
-      const BASIC::M3 delta = last_keyframe_pose_.R_.transpose() * pose.R_;
-      const double cos_angle = std::clamp(
-          0.5 * (static_cast<double>(delta.trace()) - 1.0), -1.0, 1.0);
-      const double angle = std::acos(cos_angle);
-      const double elapsed = state.timestamp - last_keyframe_time_;
-      if (distance < keyframe_distance_ && angle < keyframe_angle_rad_ &&
-          elapsed < keyframe_max_interval_)
-      {
-        return;
-      }
-    }
-
-    BASIC::CloudPtr cloud(new BASIC::PointCloudType());
-    if (keyframe_voxel_leaf_ > 0.01)
-    {
-      pcl::VoxelGrid<BASIC::PointType> voxel;
-      const float leaf = static_cast<float>(keyframe_voxel_leaf_);
-      voxel.setLeafSize(leaf, leaf, leaf);
-      voxel.setInputCloud(scan_undistort_full_);
-      voxel.filter(*cloud);
-    }
-    else
-    {
-      *cloud = *scan_undistort_full_;
-    }
-    if (cloud->size() < static_cast<size_t>(keyframe_min_points_))
-    {
-      return;
-    }
-
-    // 点云保留在扫描结束时刻的 IMU 系，位姿单独携带 world<-IMU。
-    // 后端才能在 PGO 后重新摆放每帧点云，而不把前端漂移固化进点坐标。
-    data_wrapper_->pub_keyframe(cloud, state, next_keyframe_id_++);
-    last_keyframe_pose_ = pose;
-    last_keyframe_time_ = state.timestamp;
-    have_keyframe_ = true;
   }
 
   void SuperLIO::caceData()
@@ -880,7 +814,7 @@ namespace LI2Sup
     transformation.block<3, 1>(0, 3) = state.p.cast<float>();
 
     // Keep this full, deskewed scan separate from the voxel-filtered points
-    // used by Observe() and from the optional keyframe downsampling path.
+    // used by Observe().
     CloudPtr dense_world(new PointCloudType());
     if (g_visual_dense && scan_undistort_full_ &&
         !scan_undistort_full_->empty())

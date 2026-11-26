@@ -43,7 +43,7 @@ find_package(Eigen3 REQUIRED NO_MODULE)
 find_package(PCL REQUIRED COMPONENTS common io filters kdtree registration features search)
 find_package(Glog REQUIRED)
 find_package(gflags REQUIRED)
-find_package(GTSAM REQUIRED)
+find_package(rpgo CONFIG REQUIRED)
 
 option(SUPERLIO_WITH_TEASER "Enable TEASER++ for reference-map relocation" ON)
 if(SUPERLIO_WITH_TEASER)
@@ -59,25 +59,16 @@ if(SUPERLIO_WITH_TEASER)
 endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime_library_dirs.txt"
   CONTENT "${SUPERLIO_RUNTIME_LIBRARY_DIRS}\n")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt"
-  CONTENT "$<TARGET_FILE_DIR:gtsam>\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_library_dirs.txt"
-  "${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt"
   DESTINATION share/${PROJECT_NAME}/config)
 
-add_library(submap_registration STATIC
-  src/loop/SubmapWindow.cpp
-  src/loop/GicpRegistration.cpp)
-set_target_properties(submap_registration PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(submap_registration PUBLIC
-  ${CMAKE_CURRENT_SOURCE_DIR}/include ${PCL_INCLUDE_DIRS})
-target_link_libraries(submap_registration PUBLIC Eigen3::Eigen ${PCL_LIBRARIES})
 add_library(relocation_registration STATIC
   src/lio/TeaserCoarseRegistration.cpp
   src/lio/RelocationRegistration.cpp)
 set_target_properties(relocation_registration PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(relocation_registration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 find_package(OpenMP REQUIRED)
-target_link_libraries(relocation_registration PUBLIC submap_registration OpenMP::OpenMP_CXX)
+target_link_libraries(relocation_registration PUBLIC rpgo::rpgo OpenMP::OpenMP_CXX)
 if(SUPERLIO_WITH_TEASER)
   target_compile_definitions(relocation_registration PUBLIC SUPERLIO_WITH_TEASER)
   target_link_libraries(relocation_registration PUBLIC teaserpp::teaser_registration)
@@ -86,7 +77,6 @@ endif()
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CloudPose.msg"
   "msg/CloudPose2.msg"
-  "msg/KeyFrame.msg"
   DEPENDENCIES std_msgs geometry_msgs sensor_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target
@@ -136,26 +126,8 @@ target_link_libraries(super_lio_node PRIVATE lio)
 add_executable(relocation_node src/apps/relocation_node.cpp)
 target_link_libraries(relocation_node PRIVATE lio)
 
-add_executable(loop_backend_node
-  src/apps/loop_backend_node.cpp
-  src/loop/LoopBackendNode.cpp
-  src/loop/OptimizedMapWriter.cpp
-  SC/cpp/module/Scancontext/Scancontext.cpp
-)
-target_include_directories(loop_backend_node PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/SC/cpp/module/Scancontext
-  ${PCL_INCLUDE_DIRS}
-)
-ament_target_dependencies(loop_backend_node PUBLIC
-  rclcpp std_msgs std_srvs sensor_msgs geometry_msgs visualization_msgs nav_msgs
-  pcl_conversions tf2_ros rosidl_default_runtime)
-target_link_libraries(loop_backend_node PRIVATE
-  submap_registration Eigen3::Eigen ${PCL_LIBRARIES} gtsam
-  ${cpp_typesupport_target})
-
 if(WITH_JEMALLOC)
-  foreach(node_target IN ITEMS super_lio_node relocation_node loop_backend_node)
+  foreach(node_target IN ITEMS super_lio_node relocation_node)
     # 分配通常发生在间接依赖中，--as-needed 可能误删 jemalloc 的动态依赖。
     # 只在该库周围关闭裁剪，并恢复之前的链接器状态；库由进程启动时自动加载。
     target_link_libraries(${node_target} PRIVATE
@@ -169,7 +141,7 @@ install(TARGETS basic_core adaptive_voxel_filter lio
   RUNTIME DESTINATION bin
 )
 install(TARGETS
-  super_lio_node relocation_node loop_backend_node
+  super_lio_node relocation_node
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
@@ -198,15 +170,11 @@ if(BUILD_TESTING)
     ENVIRONMENT "ROS_DOMAIN_ID=48;ROS_LOCALHOST_ONLY=1")
   add_executable(relocation_pcd_check test/relocation_pcd_check.cpp)
   target_link_libraries(relocation_pcd_check PRIVATE relocation_registration)
-  add_executable(optimized_map_writer_test test/optimized_map_writer_test.cpp src/loop/OptimizedMapWriter.cpp)
-  target_include_directories(optimized_map_writer_test PRIVATE include ${PCL_INCLUDE_DIRS})
-  target_link_libraries(optimized_map_writer_test PRIVATE Eigen3::Eigen ${PCL_LIBRARIES})
-  add_test(NAME optimized_map_writer_test COMMAND optimized_map_writer_test)
-  add_executable(submap_registration_test test/submap_registration_test.cpp)
-  target_link_libraries(submap_registration_test PRIVATE relocation_registration)
-  add_test(NAME submap_registration_test COMMAND submap_registration_test)
+  add_executable(relocation_registration_test test/relocation_registration_test.cpp)
+  target_link_libraries(relocation_registration_test PRIVATE relocation_registration)
+  add_test(NAME relocation_registration_test COMMAND relocation_registration_test)
   add_executable(relocation_state_test test/relocation_state_test.cpp)
-  target_link_libraries(relocation_state_test PRIVATE lio submap_registration)
+  target_link_libraries(relocation_state_test PRIVATE lio)
   add_test(NAME relocation_state_test COMMAND relocation_state_test)
   add_executable(relocation_motion_test test/relocation_motion_test.cpp)
   target_link_libraries(relocation_motion_test PRIVATE lio)

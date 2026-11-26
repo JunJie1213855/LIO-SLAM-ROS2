@@ -1,5 +1,9 @@
 relocation_node:
   ros__parameters:
+    registration_algorithm: gicp
+    registration_device: cpu
+    registration_num_threads: 4
+    registration_voxel_resolution_m: 1.0
     lio.map.save_map: false
     lio.relocation.update_map: false
     # World pose of the first IMU scan; roll/pitch/yaw in degrees.

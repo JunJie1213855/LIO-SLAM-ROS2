@@ -6,7 +6,7 @@ import numpy as np
 import rosbag2_py
 from rclpy.serialization import deserialize_message
 from nav_msgs.msg import Path as RosPath
-from super_lio_slam.msg import KeyFrame
+from rosidl_runtime_py.utilities import get_message
 
 def stamp(t): return t.sec*1000000000+t.nanosec
 
@@ -33,11 +33,19 @@ def export(bag,out):
     if out.exists(): raise ValueError(f'Output already exists: {out}')
     reader=rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=str(bag),storage_id='sqlite3'),rosbag2_py.ConverterOptions('cdr','cdr'))
+    topics={topic.name:topic.type for topic in reader.get_all_topics_and_types()}
+    keyframe_name=topics.get('/lio_slam/keyframe')
+    if keyframe_name not in ('rpgo/msg/KeyFrame','super_lio_slam/msg/KeyFrame'):
+        raise ValueError(f'Unsupported/missing keyframe topic type: {keyframe_name}')
+    try:
+        keyframe_type=get_message(keyframe_name)
+    except (ImportError,ModuleNotFoundError,AttributeError) as error:
+        raise ValueError(f'Load the interface package for recorded type {keyframe_name}; old bags need the old SuperLIO interface') from error
     frames={}; last=None; paths=0
     while reader.has_next():
         topic,data,_=reader.read_next()
         if topic=='/lio_slam/keyframe':
-            f=deserialize_message(data,KeyFrame); t=stamp(f.header.stamp)
+            f=deserialize_message(data,keyframe_type); t=stamp(f.header.stamp)
             if t in frames: raise ValueError('Duplicate keyframe timestamp')
             frames[t]=f
         elif topic=='/lio_slam/path': last=deserialize_message(data,RosPath); paths+=1

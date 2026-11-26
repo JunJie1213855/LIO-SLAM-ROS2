@@ -1,0 +1,215 @@
+#include "rpgo/Backend.hpp"
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <pcl/io/pcd_io.h>
+#include <random>
+#include <stdexcept>
+#include <unistd.h>
+
+void check(bool condition, const std::string &message) {
+  if (!condition)
+    throw std::runtime_error(message);
+}
+rpgo::Cloud::Ptr scene() {
+  rpgo::Cloud::Ptr cloud(new rpgo::Cloud);
+  std::mt19937 generator(47);
+  std::uniform_real_distribution<float> random(0, 1);
+  const std::vector<std::pair<Eigen::Vector3f, Eigen::Vector3f>> boxes = {
+      {{-15, -12, 0}, {15, 12, 5}},
+      {{-8, -5, 0}, {-5, -2, 3}},
+      {{1, -7, 0}, {4, -3, 2}},
+      {{7, 3, 0}, {10, 6, 4}},
+      {{-4, 5, 0}, {-1, 8, 2.5}}};
+  for (const auto &[lo, hi] : boxes)
+    for (int axis = 0; axis < 3; ++axis)
+      for (int side = 0; side < 2; ++side)
+        for (int n = 0; n < 700; ++n) {
+          Eigen::Vector3f p;
+          for (int k = 0; k < 3; ++k)
+            p[k] = lo[k] + random(generator) * (hi[k] - lo[k]);
+          p[axis] = side ? hi[axis] : lo[axis];
+          pcl::PointXYZI point;
+          point.x = p.x();
+          point.y = p.y();
+          point.z = p.z();
+          point.intensity = 7;
+          cloud->push_back(point);
+        }
+  return cloud;
+}
+void registration(const rpgo::Cloud::Ptr &target, const std::string &algorithm,
+                  const std::string &device) {
+  rpgo::RegistrationSettings settings;
+  settings.algorithm = algorithm;
+  settings.device = device;
+  settings.voxel = 0.3;
+  settings.num_threads = 2;
+  settings.min_information_ratio = 1e-6;
+  settings.max_iterations = 80;
+  Eigen::Isometry3d truth = Eigen::Isometry3d::Identity();
+  truth.linear() =
+      Eigen::AngleAxisd(0.12, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  truth.translation() = Eigen::Vector3d(0.7, -0.3, 0.1);
+  rpgo::Cloud::Ptr source(new rpgo::Cloud);
+  for (auto p : *target) {
+    const Eigen::Vector3d local =
+        truth.inverse() * p.getVector3fMap().cast<double>();
+    p.x = local.x();
+    p.y = local.y();
+    p.z = local.z();
+    source->push_back(p);
+  }
+  auto initial = truth;
+  initial.translation().x() += 0.1;
+  const auto result =
+      rpgo::registerSubmaps(source, target, source, settings, initial.matrix());
+  check(result.accepted,
+        algorithm + "/" + device + " rejected: " + result.reason);
+  check((result.transform.block<3, 1>(0, 3) - truth.translation()).norm() <
+            0.12,
+        "Registration translation/direction is wrong: " + algorithm);
+  check(Eigen::AngleAxisd(truth.rotation().transpose() *
+                          result.transform.block<3, 3>(0, 0))
+                .angle() < 0.05,
+        "Registration rotation is wrong: " + algorithm);
+  std::cout << "PASS registration " << algorithm << "/" << device
+            << " mse=" << result.mse << '\n';
+}
+int main() {
+  try {
+    const auto devices = rpgo::detectDevices();
+    check(devices.cpu_threads > 0, "No CPU detected");
+    check(rpgo::Settings{}.registration.device == "cpu",
+          "Default device changed from CPU");
+    auto cloud = scene();
+    const auto target = rpgo::downsample(cloud, 0.3);
+    registration(target, "gicp", "cpu");
+    registration(target, "gicp_st", "cpu");
+    registration(target, "vgicp", "cpu");
+    if (devices.cuda_compiled && devices.cuda_device_count) {
+      registration(target, "vgicp", "cuda");
+      registration(target, "ndt", "cuda");
+    } else {
+      rpgo::RegistrationSettings gpu;
+      gpu.algorithm = "vgicp";
+      gpu.device = "cuda";
+      bool rejected = false;
+      try {
+        rpgo::validateRegistrationSettings(gpu);
+      } catch (const std::exception &) {
+        rejected = true;
+      }
+      check(rejected, "Unavailable CUDA did not fail explicitly");
+    }
+    rpgo::Settings settings;
+    settings.loop_min_time_separation_s = 0;
+    settings.loop_min_interval = 1;
+    settings.submap.max_frames = 2;
+    settings.loop_translation_sigma = 0.02;
+    settings.loop_rotation_sigma = 0.01;
+    settings.registration.num_threads = 2;
+    std::uint64_t last_revision = 0;
+    std::size_t updates = 0;
+    rpgo::Backend *pointer = nullptr;
+    std::atomic<bool> callback_error{false};
+    rpgo::Callbacks callbacks;
+    callbacks.log = [&](rpgo::LogLevel level, const std::string &message) {
+      if (level == rpgo::LogLevel::Error)
+        callback_error = true;
+      std::cout << message << std::endl;
+    };
+    callbacks.on_update = [&](const rpgo::Snapshot &snapshot, bool) {
+      check(snapshot.revision > last_revision, "Update revisions regressed");
+      last_revision = snapshot.revision;
+      ++updates;
+      check(pointer->snapshot().revision == snapshot.revision,
+            "snapshot() cannot be called from update callback");
+    };
+    rpgo::Backend backend(settings, callbacks);
+    pointer = &backend;
+    for (std::uint64_t i = 0; i < 5; ++i) {
+      rpgo::Keyframe keyframe;
+      keyframe.id = 100 + 10 * i;
+      keyframe.stamp_ns = 1000000000000LL + i * 1000000000LL;
+      keyframe.odom_from_body.translation().x() = 0.25 * i;
+      keyframe.cloud = cloud;
+      check(backend.ingest(keyframe).accepted,
+            "Valid external-LIO keyframe rejected");
+      backend.wait();
+    }
+    auto snapshot = backend.snapshot();
+    check(snapshot.frames.size() == 5,
+          "Lost graph nodes for noncontiguous external IDs");
+    check(!snapshot.loops.empty(), "No Scan Context/GICP loop accepted");
+    check(snapshot.frames.back().map_pose.translation().norm() < 0.5,
+          "PGO did not reduce 1m drift");
+    check((snapshot.frames[1].map_pose.translation() -
+           snapshot.frames[1].odom_pose.translation())
+                  .norm() > 0.02,
+          "History was not optimized");
+    check((snapshot.map_from_odom.matrix() -
+           (snapshot.frames.back().map_pose *
+            snapshot.frames.back().odom_pose.inverse())
+               .matrix())
+                  .norm() < 1e-9,
+          "Correction uses an old frame");
+    check(!callback_error, "Backend or callback reported an error");
+    check(updates >= 6, "Missing keyframe or loop update");
+    rpgo::Keyframe invalid;
+    invalid.id = 140;
+    invalid.stamp_ns = 1005000000000LL;
+    invalid.cloud = cloud;
+    check(!backend.ingest(invalid).accepted, "Duplicate ID accepted");
+    invalid.id = 150;
+    invalid.stamp_ns = 1;
+    check(!backend.ingest(invalid).accepted, "Backwards sensor time accepted");
+    invalid.stamp_ns = 1005000000000LL;
+    invalid.odom_from_body.linear()(0, 0) = 2;
+    check(!backend.ingest(invalid).accepted, "Nonrigid input accepted");
+    check(backend.snapshot().frames.size() == 5,
+          "Rejected inputs mutated graph");
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("rpgo-map-" + std::to_string(getpid()) + ".pcd");
+    const auto points = backend.saveMap(path.string(), 0);
+    rpgo::Cloud saved;
+    check(pcl::io::loadPCDFile(path.string(), saved) == 0 &&
+              saved.size() == points,
+          "Map PCD is invalid");
+    std::size_t expected = 0;
+    for (const auto &f : snapshot.frames)
+      expected += f.cloud->size();
+    check(points == expected, "Full map export lost retained frame points");
+    std::filesystem::remove(path);
+    // A 1ns boundary test uses an epoch far from zero and single-frame submaps.
+    settings.loop_min_time_separation_s = 30;
+    settings.submap.max_frames = 1;
+    rpgo::Backend boundary(settings);
+    rpgo::Keyframe f;
+    f.cloud = cloud;
+    f.stamp_ns = 1700000000000000000LL;
+    check(boundary.ingest(f).accepted, "Boundary frame 0 rejected");
+    ++f.id;
+    f.stamp_ns += 30000000000LL;
+    f.odom_from_body.translation().x() = 0.25;
+    check(boundary.ingest(f).accepted, "Boundary frame 1 rejected");
+    boundary.wait();
+    check(boundary.snapshot().loops.empty(),
+          "Exactly 30s incorrectly produced a loop");
+    ++f.id;
+    ++f.stamp_ns;
+    f.odom_from_body.translation().x() = 0.5;
+    check(boundary.ingest(f).accepted, "Boundary frame 2 rejected");
+    boundary.wait();
+    check(!boundary.snapshot().loops.empty(),
+          "30s+1ns failed candidate eligibility");
+    std::cout
+        << "PASS standalone backend: external IDs, asynchronous callbacks, "
+           "PGO, input validation, full map, 1ns time boundary\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "FAIL: " << e.what() << '\n';
+    return 1;
+  }
+}

@@ -2,7 +2,7 @@
 
 #include <optional>
 #include <cstdint>
-#include "loop/SubmapRegistration.hpp"
+#include "lio/Registration.h"
 
 namespace super_lio_slam
 {

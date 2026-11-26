@@ -1,19 +1,9 @@
-# 第三方依赖
+# 第三方与独立后端
 
-TEASER++ 是固定版本的子模块，当前已经通过独立 CMake 安装链接到参考地图重定位模块。
+- `RPGO/`：本项目维护的独立回环与位姿图优化包，见 [README](RPGO/README.md)。
+- `SC/`：Scan Context 描述子，由 RPGO 编译引用。
+- `SOLiD/`：可用于后续地点识别算法扩展，目前未接入。
+- `fast_gicp/`：RPGO 使用的 CPU/CUDA 精配准实现；原始供应商源码保持不变。
+- `teaserpp/`：固定版本 TEASER++，用于 SuperLIO 参考地图重定位，独立构建安装到工作区 `install/teaserpp`。
 
-- 上游：https://github.com/MIT-SPARK/TEASER-plusplus
-- 提交：`52a9c52ee7d4c838c5e8a75458c33178be5bfb70`
-- 本目录 `COLCON_IGNORE` 防止 colcon 自动构建上游包。
-- 上游源码不修改，FPFH 使用 PCL 实现，不开启上游 `teaser_features`。
-
-在工作区根目录：
-
-```bash
-git submodule update --init --recursive
-python3 tools/build_teaserpp.py --jobs 1
-```
-
-脚本固定 PMC、tinyply、Spectra 提交，保留在 `build/teaserpp_vendor`。缓存齐全后可加 `--offline`，缺少依赖或提交/工作树不符则报错，不覆盖已有修改。构建产物位于 `build/teaserpp`，安装至 `install/teaserpp`，不用 sudo。
-
-主包通过 `find_package(teaserpp CONFIG REQUIRED)` 查找并链接 `teaserpp::teaser_registration`；支持 `teaserpp_DIR` 指定其他兼容安装。仅使用建图和回环可用 `-DSUPERLIO_WITH_TEASER=OFF`。
+RPGO 不使用工作区软链接，构建时通过 `--base-paths src src/SuperLIO_SLAM/third_party/RPGO` 显式发现。该入口避免扫描供应商自带的 ROS 工程，不在 Git 子模块中添加额外文件。TEASER++ 构建仍使用工作区 `tools/build_teaserpp.py`，其固定版本与传递依赖校验保留。

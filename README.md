@@ -1,4 +1,4 @@
-# SuperLIO + GLIM
+# SuperLIO + RPGO + GLIM
 
 ROS 2 LiDAR / IMU 建图定位、在线回环、参考地图重定位与 GLIM 多会话地图合并。
 
@@ -12,8 +12,8 @@ LIO 与重定位仅采用点到面观测，平面匹配失败的点直接丢弃�
 
 | 功能 | 当前流程 |
 |---|---|
-| 基础建图定位 | SuperLIO 前端 LIO，输出连续位姿与点云 |
-| 在线回环 | Scan Context → 多帧子图 GICP → iSAM2 |
+| 基础建图定位 | 独立 SuperLIO 前端 LIO，输出连续位姿与点云 |
+| 在线回环 | 独立 RPGO：Scan Context → fast_gicp → iSAM2 |
 | 保存地图 | 服务保存完整优化关键帧地图，可配置退出自动保存，无需录制 rosbag |
 | 重定位 | S 系累积局部地图快照 → TEASER++ / GICP → 状态与协方差变换 → 参考地图跟踪 |
 | 地图合并 | 导出各会话关键帧 → GLIM dump → Offline Viewer 配准优化 → merged.pcd |
@@ -31,14 +31,14 @@ git submodule update --init --recursive
 python3 tools/build_teaserpp.py --jobs 1
 export LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH:-}
 
-MAKEFLAGS=-j2 colcon build --symlink-install --executor sequential \
+MAKEFLAGS=-j2 colcon build --base-paths src src/SuperLIO_SLAM/third_party/RPGO --symlink-install --executor sequential \
   --cmake-args -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM \
   -DGTSAM_UNSTABLE_DIR=/usr/local/lib/cmake/GTSAM_UNSTABLE \
   -DSUPERLIO_WITH_TEASER=ON -DBUILD_TESTING=ON
 source install/setup.bash
 ```
 
-仅重编 SuperLIO 时增加 `--packages-select super_lio_slam`。GLIM 与 SuperLIO 应使用一致的 GTSAM。只做建图和在线回环时，可跳过 TEASER++ 安装，并使用 `-DSUPERLIO_WITH_TEASER=OFF`。参考地图重定位需要 `-DSUPERLIO_WITH_TEASER=ON`。
+构建 SuperLIO 及其 RPGO 依赖时增加 `--packages-up-to super_lio_slam`。GLIM 与 SuperLIO 应使用一致的 GTSAM。只做建图和在线回环时，可跳过 TEASER++ 安装，并使用 `-DSUPERLIO_WITH_TEASER=OFF`。参考地图重定位需要 `-DSUPERLIO_WITH_TEASER=ON`。
 
 ## 文档与目录
 
@@ -49,7 +49,8 @@ source install/setup.bash
 - [重定位坐标系、状态与协方差理论](docs/relocation_math.md)
 
 ```text
-src/SuperLIO_SLAM/   SuperLIO 前端、回环、保存地图与重定位
+src/SuperLIO_SLAM/   SuperLIO 前端与参考地图重定位
+src/SuperLIO_SLAM/third_party/RPGO/  独立回环库与 ROS 2 包
 src/glim/           GLIM 子图优化
 src/glim/ros2/      ROS 2 接口与 Offline Viewer
 tools/              TEASER++ 构建、关键帧导出与地图格式转换
@@ -62,4 +63,4 @@ ROS 2 节点、组件和离线查看器已纳入 `glim` 包，源码位于 `src/
 
 从旧工作区升级时，请在新终端仅 source ROS 环境后重新构建；旧的 `install/glim_ros` 是过期产物，不应继续使用。
 
-SuperLIO 配置分为 `config/common/`（传感器与前端）、`config/loop/`（关键帧与回环）、`config/relocation/`（重定位）。启动文件默认路径已同步；显式指定 YAML 时需使用新路径。
+SuperLIO 保留 `config/common/`（传感器与前端）和 `config/relocation/`（重定位）；回环全部位于 [third_party/RPGO](src/SuperLIO_SLAM/third_party/RPGO/README.md)，支持其他 LIO 的标准话题或 C++ 接口。算法默认 CPU，编译默认自动检测 CUDA、缺失时回退 CPU 构建。

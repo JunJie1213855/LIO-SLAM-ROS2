@@ -357,8 +357,6 @@ namespace LI2Sup
     pub_odom_ = this->create_publisher<nav_msgs::msg::Odometry>(
         "/lio/odom", 100);
 
-    pub_keyframe_ = this->create_publisher<super_lio_slam::msg::KeyFrame>(
-        "/lio_slam/keyframe", rclcpp::QoS(rclcpp::KeepLast(10)).reliable());
 
     pub_imu_odom_ = this->create_publisher<nav_msgs::msg::Odometry>(
         "/lio/imu/odom", 10);
@@ -843,26 +841,7 @@ namespace LI2Sup
     tf_broadcaster_->sendTransform(transform_message(pose, "world", "imu"));
   }
 
-  void ROSWrapper::pub_keyframe(const CloudPtr &cloud,
-                                const NavState &state, uint32_t id)
-  {
-    super_lio_slam::msg::KeyFrame keyframe;
-    keyframe.header.stamp = outputStamp(state.timestamp);
-    keyframe.header.frame_id = "world";
-    keyframe.id = id;
-    keyframe.odom_pose.position.x = state.p.x();
-    keyframe.odom_pose.position.y = state.p.y();
-    keyframe.odom_pose.position.z = state.p.z();
-    const V4 q = state.R.coeffs();
-    keyframe.odom_pose.orientation.x = q.x();
-    keyframe.odom_pose.orientation.y = q.y();
-    keyframe.odom_pose.orientation.z = q.z();
-    keyframe.odom_pose.orientation.w = q.w();
-    pcl::toROSMsg(*cloud, keyframe.cloud);
-    keyframe.cloud.header = keyframe.header;
-    keyframe.cloud.header.frame_id = "imu";
-    pub_keyframe_->publish(keyframe);
-  }
+
 
   void ROSWrapper::pub_cloud_world(const CloudPtr &pc, double time)
   {

@@ -51,7 +51,6 @@ namespace LI2Sup
     throw std::runtime_error("Motion-compensated relocation requires SUPERLIO_WITH_TEASER=ON");
 #endif
     SuperLIO::init();
-    keyframe_enabled_ = false; // Never mix local-S keyframes into the world-frame loop graph.
     auto &node = *data_wrapper_;
     debug_snapshot_dir_ = node.declare_parameter<std::string>("relocation.debug_snapshot_dir", "");
     auto positive = [&](const char *key, double value)
@@ -98,6 +97,12 @@ namespace LI2Sup
 
     // 设置
     auto &s = settings_;
+    s.algorithm = node.declare_parameter<std::string>("registration_algorithm", "gicp");
+    s.device = node.declare_parameter<std::string>("registration_device", "cpu");
+    s.num_threads = integer("registration_num_threads", 4, 1, 256);
+    s.voxel_resolution = positive("registration_voxel_resolution_m", 1.0);
+    s.transformation_epsilon = positive("gicp_transformation_epsilon_m", 5e-4);
+    s.rotation_epsilon = positive("gicp_rotation_epsilon", 2e-3);
     s.voxel = positive("registration_voxel_size_m", .3);
     s.min_points = integer("registration_min_points", 100, 30, 100000);
     // 0 keeps every voxel-filtered point. Positive limits sample the complete
@@ -150,6 +155,7 @@ namespace LI2Sup
     status_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
     status_pub_ = node.create_publisher<std_msgs::msg::String>("/lio/relocation/status",
                                                                rclcpp::QoS(1).reliable().transient_local(), status_options);
+    rpgo::validateRegistrationSettings(s);
     visualize_local_map_ = node.declare_parameter<bool>("relocation.visualize_local_map", true);
     local_map_preview_interval_ = positive("relocation.local_map_visualization_interval_s", 0.5);
     local_map_preview_max_points_ = integer("relocation.local_map_visualization_max_points", 50000, 100, 1000000);

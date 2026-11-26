@@ -1,0 +1,117 @@
+#pragma once
+
+#include "rpgo/Registration.hpp"
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace rpgo
+{
+
+  using Cloud = RegistrationCloud;
+
+  // T_A_B maps points in B into A. Both the pose and deskewed body cloud must
+  // describe the same sensor instant. Input odometry must remain continuous.
+  struct Keyframe
+  {
+    std::uint64_t id = 0;
+    std::int64_t stamp_ns = 0;
+    Eigen::Isometry3d odom_from_body = Eigen::Isometry3d::Identity();
+    Cloud::ConstPtr cloud;
+  };
+
+  struct Frame
+  {
+    std::uint64_t input_id = 0;
+    std::int64_t stamp_ns = 0;
+    Eigen::Isometry3d odom_pose = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d map_pose = Eigen::Isometry3d::Identity();
+    Cloud::ConstPtr cloud;
+  };
+
+  struct Snapshot
+  {
+    std::uint64_t revision = 0;
+    std::vector<Frame> frames;
+    std::vector<std::pair<std::size_t, std::size_t>> loops;
+    Eigen::Isometry3d map_from_odom = Eigen::Isometry3d::Identity();
+  };
+
+  struct Settings
+  {
+    double candidate_radius_m = 15.0;
+    int sc_candidate_count = 10;
+    double sc_distance_threshold = 0.13;
+    double loop_min_time_separation_s = 30.0;
+    int loop_min_interval = 20;
+    SubmapLimits submap;
+    RegistrationSettings registration;
+    int registration_top_k = 3;
+    double registration_budget_ms = 500.0;
+    std::size_t registration_queue_capacity = 2;
+    double cloud_voxel_size = 0.25;
+    std::size_t cloud_max_points = 30000;
+    double prior_translation_sigma = 0.001;
+    double prior_rotation_sigma = 0.001;
+    double odom_translation_sigma = 0.10;
+    double odom_rotation_sigma = 0.03;
+    double loop_translation_sigma = 0.25;
+    double loop_rotation_sigma = 0.05;
+    double loop_huber_k = 1.5;
+  };
+
+  enum class LogLevel
+  {
+    Debug,
+    Info,
+    Warning,
+    Error
+  };
+  struct Callbacks
+  {
+    // Updates are serialized and delivered outside the graph lock. A callback
+    // may inspect snapshot(), but must not call ingest(), wait(), saveMap() or destroy the
+    // backend. Keep it short; expensive map assembly belongs on a separate
+    // worker.
+    std::function<void(const Snapshot &, bool loop_accepted)> on_update;
+    // May run concurrently on the ingest and registration threads; do not reenter the backend.
+    std::function<void(LogLevel, const std::string &)> log;
+  };
+
+  struct IngestResult
+  {
+    bool accepted = false;
+    std::size_t index = 0;
+    std::string reason;
+  };
+
+  // No ROS, SuperLIO, IMU filter or frontend state is required by this API.
+  // The implementation owns its filtered cloud copies and an asynchronous,
+  // bounded detection queue. Queue eviction never removes graph nodes.
+  class Backend
+  {
+  public:
+    explicit Backend(Settings settings = {}, Callbacks callbacks = {});
+    ~Backend();
+    Backend(const Backend &) = delete;
+    Backend &operator=(const Backend &) = delete;
+    IngestResult ingest(const Keyframe &keyframe);
+    Snapshot snapshot() const;
+    void wait(); // Drain queued/running registrations; stop producers first.
+    std::size_t saveMap(const std::string &path, double voxel_size = 0.2);
+
+  private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+  };
+
+  Cloud::Ptr downsample(const Cloud::ConstPtr &cloud, double voxel_size,
+                        std::size_t cap = 0);
+  Cloud::Ptr buildMap(const Snapshot &snapshot, double voxel_size,
+                      std::size_t max_frames = 0,
+                      std::size_t points_per_frame = 0);
+
+} // namespace rpgo

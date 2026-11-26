@@ -32,7 +32,6 @@
 /// msgs
 #include "super_lio_slam/msg/cloud_pose.hpp"
 #include "super_lio_slam/msg/cloud_pose2.hpp"
-#include "super_lio_slam/msg/key_frame.hpp"
 
 #include "lio/params.h"
 #include "basic/alias.h"
@@ -70,8 +69,6 @@ namespace LI2Sup
     }
 
     void pub_odom(const NavState &);
-    void pub_keyframe(const BASIC::CloudPtr &cloud, const NavState &state,
-                      uint32_t id);
     void pub_cloud_world(const BASIC::CloudPtr &pc, double time);
     void pub_cloud_world_dense(const BASIC::CloudPtr &pc, double time);
     void pub_cloud2planner(const BASIC::CloudPtr &pc, double time);
@@ -131,7 +128,6 @@ namespace LI2Sup
     /// output.
   private:
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom_; /// lidar fre --> IMU frame
-    rclcpp::Publisher<super_lio_slam::msg::KeyFrame>::SharedPtr pub_keyframe_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_imu_odom_;  /// IMU fre   --> IMU frame
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_robo_odom_; /// IMU fre   --> Robot frame
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path_;
