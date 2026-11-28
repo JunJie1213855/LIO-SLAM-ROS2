@@ -1,77 +1,105 @@
-# SuperLIO + RPGO + GLIM
+# SuperLIO ROS 2：建图、回环、多会话合并与 BA
 
-ROS 2 LiDAR / IMU 建图定位、在线回环、参考地图重定位与 GLIM 多会话地图合并。
+基于 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 建图定位工作区，提供独立前端、两种回环/地图合并路线，以及合并后的几何 BA。
 
-**运行命令见 [Quickstart](docs/quickstart.md)**：基础建图 → Scan Context 回环 → 保存地图 → 重定位 → 多会话合并。
+**完整命令见 [Quickstart](docs/quickstart.md)**，包含 UrbanNav 在线回环、Unitree 双 session 录制与合并、HBA/BALM2 优化和参考地图重定位。
 
-扫描滤波支持 `fixed`（默认，原固定体素）和 `adaptive`（GenZ-LIO 场景尺度 + PD 控制，观测 / 入图双分辨率）。建图或重定位 launch 可加 `downsample_mode:=adaptive`。
+## 模块与数据流
 
-LIO 与重定位仅采用点到面观测，平面匹配失败的点直接丢弃；在 RViz 用蓝色显示参与估计的观测点。
+| 模块 | 职责 | ROS 2 包 |
+| --- | --- | --- |
+| SuperLIO | IMU 传播、点云去畸变、点到面迭代 ESKF、体素地图更新 | `super_lio_slam` |
+| RPGO | Scan Context 检索、fast_gicp 配准、iSAM2 回环、优化地图保存 | `rpgo` |
+| SOLiD | 描述子检索、可选单会话回环、session 保存 | `solid_ros` |
+| SOLiD 多会话 | 跨会话检索、GICP 验证、变换共识、关键帧位姿图联合优化 | `solid_multi_session` |
+| GLIM | 子图与几何因子图优化、Offline Viewer 交互合并；默认不构建 | `glim` |
+| HBA | 分层 LiDAR BA，更新输入关键帧位姿 | `hba` |
+| BALM2 | 基于平面几何的 BA；当前接入真实数据实验入口 | `balm2` |
+| LT-Mapper | 多会话与长期地图维护工具 | `ltslam`、`removert` |
 
-支持通过 CMake 选项 `WITH_JEMALLOC=ON` 为算法节点直接链接 jemalloc，默认关闭。安装、编译和验证方法见 [Quickstart](docs/quickstart.md#可选jemalloc-内存分配器)。
+常用流程：
 
-| 功能 | 当前流程 |
-|---|---|
-| 基础建图定位 | 独立 SuperLIO 前端 LIO，输出连续位姿与点云 |
-| 在线回环 | 独立 RPGO：Scan Context → fast_gicp → iSAM2 |
-| 保存地图 | 服务保存完整优化关键帧地图，可配置退出自动保存，无需录制 rosbag |
-| 重定位 | S 系累积局部地图快照 → TEASER++ / GICP → 状态与协方差变换 → 参考地图跟踪 |
-| 地图合并 | 导出各会话关键帧 → GLIM dump → Offline Viewer 配准优化 → merged.pcd |
+```text
+LiDAR + IMU → SuperLIO → SOLiD session → 多会话对齐 → HBA / BALM2
+                      └→ RPGO → 关键帧导出 → GLIM dump → Viewer 合并
+```
 
-## 构建
+SuperLIO 输出连续里程计与去畸变点云。RPGO 和 SOLiD 是可选的独立回环后端；一次流程只启动所选后端，避免重复发布 `map → world`。回环不向 SuperLIO 的 ESKF 回写状态，前端 TF 为 `world → imu`。
 
-本机使用 Ubuntu 22.04 / ROS 2 Humble。首次构建需安装 PCL、GTSAM、Livox 驱动和 TEASER++；Livox 驱动作为已有 ROS 2 underlay 使用。构建新工作区时在未 source 旧工作区的终端加载基础依赖：
+前端支持 `fixed` 与 `adaptive` 降采样；自适应模式对估计与入图使用不同分辨率。LIO 和参考地图重定位均采用点到面观测。
+
+## 编译与环境
+
+本机依赖位置如下；换机器时修改相应路径：
+
+- ROS 2：`/opt/ros/humble`；Livox 驱动 underlay：`/home/ros/ros_ws/livox_ros/install`。
+- GTSAM：`/usr/local/lib/cmake/GTSAM`，由 [colcon_defaults.yaml](colcon_defaults.yaml) 统一选择。
+- TEASER++：构建到当前工作区 `install/teaserpp`，用于参考地图重定位。
+- PCL、Eigen、yaml-cpp、glog、gflags、OpenMP；BALM2 另需 Ceres。
+
+首次构建或删除 `build/`、`install/`、`log/` 后，在新终端执行：
 
 ```bash
 cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 source /opt/ros/humble/setup.sh
 source /home/ros/ros_ws/livox_ros/install/setup.sh
+python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential
 source install/setup.sh
 ```
 
-后续运行终端只需 `source install/setup.sh`，它会加载构建时记录的 ROS/Livox underlay。无需额外的 SOLiD/HBA 环境脚本或手动修改 `LD_LIBRARY_PATH`。
+TEASER++ 已安装时，日常增量构建只需 `colcon build --executor sequential`。运行终端只需从工作区根目录 `source install/setup.sh`，它会加载构建时记录的 underlay。无需额外环境脚本或手动切换 GTSAM 的 `LD_LIBRARY_PATH`。
 
-根目录 `colcon_defaults.yaml` 自动配置包发现、Release、symlink-install 和一致的 GTSAM ABI。本机统一使用 `/usr/local/lib/cmake/GTSAM`；更换依赖安装位置时同步修改该配置。编译生成的 RPATH 保留链接库路径，避免 Humble 与 `/usr/local` 的同名 GTSAM 动态库混用。`colcon list` 可检查当前参与构建的包。
+工作区默认配置负责嵌套 RPGO 的包发现、Release、symlink-install、GTSAM 头文件/库的一致性和运行时 RPATH。`colcon list` 可查看实际构建包。`--executor sequential` 控制包间顺序；内存有限时可用 `MAKEFLAGS=-j2 colcon build --executor sequential` 限制包内 make 并行度。
 
-SOLiD 源码现在位于 `src/SOLiD`，仅保留 ROS 2 接口与 C++ 核心。HBA 位于 `src/HBA`，用于合并后几何 BA；BALM2 安装完成后再纳入 Humble 构建验证。GLIM 当前由 `src/glim/COLCON_IGNORE` 排除，不参与默认构建。
+GLIM 当前由 `src/glim/COLCON_IGNORE` 排除。启用方法和额外依赖见 [Quickstart 的 GLIM 部分](docs/quickstart.md#6-glim-多会话合并可选)。在命令行传入 `--cmake-args` 会覆盖默认参数列表；修改构建选项时应同步保留统一的 GTSAM/RPATH 设置，或直接修改工作区默认配置。
 
-TEASER++ 缺失时先执行 `python3 tools/build_teaserpp.py --jobs 1`；只运行建图和回环可在构建命令后加 `--cmake-args -DSUPERLIO_WITH_TEASER=OFF`，但这会覆盖 colcon 默认 cmake 参数，应同时保留统一 GTSAM 和 RPATH 配置。
+## SOLiD 与 GLIM 的合并区别
 
-ROS 2 入口：
+| 项目 | SOLiD 多会话 | GLIM Offline Viewer 路线 |
+| --- | --- | --- |
+| 输入 | 局部关键帧点云、SOLiD 描述子、位姿图 | 子图点云与因子图 dump |
+| 对应关系 | R-SOLiD 自动检索，A-SOLiD 提供偏航初值 | 选择区域、提供初值或执行 FPFH 全局配准，再检查重叠 |
+| 配准与优化 | GICP → 会话变换共识 → 关键帧位姿图 LM 优化 | ICP/GICP → 跨会话约束及几何匹配因子 → 子图位姿优化 |
+| 交互 | 适合命令行批处理；当前其他会话分别直接匹配首个参考会话 | 可交互检查、修正和建立会话间约束 |
+| 保存 | 对齐轨迹、匹配记录；合并点云通过话题发布 | 保存合并 dump，再通过工具导出 `merged.pcd` |
 
-```bash
-ros2 launch super_lio_slam unitree_slam.launch.py
-ros2 launch solid_ros solid.launch.py config:=unitree_l1_no_loop \
-  cloud_topic:=/lio/cloud_world_dense odom_topic:=/lio/odom save_dir:=/absolute/new_session
-ros2 launch solid_multi_session align.launch.py \
-  sessions:="/absolute/firstpart /absolute/secondpart" save_dir:=/absolute/new_alignment
-ros2 launch hba hba.launch.py data_path:=/absolute/hba_input pcd_name_fill_num:=6 thread_num:=4
-```
+SOLiD 的在线单会话闭环采用 iSAM2，多会话工具采用 LM，二者是独立阶段。录制时使用 `config:=unitree_l1_no_loop` 可关闭单会话闭环，保留描述子与 session，之后仍可做跨会话联合优化。
 
-这些命令分别启动独立步骤。HBA 需要局部关键帧 PCD 和 `tx ty tz qw qx qy qz` 文本位姿，不能直接读取合并后的完整 PCD 作为 BA 输入。
+两条合并路线都不会自动清除动态物体或过期地图点。`ALIGNED` 表示满足算法验收条件，仍需检查轨迹、重叠区域和墙面重影。外部关键帧转成 GLIM dump 的过程也不会补做原生 GLIM 的子图内 BA。
 
-## 文档与目录
+## 合并后的 BA
 
-- [Quickstart：完整运行流程](docs/quickstart.md)
-- [从旧版回环命令迁移](docs/quickstart.md#旧版命令迁移)
-- [SuperLIO 参数、话题与诊断](src/SuperLIO_SLAM/README.md)
-- [闭环配准与 iSAM2 PGO 理论](docs/loop_pgo_path.md)
-- [重定位坐标系、状态与协方差理论](docs/relocation_math.md)
+HBA/BALM2 需要局部关键帧点云及其初始位姿。SOLiD 对齐后的 TUM 位姿需与原 session 的 `Scans/` 逐帧对应；完整世界系 PCD 无法替代这些输入。[Quickstart](docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2) 提供两种格式的转换与启动命令。
+
+- **HBA**：分层处理；原地更新 `pose.json`，保留初值备份后再运行，可用独立 Viewer 查看结果。
+- **BALM2**：当前 `benchmark_realworld` 将全部输入作为一个窗口优化并发布结果，尚未自动保存优化位姿或 PCD。内存随帧数、平面数量及点云规模增加。已修复 Hessian 计算中的临时矩阵泄漏，完整数据仍需按机器资源评估。
+
+两者可从同一份 SOLiD 对齐初值分别运行。几何 BA 的效果取决于初值与平面关联，不能仅凭程序正常结束认定精度提高。
+
+## 目录与文档
 
 ```text
-src/SuperLIO_SLAM/   SuperLIO 前端与参考地图重定位
-src/SuperLIO_SLAM/third_party/RPGO/  独立回环库与 ROS 2 包
-src/glim/           GLIM 子图优化
-src/glim/ros2/      ROS 2 接口与 Offline Viewer
-tools/              TEASER++ 构建、关键帧导出与地图格式转换
-docs/               使用说明与数学推导
+src/SuperLIO_SLAM/                 前端、传感器配置、参考地图重定位
+src/SuperLIO_SLAM/third_party/RPGO/ 独立回环库与 ROS 2 接口
+src/SOLiD/                         普通源码目录：C++ 核心、两个 ROS 2 包
+src/SOLiD/cpp/third_party/          仅保留 nanoflann.hpp
+src/glim/                          GLIM 与其 ROS 2 接口，默认排除构建
+src/HBA/                           分层 BA
+src/BALM/                          BALM2 Humble 包；历史 BALM-old 被排除
+src/lt-mapper/                     LT-SLAM 与 Removert
+config/solid/                      Unitree / UrbanNav 工作区配置
+colcon_defaults.yaml               默认包发现与构建参数
+tools/                             TEASER++ 构建、RPGO 导出、GLIM 转换
+docs/                              使用说明与数学推导
 ```
 
-### GLIM ROS 2 接口合并
+SOLiD 已并入主仓库，不再是子模块；内置第三方源码仅为 nanoflann，Eigen/PCL/GTSAM 等仍作为系统依赖。保留的 Git 子模块见 `.gitmodules`。
 
-ROS 2 节点、组件和离线查看器已纳入 `glim` 包，源码位于 `src/glim/ros2/`；不再单独构建 `glim_ros`。入口统一为 `ros2 run glim glim_rosnode`、`ros2 run glim glim_rosbag <bag目录>` 和 `ros2 run glim offline_viewer <dump目录>`。节点名、话题、配置键和 `glim::GlimROS` 组件类名保持不变。
-
-从旧工作区升级时，请在新终端仅 source ROS 环境后重新构建；旧的 `install/glim_ros` 是过期产物，不应继续使用。
-
-SuperLIO 保留 `config/common/`（传感器与前端）和 `config/relocation/`（重定位）；回环全部位于 [third_party/RPGO](src/SuperLIO_SLAM/third_party/RPGO/README.md)，支持其他 LIO 的标准话题或 C++ 接口。算法默认 CPU，编译默认自动检测 CUDA、缺失时回退 CPU 构建。
+- [Quickstart](docs/quickstart.md)
+- [SuperLIO 参数与话题](src/SuperLIO_SLAM/README.md)
+- [RPGO 输入契约、算法和设备配置](src/SuperLIO_SLAM/third_party/RPGO/README.md)
+- [SOLiD ROS 2 说明](src/SOLiD/README.md)
+- [GLIM 合并各阶段与数据结构](src/glim/docs/mapping_merge_pipeline.md)
+- [HBA](src/HBA/README.md) / [BALM2](src/BALM/README.md)
+- [回环与位姿图理论](docs/loop_pgo_path.md) / [重定位数学说明](docs/relocation_math.md)
