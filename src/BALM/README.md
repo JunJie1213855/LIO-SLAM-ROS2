@@ -1,0 +1,137 @@
+# BALM 2.0
+
+## Efficient and Consistent Bundle Adjustment on Lidar Point Clouds
+
+**Note: If your initial pose error is too large in real-world datasets, the plane detection module may not find enough planes (point association) to BA optimization. Our plane determination criteria may be strict for huge initial pose errors. So before optimization, please to check the planes (which are displayed in our implementation). If you really cannot provide better initial poses and want to get accurate results, you can try the process of "coarse-to-fine", namely from large voxel size and loose plane determination criteria, to small voxel size and strict plane determination criteria, using multiple optimization with different point associations.** 
+
+**BALM 2.0** is a basic and simple system to use bundle adjustment (BA) in lidar mapping. It includes three experiments in the paper. We try to keep the code as concise as possible, to avoid confusing the readers. It is notable that this package does not include the application experiments, which will be open-sourced in other projects. The paper  is available on Arxiv and more experiments details can be found in the [video](https://youtu.be/MDrIAyhQ-9E).
+
+<div align="center">
+    <img src="./pic/formulation.png" width = 50% >
+</div>
+
+**Related papers:**
+
+[Efficient and Consistent Bundle Adjustment on Lidar Point Clouds](https://arxiv.org/abs/2209.08854)
+
+[BALM: Bundle Adjustment for Lidar Mapping](https://ieeexplore.ieee.org/abstract/document/9366383)
+
+## 1. ROS 2 Humble dependencies
+
+This checkout's active package is **BALM 2.0**, named `balm2`, targeting Ubuntu
+22.04 / ROS 2 Humble and C++17. It uses PCL, Eigen and Ceres; GTSAM is not needed.
+
+```bash
+sudo apt install ros-humble-rclcpp ros-humble-pcl-conversions \
+  ros-humble-tf2-ros ros-humble-rviz2 libpcl-dev libeigen3-dev libceres-dev
+```
+
+`BALM-old/` is the upstream historical ROS 1 implementation. Its sources are
+preserved and a `COLCON_IGNORE` marker excludes it from ROS 2 package discovery.
+The `BALM1_test` executable in the active package is migrated alongside the other
+comparison methods; the separate legacy online odometry stack is not migrated.
+
+## 2. Build
+
+Run from the workspace root:
+
+```bash
+source /opt/ros/humble/setup.bash
+colcon build --packages-select balm2 --executor sequential
+source install/setup.bash
+```
+
+All seven original executables are installed: `consistency`, `benchmark_virtual`,
+`benchmark_realworld`, `PA_test`, `BAREG_test`, `BALM1_test` and `EF_test`.
+Launch files, RViz2 settings and the bundled `datas/` directory are installed into
+the package share directory, so launches do not depend on the working directory.
+
+## 3. Run
+
+```bash
+# Consistency experiment using the bundled simulator scans
+ros2 launch balm2 consistency.launch.py
+
+# Virtual point-cloud BA benchmark
+ros2 launch balm2 benchmark_virtual.launch.py tseed:=2
+
+# Real-world point-cloud BA benchmark
+ros2 launch balm2 benchmark_realworld.launch.py voxel_size:=2.0
+
+# Algorithm comparisons: PA_test, BAREG_test, BALM1_test, or EF_test
+ros2 launch balm2 compare.launch.py method:=PA_test tseed:=2
+```
+
+Every launch accepts `rviz:=false` for headless use and `keep_alive:=false` to exit
+after computation. By default, programs stay alive to serve their retained map
+and pose messages to RViz. ROS topics retain their upstream names, including the
+original spelling `/poseAray`. The fixed frame is `camera_init`; TF uses
+`camera_init` and `aft_mapped` without ROS 1's leading slash.
+
+Original terminal prompts are skipped by default (`interactive:=false`), because
+ROS 2 launch does not forward terminal input to its child process. To step
+through previews manually, run an executable directly instead:
+
+```bash
+ros2 run balm2 benchmark_virtual --ros-args -p interactive:=true -p tseed:=2
+```
+
+`benchmark_virtual` and all comparison methods accept `winSize`, `sufSize`,
+`ptsSize`, `point_noise`, `surf_range` and `tseed`. `benchmark_virtual` also accepts
+`full_flag`. The virtual launch retains the upstream launch defaults: 20 poses,
+20 planes and 40 points per plane per pose. The comparison launch defaults to
+10 poses, 20 planes and 40 points. `tseed` is the actual random seed and now applies
+to every comparison method.
+
+For custom consistency/real-world data, `file_path` is the directory **containing
+`datas/`**, not an HBA dataset directory. The default is the installed package
+share directory. Preserve the original layouts:
+
+```text
+<file_path>/datas/consistency/lidarPose.csv
+<file_path>/datas/consistency/1.pcd ... 101.pcd
+<file_path>/datas/benchmark_realworld/alidarPose.csv
+<file_path>/datas/benchmark_realworld/full0.pcd ...
+```
+
+Pose files use the upstream format: four comma-separated rows per 4x4 matrix.
+The real-world loader retains the upstream timestamp convention in matrix entry
+(3,3). A missing/invalid pose file or unreadable scan reports an error and exits.
+The consistency playback speed is controlled by `playback_rate` (default 10 Hz).
+Optimization timing uses a monotonic clock independent of ROS simulated time.
+
+Point clouds use reliable, transient-local QoS with a history depth of 200,
+retaining the upstream scan-chunk publishing pattern for the bundled datasets.
+Memory use grows with the retained cloud sizes; large custom datasets may exceed
+that history window. RViz2's supplied configuration uses matching topic QoS.
+
+### Migration validation
+
+Validated locally with ROS 2 Humble, PCL 1.12, Eigen 3.4 and Ceres 2.0:
+
+- All seven executables build and complete through their ROS 2 launch files with
+  `rviz:=false keep_alive:=false`.
+- Bundled real-world BA completes; the 101-scan consistency experiment completes
+  its 100-pose optimization and NEES calculation.
+- The virtual benchmark and all four comparison methods complete with `tseed:=2`.
+- A subscriber connected after virtual BA receives 16,000 retained map points
+  and 20 poses. Dynamic TF publishes `camera_init -> aft_mapped`.
+- Missing dataset and invalid-size parameters report errors; normal completion,
+  interactive cancellation and SIGINT release publishers and nodes cleanly.
+- RViz2 YAML classes match the installed plugins and built-in default panels.
+
+These checks validate migration and execution; they do not establish equivalent
+accuracy across all datasets or constitute a new scientific benchmark.
+
+## 4. Applications
+
+1. **Lidar-Inertial odometry with sliding window optimization**:  The github of [Voxel-SLAM](https://github.com/hku-mars/Voxel-SLAM).
+2. **Multiple-Lidar calibration**: The github of [MLCC](https://github.com/hku-mars/mlcc).
+3. **Global BA on large-scale dataset**: The github of  [HBA](https://github.com/hku-mars/HBA).
+
+## 5. Acknowledgement
+
+In the development of this package, we refer to [FAST-LIO2](https://github.com/hku-mars/FAST_LIO), [Hilti](https://www.hilti-challenge.com/), [VIRAL](https://ntu-aris.github.io/ntu_viral_dataset/) and [UrbanLoco](https://github.com/weisongwen/UrbanLoco) for source codes or datasets.
+
+[BALM知乎链接](https://zhuanlan.zhihu.com/p/711383612)
+

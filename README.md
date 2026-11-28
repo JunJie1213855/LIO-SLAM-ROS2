@@ -20,25 +20,36 @@ LIO 与重定位仅采用点到面观测，平面匹配失败的点直接丢弃�
 
 ## 构建
 
-本机使用 Ubuntu 22.04 / ROS 2 Humble；其他机器请调整工作区和 Livox 驱动路径。
+本机使用 Ubuntu 22.04 / ROS 2 Humble。首次构建需安装 PCL、GTSAM、Livox 驱动和 TEASER++；Livox 驱动作为已有 ROS 2 underlay 使用。构建新工作区时在未 source 旧工作区的终端加载基础依赖：
 
 ```bash
-cd /home/ros/rosws/SuperLIO_GLIM_ROS2
-source /opt/ros/humble/setup.bash
-source /home/ros/rosws/livox_ros_ws/install/setup.bash
-
-git submodule update --init --recursive
-python3 tools/build_teaserpp.py --jobs 1
-export LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH:-}
-
-MAKEFLAGS=-j2 colcon build --base-paths src src/SuperLIO_SLAM/third_party/RPGO --symlink-install --executor sequential \
-  --cmake-args -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM \
-  -DGTSAM_UNSTABLE_DIR=/usr/local/lib/cmake/GTSAM_UNSTABLE \
-  -DSUPERLIO_WITH_TEASER=ON -DBUILD_TESTING=ON
-source install/setup.bash
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+source /opt/ros/humble/setup.sh
+source /home/ros/ros_ws/livox_ros/install/setup.sh
+colcon build --executor sequential
+source install/setup.sh
 ```
 
-构建 SuperLIO 及其 RPGO 依赖时增加 `--packages-up-to super_lio_slam`。GLIM 与 SuperLIO 应使用一致的 GTSAM。只做建图和在线回环时，可跳过 TEASER++ 安装，并使用 `-DSUPERLIO_WITH_TEASER=OFF`。参考地图重定位需要 `-DSUPERLIO_WITH_TEASER=ON`。
+后续运行终端只需 `source install/setup.sh`，它会加载构建时记录的 ROS/Livox underlay。无需额外的 SOLiD/HBA 环境脚本或手动修改 `LD_LIBRARY_PATH`。
+
+根目录 `colcon_defaults.yaml` 自动配置包发现、Release、symlink-install 和一致的 GTSAM ABI。本机统一使用 `/usr/local/lib/cmake/GTSAM`；更换依赖安装位置时同步修改该配置。编译生成的 RPATH 保留链接库路径，避免 Humble 与 `/usr/local` 的同名 GTSAM 动态库混用。`colcon list` 可检查当前参与构建的包。
+
+SOLiD 源码现在位于 `src/SOLiD`，仅保留 ROS 2 接口与 C++ 核心。HBA 位于 `src/HBA`，用于合并后几何 BA；BALM2 安装完成后再纳入 Humble 构建验证。GLIM 当前由 `src/glim/COLCON_IGNORE` 排除，不参与默认构建。
+
+TEASER++ 缺失时先执行 `python3 tools/build_teaserpp.py --jobs 1`；只运行建图和回环可在构建命令后加 `--cmake-args -DSUPERLIO_WITH_TEASER=OFF`，但这会覆盖 colcon 默认 cmake 参数，应同时保留统一 GTSAM 和 RPATH 配置。
+
+ROS 2 入口：
+
+```bash
+ros2 launch super_lio_slam unitree_slam.launch.py
+ros2 launch solid_ros solid.launch.py config:=unitree_l1_no_loop \
+  cloud_topic:=/lio/cloud_world_dense odom_topic:=/lio/odom save_dir:=/absolute/new_session
+ros2 launch solid_multi_session align.launch.py \
+  sessions:="/absolute/firstpart /absolute/secondpart" save_dir:=/absolute/new_alignment
+ros2 launch hba hba.launch.py data_path:=/absolute/hba_input pcd_name_fill_num:=6 thread_num:=4
+```
+
+这些命令分别启动独立步骤。HBA 需要局部关键帧 PCD 和 `tx ty tz qw qx qy qz` 文本位姿，不能直接读取合并后的完整 PCD 作为 BA 输入。
 
 ## 文档与目录
 

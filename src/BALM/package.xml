@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>balm2</name>
+  <version>2.0.0</version>
+  <description>BALM 2.0 LiDAR bundle adjustment experiments for ROS 2 Humble.</description>
+  <maintainer email="u3007335@connect.hku.hk">zale</maintainer>
+  <license>GPL-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>ament_index_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>pcl_conversions</depend>
+  <depend>eigen</depend>
+  <depend>libpcl-all-dev</depend>
+  <depend>ceres-solver</depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

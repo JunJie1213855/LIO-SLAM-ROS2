@@ -1,0 +1,54 @@
+# UrbanNav 2020-03-14-16-45-35, SuperLIO vlp32 profile.
+# Vertical FOV measured from the first bag cloud; identity extrinsic matches vlp32.yaml.
+# Input: /lio/cloud_world_dense and /lio/odom.
+solid:
+  fov_up: 10.67
+  fov_down: -30.67
+  num_angle: 60
+  num_range: 40
+  num_height: 32
+  min_range: 3.0
+  max_range: 60.0
+  voxel_size: 0.4
+  use_weight: false
+  knn: 30
+  min_similarity: 0.0
+keyframe:
+  dist: 1.0
+  angle_deg: 10.0
+submap:
+  scans: 1
+  max_dist: 0.0
+loop:
+  exclude_recent: 50
+  min_score: 0.99
+  max_candidates: 1
+input:
+  cloud_in_world: true
+  weight_field: ''
+  extrinsic:
+    t:
+    - 0.0
+    - 0.0
+    - 0.0
+    R:
+    - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+loop_closing:
+  enable: true
+  submap_keyframes: 5
+  scan_voxel: 0.4
+  icp_voxel: 1.0
+  icp_max_dist: 2.0
+  icp_max_fitness: 0.3
+  odom_sigma_trans: 0.1
+  odom_sigma_rot_deg: 1.0
+  loop_sigma_trans: 0.5
+  loop_sigma_rot_deg: 3.0
