@@ -1,0 +1,20 @@
+name: ROS 2 Humble
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ros:humble-perception
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y python3-colcon-common-extensions libeigen3-dev libyaml-cpp-dev ros-humble-gtsam ros-humble-rviz2
+      - name: Build ROS 2 packages
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          MAKEFLAGS=-j2 colcon build --base-paths . --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=Release
+          source install/setup.sh
+          ros2 launch solid_ros solid.launch.py --show-args
+          ros2 launch solid_multi_session align.launch.py --show-args

@@ -1,9 +1,6 @@
 [submodule "third_party/TEASER-plusplus"]
 	path = src/SuperLIO_SLAM/third_party/teaserpp
 	url = https://github.com/MIT-SPARK/TEASER-plusplus.git
-[submodule "third_party/SOLiD"]
-	path = src/SOLiD
-	url = https://github.com/sparolab/SOLiD.git
 [submodule "third_party/fast_gicp"]
 	path = src/SuperLIO_SLAM/third_party/fast_gicp
 	url = https://github.com/koide3/fast_gicp.git
