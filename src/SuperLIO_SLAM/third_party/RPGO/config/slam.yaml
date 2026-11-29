@@ -1,9 +1,12 @@
 loop_backend_node:
   ros__parameters:
+    graph_solver: "kimera_pcm"  # PCM3D + LM; isam2 restores the legacy Huber backend
+    pcm_odom_threshold: -1.0    # negative disables raw-odometry consistency rejection
+    pcm_lc_threshold: 5.0       # Mahalanobis pairwise threshold, not meters/radians
     keyframe_cloud_voxel_size: 0.2
     keyframe_cloud_max_points: 30000
 
-    # iSAM2 graph, corrected map, and repeated-loop suppression.
+    # Pose graph, corrected map, and repeated-loop suppression.
     loop_min_interval: 20
     loop_candidate_radius_m: 15.0  # maximum raw-odometry distance for Scan Context candidates
     sc_candidate_count: 10  # eligible ring-key neighbors to compare

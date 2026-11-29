@@ -1,6 +1,7 @@
 # 第三方与独立后端
 
 - `RPGO/`：本项目维护的独立回环与位姿图优化包，见 [README](RPGO/README.md)。
+- `Kimera-RPGO/`：暂时保留的上游参考源码，由用户决定是否删除。PCM、求解器与最大团源码已整合进 `RPGO/`，构建和运行不再依赖此目录。
 - `SC/`：Scan Context 描述子，由 RPGO 编译引用。
 - SOLiD 已迁移到工作区 `src/SOLiD/`，提供独立 ROS 2 session 录制和多会话对齐。
 - `fast_gicp/`：RPGO 使用的 CPU/CUDA 精配准实现；原始供应商源码保持不变。

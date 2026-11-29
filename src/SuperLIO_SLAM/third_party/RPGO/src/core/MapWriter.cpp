@@ -1,4 +1,4 @@
-#include "rpgo/MapWriter.hpp"
+#include "rpgo/core/MapWriter.hpp"
 
 #include <array>
 #include <cmath>

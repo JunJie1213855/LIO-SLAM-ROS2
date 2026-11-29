@@ -1,0 +1,120 @@
+#include "rpgo/core/GraphOptimizer.hpp"
+
+#include <rpgo/core/RobustSolver.h>
+#include <gtsam/linear/NoiseModel.h>
+#include <gtsam/geometry/Pose3.h>
+#include <gtsam/nonlinear/ISAM2.h>
+#include <gtsam/slam/BetweenFactor.h>
+#include <gtsam/slam/PriorFactor.h>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace rpgo {
+namespace {
+gtsam::SharedNoiseModel diagonal(double rotation, double translation) {
+  gtsam::Vector6 sigma;
+  sigma << rotation, rotation, rotation, translation, translation, translation;
+  return gtsam::noiseModel::Diagonal::Sigmas(sigma);
+}
+}  // namespace
+
+class GraphOptimizer::Impl {
+ public:
+  explicit Impl(const Settings& s) {
+    if (s.graph_solver != "kimera_pcm" && s.graph_solver != "isam2")
+      throw std::invalid_argument("graph_solver must be kimera_pcm or isam2");
+    if (!std::isfinite(s.pcm_odom_threshold) ||
+        !std::isfinite(s.pcm_lc_threshold) || s.pcm_lc_threshold <= 0)
+      throw std::invalid_argument("PCM thresholds must be finite; lc threshold must be positive");
+    prior = diagonal(s.prior_rotation_sigma, s.prior_translation_sigma);
+    odometry = diagonal(s.odom_rotation_sigma, s.odom_translation_sigma);
+    const auto gaussian = diagonal(s.loop_rotation_sigma, s.loop_translation_sigma);
+    if (s.graph_solver == "kimera_pcm") {
+      rpgo::detail::RobustSolverParams params;
+      params.setPcm3DParams(s.pcm_odom_threshold, s.pcm_lc_threshold,
+                            rpgo::detail::Verbosity::QUIET);
+      params.solver = rpgo::detail::Solver::LM;
+      // Retain all verified hypotheses for later clique reselection. GNC is off.
+      kimera = std::make_unique<rpgo::detail::RobustSolver>(params);
+      loop = gaussian;  // PCM uses Gaussian covariance for Mahalanobis checks.
+    } else {
+      gtsam::ISAM2Params params;
+      params.relinearizeThreshold = 0.01;
+      params.relinearizeSkip = 1;
+      isam = std::make_unique<gtsam::ISAM2>(params);
+      loop = gtsam::noiseModel::Robust::Create(
+          gtsam::noiseModel::mEstimator::Huber::Create(s.loop_huber_k), gaussian);
+    }
+  }
+  std::unique_ptr<rpgo::detail::RobustSolver> kimera;
+  std::unique_ptr<gtsam::ISAM2> isam;
+  gtsam::SharedNoiseModel prior, odometry, loop;
+  std::vector<std::pair<std::size_t, std::size_t>> isam_loops;
+};
+
+GraphOptimizer::GraphOptimizer(const Settings& settings)
+    : impl_(std::make_unique<Impl>(settings)) {}
+GraphOptimizer::~GraphOptimizer() = default;
+
+void GraphOptimizer::addNode(std::size_t i, const Eigen::Isometry3d& raw,
+                             const Eigen::Isometry3d& previous_raw,
+                             const Eigen::Isometry3d& previous_optimized) {
+  auto& m = *impl_;
+  gtsam::NonlinearFactorGraph factors;
+  gtsam::Values initial;
+  if (!i) {
+    factors.add(gtsam::PriorFactor<gtsam::Pose3>(0, gtsam::Pose3(raw.matrix()), m.prior));
+    initial.insert(0, gtsam::Pose3(raw.matrix()));
+  } else {
+    const auto delta = gtsam::Pose3(previous_raw.matrix()).between(gtsam::Pose3(raw.matrix()));
+    factors.add(gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, m.odometry));
+    initial.insert(i, gtsam::Pose3(previous_optimized.matrix()).compose(delta));
+  }
+  if (m.kimera)
+    m.kimera->update(factors, initial, false);  // Propagate odometry; solve on loop changes.
+  else
+    m.isam->update(factors, initial);
+}
+
+void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
+                             const Eigen::Matrix4d& transform) {
+  if (i <= h + 1)
+    throw std::invalid_argument("Loop must connect nonconsecutive, increasing graph indices");
+  auto& m = *impl_;
+  gtsam::NonlinearFactorGraph factors;
+  factors.add(gtsam::BetweenFactor<gtsam::Pose3>(h, i, gtsam::Pose3(transform), m.loop));
+  if (m.kimera) {
+    m.kimera->update(factors);
+  } else {
+    gtsam::ISAM2UpdateParams parameters;
+    parameters.force_relinearize = true;
+    parameters.forceFullSolve = true;
+    m.isam->update(factors, gtsam::Values{}, parameters);
+    for (int k = 0; k < 3; ++k)
+      m.isam->update(gtsam::NonlinearFactorGraph{}, gtsam::Values{}, parameters);
+    m.isam_loops.emplace_back(h, i);
+  }
+}
+
+gtsam::Values GraphOptimizer::estimate() const {
+  const auto& m = *impl_;
+  return m.kimera ? m.kimera->calculateEstimate() : m.isam->calculateEstimate();
+}
+
+std::vector<std::pair<std::size_t, std::size_t>> GraphOptimizer::activeLoops() const {
+  const auto& m = *impl_;
+  if (!m.kimera) return m.isam_loops;
+  std::vector<std::pair<std::size_t, std::size_t>> loops;
+  // Kimera's selected graph may drop a previously selected hypothesis.
+  for (const auto& factor : m.kimera->getFactorsUnsafe()) {
+    const auto* edge = dynamic_cast<const gtsam::BetweenFactor<gtsam::Pose3>*>(factor.get());
+    if (!edge) continue;
+    const auto h = std::min(edge->key1(), edge->key2());
+    const auto i = std::max(edge->key1(), edge->key2());
+    if (i > h + 1) loops.emplace_back(h, i);
+  }
+  std::sort(loops.begin(), loops.end());
+  return loops;
+}
+}  // namespace rpgo

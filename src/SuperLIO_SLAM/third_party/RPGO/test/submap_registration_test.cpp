@@ -1,4 +1,4 @@
-#include "rpgo/Registration.hpp"
+#include "rpgo/core/Registration.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>

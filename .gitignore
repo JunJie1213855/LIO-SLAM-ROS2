@@ -51,7 +51,7 @@ __pycache__/
 *_export/
 *_dump/
 dump_*/
-
+maps/
 # Runtime logs
 *.log
 logs/

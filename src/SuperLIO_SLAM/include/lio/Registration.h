@@ -1,7 +1,7 @@
 #pragma once
 // Reference-map registration types and TEASER++ coarse registration.
 // Fine registration is provided by the independent rpgo library.
-#include "rpgo/Registration.hpp"
+#include "rpgo/core/Registration.hpp"
 namespace super_lio_slam {
 using rpgo::refineRegister;
 using rpgo::registerSubmaps;

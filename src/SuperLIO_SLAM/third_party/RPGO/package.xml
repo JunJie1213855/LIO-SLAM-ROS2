@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>rpgo</name><version>0.1.0</version>
-  <description>Frontend-independent Scan Context, fast_gicp and iSAM2 loop optimization.</description>
+  <description>Frontend-independent Scan Context, fast_gicp and Kimera PCM3D/LM or iSAM2 loop optimization.</description>
   <maintainer email="maintainer@example.com">RPGO maintainers</maintainer>
   <license>GPL-3.0-or-later</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

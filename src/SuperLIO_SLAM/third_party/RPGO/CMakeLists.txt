@@ -78,8 +78,27 @@ if(RPGO_HAS_CUDA)
   install(TARGETS rpgo_fast_gicp_cuda EXPORT rpgoTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
-add_library(rpgo_core SHARED src/Backend.cpp src/Devices.cpp src/GicpRegistration.cpp src/SubmapWindow.cpp src/MapWriter.cpp
+# PCM, graph solvers and clique search are native RPGO sources. No external
+# Kimera project or separate runtime library is required.
+add_library(rpgo_core SHARED
+  src/core/Backend.cpp
+  src/core/GraphOptimizer.cpp
+  src/core/GenericSolver.cpp
+  src/core/RobustSolver.cpp
+  src/core/Devices.cpp
+  src/core/GicpRegistration.cpp
+  src/core/SubmapWindow.cpp
+  src/core/MapWriter.cpp
+  src/utils/Logger.cpp
+  src/utils/RegistrationLog.cpp
+  src/utils/GraphUtils.cpp
+  src/max_clique_finder/findClique.cpp
+  src/max_clique_finder/findCliqueHeu.cpp
+  src/max_clique_finder/graphIO.cpp
+  src/max_clique_finder/utils.cpp
   ${RPGO_SCAN_CONTEXT_DIR}/Scancontext.cpp)
+install(DIRECTORY licenses/ DESTINATION share/${PROJECT_NAME}/licenses)
+
 add_library(rpgo::rpgo ALIAS rpgo_core)
 target_compile_features(rpgo_core PUBLIC cxx_std_20)
 target_include_directories(rpgo_core PUBLIC
@@ -111,6 +130,15 @@ endif()
 option(RPGO_BUILD_TESTING "Build standalone RPGO integration tests" ${rpgo_tests_default})
 if(RPGO_BUILD_TESTING)
   enable_testing()
+  add_executable(rpgo_registration_log_test test/registration_log_test.cpp)
+  target_link_libraries(rpgo_registration_log_test PRIVATE rpgo::rpgo)
+  add_test(NAME rpgo_registration_log_test COMMAND rpgo_registration_log_test)
+  add_executable(rpgo_pcm3d_util_test test/pcm3d_util_test.cpp)
+  target_link_libraries(rpgo_pcm3d_util_test PRIVATE rpgo::rpgo gtsam)
+  add_test(NAME rpgo_pcm3d_util_test COMMAND rpgo_pcm3d_util_test)
+  add_executable(rpgo_pcm_test test/pcm_test.cpp)
+  target_link_libraries(rpgo_pcm_test PRIVATE rpgo::rpgo gtsam)
+  add_test(NAME rpgo_pcm_test COMMAND rpgo_pcm_test)
   add_executable(rpgo_backend_test test/backend_test.cpp)
   target_link_libraries(rpgo_backend_test PRIVATE rpgo::rpgo)
   add_test(NAME rpgo_backend_test COMMAND rpgo_backend_test)

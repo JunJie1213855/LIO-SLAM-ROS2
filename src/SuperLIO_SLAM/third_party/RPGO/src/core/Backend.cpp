@@ -1,6 +1,8 @@
-#include "rpgo/Backend.hpp"
+#include "rpgo/core/Backend.hpp"
 #include "Scancontext.h"
-#include "rpgo/MapWriter.hpp"
+#include "rpgo/core/GraphOptimizer.hpp"
+#include "rpgo/core/MapWriter.hpp"
+#include "rpgo/utils/RegistrationLog.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -9,12 +11,6 @@
 #include <cstdio>
 #include <deque>
 #include <gtsam/geometry/Pose3.h>
-#include <gtsam/linear/LossFunctions.h>
-#include <gtsam/linear/NoiseModel.h>
-#include <gtsam/nonlinear/ISAM2.h>
-#include <gtsam/nonlinear/NonlinearFactorGraph.h>
-#include <gtsam/slam/BetweenFactor.h>
-#include <gtsam/slam/PriorFactor.h>
 #include <mutex>
 #include <optional>
 #include <pcl/common/transforms.h>
@@ -27,23 +23,6 @@ namespace rpgo
   namespace
   {
     using Clock = std::chrono::steady_clock;
-    gtsam::ISAM2Params graphParameters()
-    {
-      gtsam::ISAM2Params p;
-      p.relinearizeThreshold = 0.01;
-      p.relinearizeSkip = 1;
-      return p;
-    }
-    gtsam::Vector6 sigmas(double rotation, double translation)
-    {
-      gtsam::Vector6 s;
-      s << rotation, rotation, rotation, translation, translation, translation;
-      return s;
-    }
-    gtsam::Pose3 pose(const Eigen::Isometry3d &t)
-    {
-      return gtsam::Pose3(t.matrix());
-    }
     double milliseconds(Clock::time_point start)
     {
       return std::chrono::duration<double, std::milli>(Clock::now() - start)
@@ -122,17 +101,12 @@ namespace rpgo
   public:
     Impl(Settings settings, Callbacks callbacks)
         : settings_(std::move(settings)), callbacks_(std::move(callbacks)),
-          source_(settings_.submap), isam_(graphParameters())
+          source_(settings_.submap), graph_(settings_)
     {
       validate(settings_);
-      prior_ = gtsam::noiseModel::Diagonal::Sigmas(sigmas(
-          settings_.prior_rotation_sigma, settings_.prior_translation_sigma));
-      odometry_ = gtsam::noiseModel::Diagonal::Sigmas(sigmas(
-          settings_.odom_rotation_sigma, settings_.odom_translation_sigma));
-      loop_ = gtsam::noiseModel::Robust::Create(
-          gtsam::noiseModel::mEstimator::Huber::Create(settings_.loop_huber_k),
-          gtsam::noiseModel::Diagonal::Sigmas(sigmas(
-              settings_.loop_rotation_sigma, settings_.loop_translation_sigma)));
+      log(LogLevel::Info, "Graph solver=%s PCM odom_threshold=%.3f lc_threshold=%.3f",
+          settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
+          settings_.pcm_lc_threshold);
       worker_ = std::thread(&Impl::worker, this);
     }
     ~Impl()
@@ -294,7 +268,7 @@ namespace rpgo
         {
           std::lock_guard<std::mutex> lock(graph_mutex_);
           for (std::size_t h = 0; h < index; ++h)
-            if (eligible(input.stamp_ns, input.odom_from_body, h) &&
+            if (h + 1 < index && eligible(input.stamp_ns, input.odom_from_body, h) &&
                 descriptors_[h].context.squaredNorm() > 0)
               matches.push_back(
                   {(descriptors_[h].key - descriptor.key).squaredNorm(), h});
@@ -414,24 +388,11 @@ namespace rpgo
     }
     void addGraphNode(std::size_t i)
     {
-      gtsam::NonlinearFactorGraph factors;
-      gtsam::Values initial;
-      const auto raw = pose(snapshot_.frames[i].odom_pose);
-      if (!i)
-      {
-        factors.add(gtsam::PriorFactor<gtsam::Pose3>(0, raw, prior_));
-        initial.insert(0, raw);
-      }
-      else
-      {
-        const auto delta = pose(snapshot_.frames[i - 1].odom_pose).between(raw);
-        factors.add(
-            gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, odometry_));
-        initial.insert(i, pose(snapshot_.frames[i - 1].map_pose).compose(delta));
-      }
-      isam_.update(factors, initial);
+      const auto& frame = snapshot_.frames[i];
+      const auto& previous = snapshot_.frames[i ? i - 1 : 0];
+      graph_.addNode(i, frame.odom_pose, previous.odom_pose, previous.map_pose);
       snapshot_.frames[i].map_pose =
-          Eigen::Isometry3d(isam_.calculateEstimate<gtsam::Pose3>(i).matrix());
+          Eigen::Isometry3d(graph_.estimate().at<gtsam::Pose3>(i).matrix());
       snapshot_.map_from_odom =
           snapshot_.frames[i].map_pose * snapshot_.frames[i].odom_pose.inverse();
     }
@@ -473,46 +434,35 @@ namespace rpgo
         initial = "odom";
         result = registerSubmaps(source, target, current, s, odom);
       }
-      log(LogLevel::Info,
-          "GICP %zu -> %zu %s: initial=%s mse=%.4f m2 overlap=%.3f "
-          "current_overlap=%.3f inliers=%zu info_ratio=%.6f fine_ms=%.1f "
-          "stage=%s algorithm=%s device=%s",
-          c.historical, task.index, result.accepted ? "accepted" : "rejected",
-          initial, result.mse, result.overlap, result.current_overlap,
-          result.inliers, result.information_ratio, result.fine_ms,
-          result.reason.c_str(), s.algorithm.c_str(), s.device.c_str());
+      const detail::RegistrationLogContext diagnostic{
+          c.historical, task.index, initial,
+          std::string_view(initial) == "odom" ? odom : sc_initial,
+          source->size(), target->size(), current->size()};
+      log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
       if (!result.accepted)
         return std::nullopt;
       return result;
     }
-    void commit(std::size_t i, std::size_t h,
+    bool commit(std::size_t i, std::size_t h,
                 const RegistrationResult &observation)
     {
       const auto begin = Clock::now();
       std::lock_guard<std::mutex> event_lock(event_mutex_);
       Snapshot update;
+      bool selected = false;
       {
         std::lock_guard<std::mutex> lock(graph_mutex_);
-        if (faulted_ || i >= snapshot_.frames.size() || h >= i ||
+        if (faulted_ || i >= snapshot_.frames.size() || h + 1 >= i ||
             !eligible(snapshot_.frames[i].stamp_ns, snapshot_.frames[i].odom_pose,
                       h) ||
             (last_loop_ && (i <= *last_loop_ ||
                             i - *last_loop_ < static_cast<std::size_t>(
                                                   settings_.loop_min_interval))))
-          return;
+          return false;
         try
         {
-          gtsam::NonlinearFactorGraph factors;
-          factors.add(gtsam::BetweenFactor<gtsam::Pose3>(
-              h, i, gtsam::Pose3(observation.transform), loop_));
-          gtsam::ISAM2UpdateParams parameters;
-          parameters.force_relinearize = true;
-          parameters.forceFullSolve = true;
-          isam_.update(factors, gtsam::Values{}, parameters);
-          for (int k = 0; k < 3; ++k)
-            isam_.update(gtsam::NonlinearFactorGraph{}, gtsam::Values{},
-                         parameters);
-          const auto estimate = isam_.calculateEstimate();
+          graph_.addLoop(h, i, observation.transform);
+          const auto estimate = graph_.estimate();
           for (std::size_t j = 0; j < snapshot_.frames.size(); ++j)
             snapshot_.frames[j].map_pose =
                 Eigen::Isometry3d(estimate.at<gtsam::Pose3>(j).matrix());
@@ -522,19 +472,27 @@ namespace rpgo
           faulted_ = true;
           throw;
         }
-        snapshot_.loops.emplace_back(h, i);
-        last_loop_ = i;
+        const auto active = graph_.activeLoops();
+        snapshot_.loops = active;
+        selected = std::find(active.begin(), active.end(), std::pair{h, i}) != active.end();
+        if (selected) last_loop_ = i;
         const auto &latest = snapshot_.frames.back();
         snapshot_.map_from_odom = latest.map_pose * latest.odom_pose.inverse();
         ++snapshot_.revision;
         update = snapshot_;
       }
+      // This is a graph event even when PCM rejects the new hypothesis.
+      // false denotes ingestion and would republish a duplicate KeyFrame.
       notify(update, true);
       log(LogLevel::Info,
-          "Loop %zu -> %zu accepted: GICP mse %.4f overlap %.3f graph=%.1f ms "
-          "latest=%zu",
-          h, i, observation.mse, observation.overlap, milliseconds(begin),
-          update.frames.size() - 1);
+          "Loop %zu -> %zu %s: Solver=%s MSE=%.4f %sOverlap=%.3f%s GraphMs=%.1f "
+          "ActiveLoops=%zu Latest=%zu Stage=%s",
+          h, i, selected ? "\033[1;32mAccept\033[0m" : "\033[1;31mRejected\033[0m",
+          settings_.graph_solver.c_str(), observation.mse,
+          selected ? "\033[1;32m" : "", observation.overlap, selected ? "\033[0m" : "",
+          milliseconds(begin), update.loops.size(), update.frames.size() - 1,
+          selected ? "GraphSelected" : "\033[1;31mPCMNotSelected\033[0m");
+      return selected;
     }
     void enqueue(Task task)
     {
@@ -590,8 +548,7 @@ namespace rpgo
             const auto result = verify(task, c);
             if (result)
             {
-              commit(task.index, c.historical, *result);
-              break;
+              if (commit(task.index, c.historical, *result)) break;
             }
             if (milliseconds(begin) > settings_.registration_budget_ms)
               break;
@@ -632,9 +589,7 @@ namespace rpgo
     std::optional<std::int64_t> first_stamp_, last_stamp_;
     std::optional<std::size_t> last_loop_;
     Clock::time_point last_ingest_log_{};
-    gtsam::ISAM2 isam_;
-    gtsam::noiseModel::Diagonal::shared_ptr prior_, odometry_;
-    gtsam::noiseModel::Base::shared_ptr loop_;
+    GraphOptimizer graph_;
     std::mutex queue_mutex_;
     std::condition_variable queue_cv_, idle_cv_;
     std::deque<Task> tasks_;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rpgo/Registration.hpp"
+#include "rpgo/core/Registration.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -36,6 +36,7 @@ namespace rpgo
   {
     std::uint64_t revision = 0;
     std::vector<Frame> frames;
+    // Currently selected graph loops; PCM may remove previously selected ones.
     std::vector<std::pair<std::size_t, std::size_t>> loops;
     Eigen::Isometry3d map_from_odom = Eigen::Isometry3d::Identity();
   };
@@ -60,7 +61,10 @@ namespace rpgo
     double odom_rotation_sigma = 0.03;
     double loop_translation_sigma = 0.25;
     double loop_rotation_sigma = 0.05;
-    double loop_huber_k = 1.5;
+    double loop_huber_k = 1.5;  // Legacy isam2 mode only.
+    std::string graph_solver = "kimera_pcm";  // kimera_pcm (PCM3D + LM) or isam2.
+    double pcm_odom_threshold = -1.0;  // Negative disables raw-odometry consistency gate.
+    double pcm_lc_threshold = 5.0;  // Mahalanobis distance, not meters/radians.
   };
 
   enum class LogLevel
@@ -76,7 +80,9 @@ namespace rpgo
     // may inspect snapshot(), but must not call ingest(), wait(), saveMap() or destroy the
     // backend. Keep it short; expensive map assembly belongs on a separate
     // worker.
-    std::function<void(const Snapshot &, bool loop_accepted)> on_update;
+    // graph_update=false: new keyframe; true: loop-processing graph refresh,
+    // including rejected hypotheses. Inspect Snapshot.loops for selected edges.
+    std::function<void(const Snapshot &, bool graph_update)> on_update;
     // May run concurrently on the ingest and registration threads; do not reenter the backend.
     std::function<void(LogLevel, const std::string &)> log;
   };

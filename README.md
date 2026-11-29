@@ -9,7 +9,7 @@
 | 模块 | 职责 | ROS 2 包 |
 | --- | --- | --- |
 | SuperLIO | IMU 传播、点云去畸变、点到面迭代 ESKF、体素地图更新 | `super_lio_slam` |
-| RPGO | Scan Context 检索、fast_gicp 配准、iSAM2 回环、优化地图保存 | `rpgo` |
+| RPGO | Scan Context 检索、fast_gicp 配准、Kimera PCM3D/LM 回环、优化地图保存 | `rpgo` |
 | SOLiD | 描述子检索、可选单会话回环、session 保存 | `solid_ros` |
 | SOLiD 多会话 | 跨会话检索、GICP 验证、变换共识、关键帧位姿图联合优化 | `solid_multi_session` |
 | GLIM | 子图与几何因子图优化、Offline Viewer 交互合并；默认不构建 | `glim` |

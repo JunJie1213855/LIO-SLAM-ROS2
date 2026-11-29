@@ -1,13 +1,19 @@
 # RPGO
 
-独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、fast_gicp、Scan Context 和 GTSAM；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
+独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、fast_gicp、Scan Context 和 GTSAM；PCM 与求解器源码已由 Kimera-RPGO 移植并内置；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
 
 ## 目录与职责
 
 ```text
 RPGO/
-  include/rpgo/       通用 C++ API：Backend、Registration、MapWriter
-  src/               Scan Context 检索、fast_gicp 配准、iSAM2、子图与地图导出
+  include/rpgo/core/              通用 API、图适配器与求解器头文件
+  include/rpgo/outlier/           PCM 与外点筛选接口
+  include/rpgo/max_clique_finder/ 最大团搜索头文件
+  include/rpgo/utils/             几何、图与日志工具头文件
+  src/core/                      后端、配准、地图、图适配器及求解器
+  src/max_clique_finder/          最大团搜索实现
+  src/utils/                     日志和图工具实现
+  licenses/                      移植代码的许可、版权及来源说明
   ros2/include/      ROS 节点头文件
   ros2/src/          标准话题/关键帧输入、时间同步、TF、可视化、保存服务
   ros2/msg/          RPGO 自己的 KeyFrame 消息
@@ -18,7 +24,7 @@ RPGO/
   examples/          独立 find_package(rpgo) 外部 LIO 消费示例
 ```
 
-源码仅位于 `src/SuperLIO_SLAM/third_party/RPGO`，不使用工作区软链接。由于 RPGO 嵌套在 SuperLIO 包中，构建时通过 `--base-paths src src/SuperLIO_SLAM/third_party/RPGO` 显式发现它。该入口避免扫描供应商自带的 ROS 工程，不需要在上游 Git 子模块中添加 `COLCON_IGNORE`。
+源码仅位于 `src/SuperLIO_SLAM/third_party/RPGO`，不使用工作区软链接。由于 RPGO 嵌套在 SuperLIO 包中，根目录 `colcon_defaults.yaml` 已将其加入 `base-paths`，从工作区根目录执行普通构建即可发现。该入口避免扫描供应商自带的 ROS 工程，不需要在上游 Git 子模块中添加 `COLCON_IGNORE`。
 
 ## 算法与设备
 
@@ -37,21 +43,21 @@ RPGO/
 
 ## 构建
 
-工作区已安装 GTSAM、PCL 和 Livox 驱动的情况下：
+工作区已安装 GTSAM、PCL 和 Livox 驱动的情况下，在工作区根目录执行：
 
 ```bash
-cd /home/ros/rosws/SuperLIO_GLIM_ROS2
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 source /opt/ros/humble/setup.bash
-source /home/ros/rosws/livox_ros_ws/install/setup.bash
-export LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH:-}
-MAKEFLAGS=-j2 colcon build --base-paths src src/SuperLIO_SLAM/third_party/RPGO --symlink-install --executor sequential \
-  --packages-up-to super_lio_slam \
-  --cmake-args -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM \
-  -DRPGO_WITH_CUDA=AUTO -DRPGO_BUILD_TESTING=ON -DBUILD_TESTING=ON
-source install/setup.bash
+source /home/ros/ros_ws/livox_ros/install/setup.bash
+colcon build --executor sequential
+source install/setup.sh
 ```
 
-只构建独立后端：`colcon build --base-paths src src/SuperLIO_SLAM/third_party/RPGO --packages-select rpgo --cmake-args -DRPGO_WITH_CUDA=AUTO`。SuperLIO 的重定位另需已安装的 TEASER++，只构建 RPGO 不需要 Livox 或 TEASER++。
+只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。只构建 RPGO 不需要 Livox 或 TEASER++。
+
+PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`，不再生成或链接 `librpgo_kimera.so`，也不使用 `RPGO_KIMERA_DIR`。原 `third_party/Kimera-RPGO/` 暂时保留，作为上游参考，不参与构建，删除与否由用户决定。
+
+移植来源、原始提交、许可证和文件映射见 [licenses/README.md](licenses/README.md)。内部求解器命名空间统一为 `rpgo::detail`，最大团模块为 `rpgo::detail::FMC`；对外接口仍为 `rpgo::Backend` 等。统一使用 `rpgo/core/Backend.hpp`、`rpgo/core/Registration.hpp`、`rpgo/core/MapWriter.hpp`，所有转发头文件已移除，工作区内调用及示例均使用实际定义所在的路径。PCM 为头文件模板实现，位于 `include/rpgo/outlier/`。
 
 GPU 构建依赖缺失时，可在 fast_gicp 仓库中执行 `git submodule update --init thirdparty/nvbio`。CUDA toolkit 与宿主编译器应互相兼容；架构可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 显式指定。WSL 使用 Linux CUDA toolkit，而不是 Windows PATH 中的 nvcc.exe。
 
@@ -68,6 +74,41 @@ cmake -S src/SuperLIO_SLAM/third_party/RPGO/examples -B build/rpgo_consumer \
   -DCMAKE_PREFIX_PATH="$PWD/install/rpgo_standalone"
 cmake --build build/rpgo_consumer --parallel 2
 ```
+
+## Kimera PCM 回环筛选
+
+RPGO 仅保留三维位姿路径：`gtsam::Pose3` / `SE(3)`，包含 XYZ 和 roll/pitch/yaw 六自由度。保留 `PCM3D` 和 `PcmSimple3D`，在线后端默认使用前者；二维 PCM 参数、类型、求解分支和二维 G2O 导出代码已移除。PCM 模板显式限制为 `Pose3`。Scan Context 的极坐标矩阵仍用于描述三维点云。
+
+默认处理链为（PCM 源码内置于 RPGO）：
+
+```text
+连续 LIO → Scan Context 候选 → fast_gicp 几何验证
+        → Kimera PCM3D 一致性图与团选择 → LM 优化 → 校正轨迹 / 地图
+```
+
+此版本 Kimera 使用启发式最大团搜索，不保证求得数学上的全局最大团。PCM 的外点是回环约束，不是点云中的动态物体；它不能自动删除行人、车辆或过期地图点。
+
+ROS 参数（也可直接通过 `rpgo.launch.py` 同名参数覆盖）：
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `graph_solver` | `kimera_pcm` | PCM3D + LM；`isam2` 恢复原 Huber + iSAM2 后端 |
+| `pcm_odom_threshold` | `-1.0` | 与原始里程计的一致性 Mahalanobis 距离门限；负数关闭此检查，避免直接否定累积漂移较大的真回环 |
+| `pcm_lc_threshold` | `5.0` | 回环两两一致性的 Mahalanobis 距离门限，必须为正，不是米或弧度 |
+
+两项门限均受里程计/回环协方差影响，`graph_*_sigma` 仍需按数据设置。PCM 模式使用高斯回环噪声计算一致性，`graph_loop_huber_k` 仅在 `isam2` 模式使用，当前未启用 GNC。
+
+```bash
+ros2 launch rpgo rpgo.launch.py graph_solver:=kimera_pcm pcm_lc_threshold:=5.0
+# 使用原后端进行对比：
+ros2 launch rpgo rpgo.launch.py graph_solver:=isam2
+```
+
+GICP 的绿色 `Accept` 表示通过几何验收；`Loop ... Accept` 且 `Stage=GraphSelected` 表示当前被图优化器选中，红色 `Loop ... Rejected` 且 `Stage=PCMNotSelected` 表示当前未被 PCM 选中。一条孤立错误回环在没有其他证据时仍可能入选，PCM 不保证首次回环正确。新回环到来后可能重新选择一致集合；`Snapshot.loops` 和 RViz 回环线均表示当前集合，轨迹、地图和 `map_from_odom` 同步更新。
+
+GICP 日志使用 ANSI 局部颜色和首字母大写的字段名：`Initial`、`MSE`、`Overlap`、`CurrentOverlap`、`Inliers`、`InfoRatio`、`FineMs`、`Stage`、`Algorithm`、`Device`。`Rejected` 和未达到门限的已计算指标标红；通过验收时 `Accept`、`Overlap` 和 `CurrentOverlap` 标绿。数值旁附比较符及门限，与代码的严格/非严格边界一致。尚未计算的指标显示 `N/A`；例如覆盖率检查提前拒绝时，不能把信息矩阵尚未计算的比值当作零值退化。点数不足时额外输出 `SourcePoints` / `TargetPoints` / `CurrentPoints`，修正量过大时额外输出 `RefinementTranslation` / `RefinementRotation`。通过 `tee` 保存的原始日志会保留颜色转义序列，程序解析前可先剥离 ANSI 控制码。
+
+为保持里程计链与回环边可区分，后端仅检索非相邻历史节点。所有 Kimera 调用仍在后端图锁内串行执行；新增里程计节点只传播位姿，回环到来时批量 LM 优化，长序列应关注日志中的 `graph` 耗时。
 
 ## 连接 SuperLIO 或其他 LIO
 
@@ -124,9 +165,28 @@ backend.saveMap("optimized.pcd", 0.2);
 
 `examples` 可读取任意 LIO 导出的清单，逐行格式为 `id stamp_ns tx ty tz qx qy qz qw body_cloud.pcd`；输出合并优化地图。
 
+## 前端位姿如何接入优化图
+
+令 `O_i = odom_pose` 为前端原始位姿，`X_i = map_pose` 为图中的优化位姿。RPGO 保存原始位姿，通过相邻原始位姿计算里程计边，并在上一节点的优化位姿上接续新节点：
+
+```text
+里程计边测量：Z_(i-1,i) = inverse(O_(i-1)) * O_i
+新节点初值：  X_i_initial = X_(i-1) * Z_(i-1,i)
+当前校正：    T_map_odom = X_latest * inverse(O_latest)
+后续位姿接续：X_new_initial = T_map_odom * O_new
+```
+
+这些运算均为 SE(3) 变换复合。首节点使用原始位姿并添加先验；之后的原始绝对位姿不会直接作为地图系位姿。回环更新全部图节点的 `map_pose`，保留原始 `odom_pose` 和里程计测量。异步回环返回时，校正使用图中最新节点，回环边仍连接原来的两个端点。
+
+默认 `kimera_pcm` 模式在新增里程计节点时传播位姿，回环更新时执行 PCM 筛选与 LM；`isam2` 模式在新增节点时也调用 iSAM2 更新。上述新节点初值规则两种模式共用，优化器可进一步调整估计。
+
+公式、数值示例与代码对应见 [关键帧与里程计图的建立](docs/loop_pgo_path.md#3-关键帧与里程计图的建立) 和 [最新 map→world 修正和前端输出](docs/loop_pgo_path.md#18-最新-mapworld-修正和前端输出)。
+
 ## 输出与保存
 
 沿用 `/lio_slam/odom`、`/lio_slam/path`、`/lio_slam/map`、`/lio_slam/loop_markers`。`/lio_slam/keyframe` 由 RPGO 发布已接收关键帧，类型改为 `rpgo/msg/KeyFrame`，可供 GLIM 导出工具录制。
+
+`/lio_slam/odom` 在关键帧入图或回环图更新时发布最新关键帧的优化位姿，时间戳为该关键帧时间，不是每条前端里程计消息对应的高频输出。高频地图系位姿可由当前 `T_map_odom` 与同一时刻的前端位姿复合获得；历史优化轨迹和地图则逐帧使用各节点自己的 `map_pose`。
 
 TF 为 `map_frame_id → odom_frame_id → body_frame_id`；前端负责后一段。PGO 校正仅通过第一段和优化输出体现，前端状态连续。TF 时间来自输入数据，不以墙钟推进。
 

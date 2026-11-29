@@ -1,4 +1,4 @@
-#include "rpgo/Registration.hpp"
+#include "rpgo/core/Registration.hpp"
 
 #include <Eigen/Eigenvalues>
 #include <chrono>
@@ -87,6 +87,8 @@ namespace rpgo
       return out;
     // 先撤销粗配准的通过标记，任何精配准中途失败都必须返回拒绝结果。
     out.accepted = false;
+    // Keep uncomputed diagnostics distinct from a measured degenerate ratio.
+    out.information_ratio = std::numeric_limits<double>::quiet_NaN();
     const auto begin = std::chrono::steady_clock::now();
     auto finish = [&](const std::string &reason)
     {

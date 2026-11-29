@@ -180,7 +180,9 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_voxel_size:=0.2 save_map_on_shutdown:=true
 ```
 
-默认输入 `/lio/cloud_world`、`/lio/odom`。RPGO 独立选择关键帧，执行 Scan Context → fast_gicp → iSAM2，发布 `map → world`。支持其他 LIO 的标准点云与里程计输入，坐标系、同步与设备配置见 [RPGO README](../src/SuperLIO_SLAM/third_party/RPGO/README.md)。
+默认输入 `/lio/cloud_world`、`/lio/odom`。RPGO 独立选择关键帧，执行 Scan Context → fast_gicp → Kimera PCM3D → LM（`graph_solver:=isam2` 可切回原后端），发布 `map → world`。支持其他 LIO 的标准点云与里程计输入，坐标系、同步与设备配置见 [RPGO README](../src/SuperLIO_SLAM/third_party/RPGO/README.md)。
+
+RPGO 用相邻原始 LIO 位姿的相对增量建立里程计边，新节点初值为“上一节点优化位姿 × 原始运动增量”。回环后保留原始里程计，用最新图节点更新 `T_map_odom = X_latest * inverse(O_latest)`，后续节点继续接入优化轨迹；不向 SuperLIO 的 ESKF 回写校正。`/lio_slam/odom` 按关键帧入图或回环图更新发布，高频地图系位姿可由 `map → world → imu` 的 TF 链获得。详细公式见 [前端位姿如何接入优化图](../src/SuperLIO_SLAM/third_party/RPGO/README.md#前端位姿如何接入优化图)。
 
 默认 CPU GICP；启动时可选 `registration_algorithm:=vgicp registration_device:=cpu`。CUDA 编译条件齐全时可选 `registration_algorithm:=vgicp registration_device:=cuda`；`RPGO_WITH_CUDA=AUTO` 在缺少编译环境时回退 CPU 构建，运行默认仍为 CPU。
 

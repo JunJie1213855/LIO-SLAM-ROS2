@@ -111,6 +111,10 @@ namespace rpgo_ros
     path_max_poses_ = declare_parameter<int>("path_max_poses", 10000);
     tf_publish_rate_hz_ = declare_parameter<double>("tf_publish_rate_hz", 20.0);
 
+    settings.graph_solver = declare_parameter<std::string>("graph_solver", "kimera_pcm");
+    settings.pcm_odom_threshold = declare_parameter<double>("pcm_odom_threshold", -1.0);
+    settings.pcm_lc_threshold = declare_parameter<double>("pcm_lc_threshold", 5.0);
+
     // gtsam 回环优化中的先验信息
     const double prior_trans =
         declare_parameter<double>("graph_prior_translation_sigma", 0.001);
@@ -303,8 +307,8 @@ namespace rpgo_ros
     map_thread_ = std::thread(&LoopBackendNode::mapWorker, this);
     RCLCPP_INFO(
         get_logger(),
-        "Loop backend ready: RPGO Scan Context + fast_gicp + iSAM2; input=%s",
-        input_mode_.c_str());
+        "Loop backend ready: RPGO Scan Context + fast_gicp + %s; input=%s",
+        settings.graph_solver.c_str(), input_mode_.c_str());
   }
   LoopBackendNode::~LoopBackendNode()
   {

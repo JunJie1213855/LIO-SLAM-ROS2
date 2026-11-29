@@ -1,12 +1,14 @@
-# Scan Context 闭环检测、GICP 配准与 iSAM2 PGO 的理论和实现
+# Scan Context 闭环检测、GICP 配准与 PCM / PGO 的理论和实现
 
-本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与 iSAM2 优化。参考地图重定位使用独立的 [TEASER++ 与 GICP 流程](../../../../../docs/relocation_math.md#6-粗配准与精配准)。
+本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与图优化。默认 `graph_solver=kimera_pcm` 使用 Kimera PCM3D + LM；本文关于 Huber、iSAM2 调用的细节对应可选的 `graph_solver=isam2` 模式。参数与切换命令见 [RPGO README](../README.md#kimera-pcm-回环筛选)。参考地图重定位使用独立的 [TEASER++ 与 GICP 流程](../../../../../docs/relocation_math.md#6-粗配准与精配准)。
 
 文中“闭环”和“回环”含义相同。**检索到候选、得到配准变换、接收图约束、完成地图更新是四个不同阶段。** 数学推导、当前实现和未实现的扩展分别说明，参数以实际加载 YAML 为准。
 
 ## 1. 整体流程
 
-通用 ROS 适配层从标准点云和里程计输入构造同一时刻的机体系关键帧和原始 LIO 位姿。后端建立里程计因子，并对符合时间与距离门限的历史关键帧做 Scan Context 匹配。候选通过多帧子图 GICP 和质量检查后，作为相对位姿约束加入 iSAM2。优化结果用于发布轨迹、重建地图以及计算 map→world 修正。
+位姿与 PCM 均采用 `gtsam::Pose3`（SE(3)，六自由度）。本包已移除二维 PCM 和二维导出分支；Scan Context 仍以极坐标矩阵描述三维点云。
+
+通用 ROS 适配层从标准点云和里程计输入构造同一时刻的机体系关键帧和原始 LIO 位姿。后端建立里程计因子，并对符合时间与距离门限的历史关键帧做 Scan Context 匹配。候选通过多帧子图 GICP 和质量检查后，提交给图后端。默认由 Kimera PCM3D 选择相互一致的回环集合，再以 LM 优化；`isam2` 模式直接加入带 Huber 核的 iSAM2 图。优化结果用于发布轨迹、重建地图以及计算 map→world 修正。
 
 ## 2. 坐标系与变量
 
@@ -49,9 +51,13 @@ $$
 
 ## 3. 关键帧与里程计图的建立
 
+**RPGO 保存前端的原始绝对位姿，但使用相邻原始位姿的相对增量建立里程计边，并把增量接到上一节点的优化位姿上，作为新节点初值。** 回环后不会直接把新到达的原始绝对位姿作为地图系位姿。
+
 前端根据平移、旋转和最长时间间隔选择关键帧。公共 slam.yaml 当前设置为 1.5 m、10°、3 s；传感器和启动参数可以覆盖这些值。
 
 收到关键帧后，后端先检查输入合法性、点数和 ID 顺序，再保存局部点云及原始位姿。后端索引是自身连续索引，不一定等于输入消息 ID。
+
+### 3.1 里程计测量与新节点初值
 
 相邻关键帧的里程计测量为：
 
@@ -74,6 +80,22 @@ X_{i-1}^{\mathrm{stored}}Z^{\mathrm{odom}}_{i-1,i}.
 $$
 
 该式把最新原始相对运动接到已有优化轨迹后面。首节点初值为 \(O_0\)，并添加首帧位姿先验。
+
+例如，只考虑一维平移：前端上一帧在 10 m、当前帧在 11 m，回环已把上一帧优化到 8 m，则新节点初值为 \(8+(11-10)=9\) m。实际计算使用 SE(3) 的求逆与复合，同时处理旋转和平移，不是直接相减欧拉角或逐项相加位姿。
+
+里程计测量始终由两个原始位姿计算；不能用 \((X_{i-1}^{\mathrm{stored}})^{-1}O_i\) 作为测量，因为两者的世界参考系不同。优化更新 `map_pose`，不覆盖 `odom_pose`，也不根据优化后的节点重新生成原始里程计测量。
+
+### 3.2 当前代码与求解时机
+
+[Backend::addGraphNode()](../src/core/Backend.cpp) 将当前 `odom_pose`、上一节点 `odom_pose` 和上一节点 `map_pose` 传入 [GraphOptimizer::addNode()](../src/core/GraphOptimizer.cpp)，后者执行：
+
+```cpp
+const auto delta = Pose3(previous_raw.matrix()).between(Pose3(raw.matrix()));
+factors.add(BetweenFactor<Pose3>(i - 1, i, delta, odometry_noise));
+initial.insert(i, Pose3(previous_optimized.matrix()).compose(delta));
+```
+
+上述代码省略了命名空间和成员前缀。`between()` 形成原始相对测量，`compose()` 形成优化地图系中的新节点初值。初值与最终估计是不同概念：默认 `kimera_pcm` 模式新增里程计节点时传播位姿，在回环更新时由 PCM 选择约束并调用 LM；`isam2` 模式则在新增节点时调用 iSAM2 更新。后端读取求解器中的当前估计，写入新节点的 `map_pose`。
 
 ## 4. Scan Context 闭环候选检测
 
@@ -551,7 +573,7 @@ $$
 }
 $$
 
-其中 \(L^\top L=\Sigma^{-1}\)，\(\mathcal E_o,\mathcal E_l\) 分别是里程计边和回环边，回环使用 Huber 鲁棒损失。
+其中 \(L^\top L=\Sigma^{-1}\)，\(\mathcal E_o,\mathcal E_l\) 分别是里程计边和回环边。在 `isam2` 模式，回环使用 Huber 鲁棒损失；在 `kimera_pcm` 模式，回环集合由 PCM 选取，使用高斯噪声及 LM，当前未启用 GNC。
 
 这也解释了优化后一般：
 
@@ -561,7 +583,7 @@ $$
 
 的严格等式：图在所有有噪测量之间折中，并非把每个回环硬焊接。
 
-## 13. Huber 鲁棒核和当前图噪声
+## 13. Huber 鲁棒核和图噪声（isam2 模式）
 
 定义白化残差范数：
 
@@ -723,7 +745,7 @@ $$
 
 鲁棒权重依赖残差，因此图中加入回环后，重线性化和额外迭代也会改变鲁棒权重，不能将一次线性求解等同于完整非线性收敛。
 
-## 15. iSAM2 和 Bayes tree
+## 15. iSAM2 和 Bayes tree（isam2 模式）
 
 PGO 定义要优化的目标；iSAM2 是高效增量求解该目标的方法，两者不是两个独立的位姿优化目标。
 
@@ -785,7 +807,7 @@ force_relinearize 使该次更新检查重线性化而不受常规检查间隔�
 
 后台执行前和最终提交前都会复查候选时间和距离条件。回环冷却在工作线程执行时也会检查，以避免排队任务继续密集插入约束。
 
-图状态和 iSAM2 由互斥锁保护；点云配准及地图点云重建不持有该图锁。图优化和快照发布仍可能短时阻塞关键帧入口，不能将当前实现称为完全无锁或硬实时系统。
+图状态及 Kimera/iSAM2 优化器由互斥锁保护；点云配准及地图点云重建不持有该图锁。图优化和快照发布仍可能短时阻塞关键帧入口，不能将当前实现称为完全无锁或硬实时系统。
 
 ## 17. PGO 如何改变轨迹
 
@@ -828,6 +850,30 @@ X_k^*\left(O_k^{-1}O(t)\right).
 $$
 
 这将最新优化位姿与之后的原始相对运动接起来。异步回环完成后应使用最新节点 \(k\) 计算该修正，而不是使用旧源帧 \(c\)。
+
+### 18.1 与新节点增量接续的等价关系
+
+当 \(k=i-1\) 时：
+
+$$
+\boxed{
+X_i^{(0)}
+=X_{i-1}^{\mathrm{stored}}(O_{i-1}^{-1}O_i)
+=\underbrace{\left(X_{i-1}^{\mathrm{stored}}O_{i-1}^{-1}\right)}_{T_{M,O}}O_i.
+}
+$$
+
+因此，“优化位姿后接原始运动增量”和“给当前原始位姿左乘 map→world 校正”是同一种接续方式。这里的位姿差是刚体变换；乘法顺序必须与坐标系一致。
+
+回环提交时，[Backend::commit()](../src/core/Backend.cpp) 在图锁内添加旧端点间的约束、读取并刷新全部节点的优化位姿，再通过 `snapshot_.frames.back()` 计算最新 `map_from_odom`。若配准期间图已从源节点 \(c\) 增长到 \(k>c\)，约束仍连接 \(h,c\)，当前校正则使用 \(X_k^*O_k^{-1}\)。后续新节点继续按第 3 节的公式接入。
+
+最新统一校正用于接续之后的运动；历史各节点的校正通常不同，重建历史地图仍须逐帧使用各自的优化位姿，见第 17、19 节。
+
+### 18.2 ROS 输出与前端状态
+
+[LoopBackendNode::onUpdate()](../ros2/src/LoopBackendNode.cpp) 在关键帧入图或回环图更新时发布最新关键帧的 `/lio_slam/odom`，位姿为 `latest.map_pose`，时间戳为该关键帧时间；该话题不是逐条前端里程计消息重新校正后发布的高频话题。`/lio_slam/path` 使用各关键帧自己的 `map_pose`。
+
+前端继续发布连续的 `/lio/odom` 和 `world → imu`；RPGO 发布 `map → world`。若需要前端每个时刻的地图系位姿，可按 \(T_{M,O}O(t)\) 组合最新校正和同一时刻的前端位姿，或查询对应时间的 TF 链。非关键帧不因此成为图节点。
 
 当前 TF 使用最新前端里程计数据的传感器时间；延迟回环只更新变换内容，不把 TF 时间退回旧关键帧时刻，也不按电脑当前时间向前推进。回放暂停时，数据时间停止。
 
@@ -957,19 +1003,19 @@ $$
 
 ## 24. 实现边界与误回环防护
 
-当前已经有：传感器时间和原始位置筛选、当前单帧与子图覆盖率、MSE、精配准修正量、几何退化检查、图鲁棒核和异步索引一致性。
+当前已经有：传感器时间和原始位置筛选、当前单帧与子图覆盖率、MSE、精配准修正量、几何退化检查、Kimera PCM3D 回环筛选（或 iSAM2 模式的图鲁棒核）和异步索引一致性。PCM 基于原始里程计及测量协方差构建两两一致性图，用上游启发式最大团搜索选择集合；可在后续更新中撤下之前选中的回环。
 
 当前仍不能等价声称已经实现：
 
 - 最终配准相对 LIO 预测的完整统计一致性门控。
 - 源—目标双向覆盖和动态物体分离。
 - 连续多帧候选的联合时序验证。
-- 可切换约束、回环隔离或自动回滚错误因子。
+- 可切换约束，或保证识别并回滚所有错误回环的机制；PCM 可以重新选择约束，但不提供这种保证。
 - 完整数据相关性建模或逐回环配准协方差标定。
 - 将优化状态和协方差反馈到前端 ESKF。
 - 前端体素地图跟随 PGO 形变重建。
 
-因此，不能只因 GICP 收敛、局部残差低或 iSAM2 返回估计，就宣称闭环真实正确。应同时核对相对位姿、子图几何、端点语义和整条轨迹的变化；有真值时再评价 ATE / RPE。
+因此，不能只因 GICP 收敛、局部残差低、PCM 入选或优化器返回估计，就宣称闭环真实正确。应同时核对相对位姿、子图几何、端点语义和整条轨迹的变化；有真值时再评价 ATE / RPE。
 
 ## 25. 数学和代码对应
 
@@ -977,10 +1023,11 @@ $$
 |---|---|
 | 标准话题同步、机体系关键帧与原始位姿 | [GenericLioInput.cpp](../ros2/src/GenericLioInput.cpp)、[ROS 适配节点](../ros2/src/LoopBackendNode.cpp) |
 | Scan Context 描述子和相对偏航 | [Scancontext.cpp](../../SC/cpp/module/Scancontext/Scancontext.cpp) |
-| 当前锚定的滑窗构图 | [SubmapWindow.cpp](../src/SubmapWindow.cpp) |
-| fast_gicp、质量和退化验收 | [GicpRegistration.cpp](../src/GicpRegistration.cpp) |
-| 候选、图构建和异步回环提交 | [Backend.cpp](../src/Backend.cpp) |
-| 后端状态与快照结构 | [Backend.hpp](../include/rpgo/Backend.hpp)、[Registration.hpp](../include/rpgo/Registration.hpp) |
+| 当前锚定的滑窗构图 | [SubmapWindow.cpp](../src/core/SubmapWindow.cpp) |
+| fast_gicp、质量和退化验收 | [GicpRegistration.cpp](../src/core/GicpRegistration.cpp) |
+| 候选和异步回环提交 | [Backend.cpp](../src/core/Backend.cpp) |
+| Kimera PCM3D / LM 与 iSAM2 图适配 | [GraphOptimizer.cpp](../src/core/GraphOptimizer.cpp) |
+| 后端状态与快照结构 | [Backend.hpp](../include/rpgo/core/Backend.hpp)、[Registration.hpp](../include/rpgo/core/Registration.hpp) |
 | 图与候选配置 | [slam.yaml](../config/slam.yaml) |
 | 室内 / 室外配准配置 | [室内](../config/loop_indoor_gicp.yaml)、[室外](../config/loop_outdoor_gicp.yaml) |
 | 公共启动参数 | [rpgo.launch.py](../ros2/launch/rpgo.launch.py) |

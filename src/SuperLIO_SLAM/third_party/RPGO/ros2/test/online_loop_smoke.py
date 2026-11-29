@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real Scan Context -> submap GICP -> iSAM2 ROS node on a repeated static scene.
+"""Exercise the real Scan Context -> submap GICP -> PCM/PGO ROS node on a repeated static scene.
 
 Run after sourcing the package overlay. An optional binary XYZI PCD supplies a
 real scene; the default scene is deterministic and generated in memory.
@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--backend', required=True, help='loop_backend_node executable')
     parser.add_argument('--pcd', help='Optional binary PCD scene')
+    parser.add_argument('--graph-solver', choices=['kimera_pcm', 'isam2'], default='kimera_pcm')
     parser.add_argument('--moving', action='store_true', help='Use nonzero true translation and rotation')
     parser.add_argument('--reject-registration', action='store_true', help='Force the registration minimum-point gate to reject candidates')
     parser.add_argument('--candidate-radius', type=float, default=15.0)
@@ -76,6 +77,7 @@ def main():
     points = points[np.isfinite(points).all(axis=1)]
     log = tempfile.NamedTemporaryFile(prefix='super_lio_loop_test_', suffix='.log', delete=False)
     command = [args.backend, '--ros-args', '-p', 'input_mode:=keyframes',
+               '-p', f'graph_solver:={args.graph_solver}',
                '-p', 'loop_min_interval:=1',
                '-p', 'graph_loop_translation_sigma:=0.02',
                '-p', 'map_publish_stride:=1',
@@ -214,17 +216,17 @@ def main():
         log.flush()
         diagnostic_log = re.sub(r'\x1b\[[0-9;]*m', '', Path(log.name).read_text())
         if args.reject_time_window or args.reject_distance:
-            assert 'matched:' not in diagnostic_log and 'accepted:' not in diagnostic_log, 'Candidate passed rejection gate'
+            assert 'matched:' not in diagnostic_log and 'Accept:' not in diagnostic_log, 'Candidate passed rejection gate'
         else:
             assert re.search(r'SC \d+ -> \d+ matched: sc_distance=', diagnostic_log), 'Missing Scan Context match'
             if args.moving:
                 yaw_hints = re.findall(r'SC 0 -> [34] matched:.*?yaw=([\d.]+) deg', diagnostic_log)
                 assert any(abs(float(hint) - 90.0) <= 6.0 for hint in yaw_hints), 'Incorrect Scan Context yaw direction'
         if args.reject_registration:
-            assert 'stage=few_gicp_points' in diagnostic_log, 'Missing GICP gate diagnostic'
+            assert 'Stage=FewGICPPoints' in diagnostic_log, 'Missing GICP gate diagnostic'
         elif not expect_rejection:
-            assert 'accepted: GICP' in diagnostic_log, 'No GICP constraint was committed'
-            assert 'accepted: initial=sc_yaw' in diagnostic_log, 'Scan Context yaw did not seed an accepted GICP result'
+            assert re.search(r'Loop \d+ -> \d+ Accept: Solver=', diagnostic_log), 'No GICP constraint selected by graph backend'
+            assert 'Accept: Initial=SCYaw' in diagnostic_log, 'Scan Context yaw did not seed an accepted GICP result'
         print(f'Backend log: {log.name}')
     finally:
         node.destroy_node()
