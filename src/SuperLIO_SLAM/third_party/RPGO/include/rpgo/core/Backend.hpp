@@ -27,8 +27,8 @@ namespace rpgo
   {
     std::uint64_t input_id = 0;
     std::int64_t stamp_ns = 0;
-    Eigen::Isometry3d odom_pose = Eigen::Isometry3d::Identity();
-    Eigen::Isometry3d map_pose = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d odom_pose = Eigen::Isometry3d::Identity(); // 里程计位姿，计算位姿差。
+    Eigen::Isometry3d map_pose = Eigen::Isometry3d::Identity();  // 回环优化后的位姿。
     Cloud::ConstPtr cloud;
   };
 
@@ -113,9 +113,10 @@ namespace rpgo
     class Impl;
     std::unique_ptr<Impl> impl_;
   };
-
+  // 点云体素滤波降采样
   Cloud::Ptr downsample(const Cloud::ConstPtr &cloud, double voxel_size,
                         std::size_t cap = 0);
+  // 利用多帧的位姿和点云，构造一个地图
   Cloud::Ptr buildMap(const Snapshot &snapshot, double voxel_size,
                       std::size_t max_frames = 0,
                       std::size_t points_per_frame = 0);

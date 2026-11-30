@@ -26,6 +26,7 @@ namespace rpgo::detail {
 
 typedef std::pair<gtsam::NonlinearFactorGraph, gtsam::Values> GraphAndValues;
 
+// 初始化，选择 PCM 模式
 RobustSolver::RobustSolver(const RobustSolverParams& params)
     : GenericSolver(params.solver, params.specialSymbols),
       gnc_weights_(),
@@ -327,6 +328,7 @@ void RobustSolver::update(const gtsam::NonlinearFactorGraph& factors,
   auto start = std::chrono::high_resolution_clock::now();
 
   bool do_optimize;
+  // PCM 去除外点
   if (outlier_removal_) {
     do_optimize =
         outlier_removal_->removeOutliers(factors, values, &nfg_, &values_);
@@ -334,6 +336,7 @@ void RobustSolver::update(const gtsam::NonlinearFactorGraph& factors,
     do_optimize = addAndCheckIfOptimize(factors, values);
   }
 
+  // 开始优化
   if (do_optimize && optimize_graph) optimize();  // optimize once after loading
 
   // Stop timer and save

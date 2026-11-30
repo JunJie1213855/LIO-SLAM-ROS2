@@ -340,6 +340,7 @@ namespace rpgo_ros
   {
     return rclcpp::Time(stamp);
   }
+  // geometry pose 消息转换为 Eigen pose
   Eigen::Isometry3d
   LoopBackendNode::poseFromMsg(const geometry_msgs::msg::Pose &pose)
   {
@@ -354,6 +355,8 @@ namespace rpgo_ros
     result.linear() = q.normalized().toRotationMatrix();
     return result;
   }
+
+  // Eigen pose 转换为 geometry pose 消息
   geometry_msgs::msg::Pose
   LoopBackendNode::poseToMsg(const Eigen::Isometry3d &pose)
   {

@@ -30,7 +30,10 @@ class GraphOptimizer::Impl {
     prior = diagonal(s.prior_rotation_sigma, s.prior_translation_sigma);
     odometry = diagonal(s.odom_rotation_sigma, s.odom_translation_sigma);
     const auto gaussian = diagonal(s.loop_rotation_sigma, s.loop_translation_sigma);
-    if (s.graph_solver == "kimera_pcm") {
+
+    // 采用 kimera pcm 进行优化
+    if (s.graph_solver == "kimera_pcm") 
+    {
       rpgo::detail::RobustSolverParams params;
       params.setPcm3DParams(s.pcm_odom_threshold, s.pcm_lc_threshold,
                             rpgo::detail::Verbosity::QUIET);
@@ -38,7 +41,10 @@ class GraphOptimizer::Impl {
       // Retain all verified hypotheses for later clique reselection. GNC is off.
       kimera = std::make_unique<rpgo::detail::RobustSolver>(params);
       loop = gaussian;  // PCM uses Gaussian covariance for Mahalanobis checks.
-    } else {
+    } 
+    // 采用 gtsam 的 isam2 进行优化
+    else 
+    {
       gtsam::ISAM2Params params;
       params.relinearizeThreshold = 0.01;
       params.relinearizeSkip = 1;
@@ -63,18 +69,20 @@ void GraphOptimizer::addNode(std::size_t i, const Eigen::Isometry3d& raw,
   auto& m = *impl_;
   gtsam::NonlinearFactorGraph factors;
   gtsam::Values initial;
-  if (!i) {
+  if (!i) { // i = 0 ，说明是第一次添加，那么就作为先验因子
     factors.add(gtsam::PriorFactor<gtsam::Pose3>(0, gtsam::Pose3(raw.matrix()), m.prior));
     initial.insert(0, gtsam::Pose3(raw.matrix()));
-  } else {
-    const auto delta = gtsam::Pose3(previous_raw.matrix()).between(gtsam::Pose3(raw.matrix()));
-    factors.add(gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, m.odometry));
-    initial.insert(i, gtsam::Pose3(previous_optimized.matrix()).compose(delta));
+  } else {  // i != 0 说明是后面添加的，正常设置节点的序号就行
+    const auto delta = gtsam::Pose3(previous_raw.matrix()).between(gtsam::Pose3(raw.matrix())); // 计算里程计差值
+    factors.add(gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, m.odometry));               // 添加里程计边
+    initial.insert(i, gtsam::Pose3(previous_optimized.matrix()).compose(delta));                // 设置该边的初始化值
   }
+
+  // 
   if (m.kimera)
-    m.kimera->update(factors, initial, false);  // Propagate odometry; solve on loop changes.
+    m.kimera->update(factors, initial, false);  // 里程计更新 Propagate odometry; solve on loop changes.
   else
-    m.isam->update(factors, initial);
+    m.isam->update(factors, initial);           // 回环更新
 }
 
 void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
@@ -84,6 +92,8 @@ void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
   auto& m = *impl_;
   gtsam::NonlinearFactorGraph factors;
   factors.add(gtsam::BetweenFactor<gtsam::Pose3>(h, i, gtsam::Pose3(transform), m.loop));
+
+  // 两种求解器回环添加
   if (m.kimera) {
     m.kimera->update(factors);
   } else {
@@ -99,11 +109,13 @@ void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
 
 gtsam::Values GraphOptimizer::estimate() const {
   const auto& m = *impl_;
+  // 计算估计值
   return m.kimera ? m.kimera->calculateEstimate() : m.isam->calculateEstimate();
 }
-
+// 给 kimera rpgo 优化器计算回环的参数，用于 PCM 检验
 std::vector<std::pair<std::size_t, std::size_t>> GraphOptimizer::activeLoops() const {
   const auto& m = *impl_;
+  // 如果没有 kimera 优化器，直接返回 isam2 的回环
   if (!m.kimera) return m.isam_loops;
   std::vector<std::pair<std::size_t, std::size_t>> loops;
   // Kimera's selected graph may drop a previously selected hypothesis.

@@ -10,11 +10,15 @@ class GraphOptimizer {
  public:
   explicit GraphOptimizer(const Settings& settings);
   ~GraphOptimizer();
+
+  // 添加里程计前后节点和对应的里程计边
   void addNode(std::size_t index, const Eigen::Isometry3d& raw,
                const Eigen::Isometry3d& previous_raw,
                const Eigen::Isometry3d& previous_optimized);
+  // 添加回环节点和边
   void addLoop(std::size_t historical, std::size_t current,
                const Eigen::Matrix4d& transform);
+  // 估计
   gtsam::Values estimate() const;
   std::vector<std::pair<std::size_t, std::size_t>> activeLoops() const;
 

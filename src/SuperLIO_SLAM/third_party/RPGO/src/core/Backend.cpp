@@ -23,11 +23,13 @@ namespace rpgo
   namespace
   {
     using Clock = std::chrono::steady_clock;
+    // 时间单位转换
     double milliseconds(Clock::time_point start)
     {
       return std::chrono::duration<double, std::milli>(Clock::now() - start)
           .count();
     }
+    // setting 有效性检测
     void validate(const Settings &s)
     {
       validateRegistrationSettings(s.registration);
@@ -107,6 +109,7 @@ namespace rpgo
       log(LogLevel::Info, "Graph solver=%s PCM odom_threshold=%.3f lc_threshold=%.3f",
           settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
           settings_.pcm_lc_threshold);
+      // ！！！！ 工作线程 ！！！！
       worker_ = std::thread(&Impl::worker, this);
     }
     ~Impl()
@@ -190,6 +193,8 @@ namespace rpgo
              (past.odom_pose.translation() - raw.translation()).norm() <=
                  settings_.candidate_radius_m;
     }
+
+    // 主要参数，关键帧处理
     IngestResult ingest(const Keyframe &input)
     {
       std::lock_guard<std::mutex> input_lock(input_mutex_);
@@ -199,6 +204,8 @@ namespace rpgo
             static_cast<unsigned long long>(input.id), reason.c_str());
         return IngestResult{false, 0, reason};
       };
+
+      // 回环拒绝相关的检查
       if (stopping_ || faulted_)
         return reject("backend stopped or faulted");
       if (last_id_ && input.id <= *last_id_)
@@ -210,6 +217,7 @@ namespace rpgo
       if (!input.cloud)
         return reject("missing body-frame cloud");
       const auto begin = Clock::now();
+      // 滤出三维点坐标或者强度有无限的三维点 input.cloud -> finite
       Cloud::Ptr finite(new Cloud);
       finite->reserve(input.cloud->size());
       for (auto p : *input.cloud)
@@ -220,8 +228,10 @@ namespace rpgo
           p.intensity = 0;
         finite->push_back(p);
       }
+      // 降采样 finite -> cloud
       auto cloud = downsample(finite, settings_.cloud_voxel_size,
                               settings_.cloud_max_points);
+      // 点云三维点数量过少
       if (cloud->size() < 10)
         return reject("sparse keyframe after filtering");
       const double filter_ms = milliseconds(begin);
@@ -230,6 +240,7 @@ namespace rpgo
             "Keyframe ID gap: %llu followed by %llu; using dense backend indices",
             static_cast<unsigned long long>(*last_id_),
             static_cast<unsigned long long>(input.id));
+      // 当前任务的序号
       std::size_t index;
       bool cooled;
       {
@@ -243,6 +254,7 @@ namespace rpgo
       // Local duration arithmetic avoids losing sub-microsecond precision at
       // epoch timestamps.
       const auto origin = first_stamp_.value_or(input.stamp_ns);
+      // 添加当前关键帧到子图窗口
       source.append(
           {index, (input.stamp_ns - origin) * 1e-9, input.odom_from_body, cloud});
       Task task;
@@ -250,19 +262,20 @@ namespace rpgo
       task.cloud = cloud;
       task.source = source;
       const auto descriptor_begin = Clock::now();
+      // Scan Context 检索
       SCManager sc;
       Descriptor descriptor;
-      descriptor.context = sc.makeScancontext(*cloud);
-      descriptor.key = sc.makeRingkeyFromScancontext(descriptor.context);
+      descriptor.context = sc.makeScancontext(*cloud); // 当前关键帧 scan context 描述子生成
+      descriptor.key = sc.makeRingkeyFromScancontext(descriptor.context); // 从 context 中生成 ringkey
       const double descriptor_ms = milliseconds(descriptor_begin);
       const auto search_begin = Clock::now();
       if (cooled && descriptor.context.squaredNorm() > 0)
       {
         struct Match
         {
-          double score;
-          std::size_t index;
-          double yaw = 0;
+          double score;      // 匹配子之间的距离（先 key, 再 context）
+          std::size_t index; // 历史匹配子的序号
+          double yaw = 0;    // 
         };
         std::vector<Match> matches;
         {
@@ -283,6 +296,8 @@ namespace rpgo
         std::partial_sort(matches.begin(), matches.begin() + count, matches.end(),
                           less);
         matches.resize(count);
+
+        // 开始和之前的关键帧进行匹配
         for (auto &m : matches)
         {
           const auto [distance, shift] = sc.distanceBtnScanContext(
@@ -290,9 +305,11 @@ namespace rpgo
           m.score = distance;
           m.yaw = shift * (2 * std::acos(-1.0) / sc.PC_NUM_SECTOR);
         }
+        // 删除分数大于距离阈值的匹配
         std::erase_if(matches, [&](const Match &m)
                       { return !std::isfinite(m.score) ||
                                m.score >= settings_.sc_distance_threshold; });
+        // 排序
         std::sort(matches.begin(), matches.end(), less);
         std::lock_guard<std::mutex> lock(graph_mutex_);
         for (const auto &m : matches)
@@ -308,9 +325,11 @@ namespace rpgo
                                        : m.index - c.historical <= 2;
                           }))
             continue;
+          // 子图窗口
           SubmapWindow target(settings_.submap);
           const auto max = static_cast<std::size_t>(settings_.submap.max_frames);
           const auto first = m.index + 1 > max ? m.index + 1 - max : 0;
+          // 收集窗口内的数据
           for (std::size_t j = first; j <= m.index; ++j)
           {
             const auto &f = snapshot_.frames[j];
@@ -348,7 +367,7 @@ namespace rpgo
           snapshot_.frames.push_back(std::move(frame));
           try
           {
-            addGraphNode(index);
+            addGraphNode(index); // 因子图添加当前关键帧的节点（可以不添加边，但是必须添加节点）
           }
           catch (...)
           {
@@ -360,6 +379,7 @@ namespace rpgo
         }
         notify(update, false);
       }
+      // 配准任务入队
       descriptors_.push_back(std::move(descriptor));
       source_ = std::move(source);
       first_stamp_ = origin;
@@ -393,6 +413,7 @@ namespace rpgo
       graph_.addNode(i, frame.odom_pose, previous.odom_pose, previous.map_pose);
       snapshot_.frames[i].map_pose =
           Eigen::Isometry3d(graph_.estimate().at<gtsam::Pose3>(i).matrix());
+      // 计算回环地图位姿和 odom 位姿的差值
       snapshot_.map_from_odom =
           snapshot_.frames[i].map_pose * snapshot_.frames[i].odom_pose.inverse();
     }
@@ -410,24 +431,34 @@ namespace rpgo
       std::vector<Candidate> candidates;
       Clock::time_point enqueued;
     };
+
+    // 回环初步校验 + GICP 观测计算
     std::optional<RegistrationResult> verify(const Task &task,
                                              const Candidate &c)
     {
       const auto &s = settings_.registration;
-      const auto source = task.source.cloud(s.voxel, s.max_source);
-      const auto target = c.target.cloud(s.voxel, s.max_target);
+      
+      const auto source = task.source.cloud(s.voxel, s.max_source); // 源点云
+      const auto target = c.target.cloud(s.voxel, s.max_target);    // 目标点云
       const auto current = downsample(task.cloud, s.voxel, s.max_source);
+
+      // 计算源点云和目标点云相对位姿
       const Eigen::Matrix4d odom =
           (c.target.entries().back().odom_pose.inverse() *
            task.source.entries().back().odom_pose)
               .matrix();
+      // sc 的初始化位姿
       auto sc_initial = odom;
       const double odom_yaw = std::atan2(odom(1, 0), odom(0, 0));
       sc_initial.block<3, 3>(0, 0) =
           Eigen::AngleAxisd(c.yaw - odom_yaw, Eigen::Vector3d::UnitZ()) *
           odom.block<3, 3>(0, 0);
       const char *initial = "sc_yaw";
+
+      // 用 scan context 作为初始化位姿，然后做子图配准
       auto result = registerSubmaps(source, target, current, s, sc_initial);
+
+      // 如果 sc 初始化位姿配准失败，用里程计位姿 odom 作为初始化位姿，然后做子图配准
       if (!result.accepted && (sc_initial - odom).norm() > 1e-6 &&
           result.reason != "few_gicp_points")
       {
@@ -439,8 +470,11 @@ namespace rpgo
           std::string_view(initial) == "odom" ? odom : sc_initial,
           source->size(), target->size(), current->size()};
       log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
+      // 没有接受该回环直接返回 nullopt
       if (!result.accepted)
         return std::nullopt;
+
+      // 接受了，返回结果
       return result;
     }
     bool commit(std::size_t i, std::size_t h,
@@ -461,6 +495,7 @@ namespace rpgo
           return false;
         try
         {
+          // 添加回环边
           graph_.addLoop(h, i, observation.transform);
           const auto estimate = graph_.estimate();
           for (std::size_t j = 0; j < snapshot_.frames.size(); ++j)
@@ -494,6 +529,7 @@ namespace rpgo
           selected ? "GraphSelected" : "\033[1;31mPCMNotSelected\033[0m");
       return selected;
     }
+    // 任务入队
     void enqueue(Task task)
     {
       task.enqueued = Clock::now();
@@ -510,6 +546,7 @@ namespace rpgo
         }
         tasks_.push_back(std::move(task));
       }
+      // 唤醒 worker 线程
       queue_cv_.notify_one();
     }
     void worker()
@@ -545,9 +582,11 @@ namespace rpgo
                        static_cast<std::size_t>(settings_.loop_min_interval)))
                 break;
             }
+            // 验证 + 配准
             const auto result = verify(task, c);
             if (result)
             {
+              // 提交回环
               if (commit(task.index, c.historical, *result)) break;
             }
             if (milliseconds(begin) > settings_.registration_budget_ms)
