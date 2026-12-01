@@ -5,6 +5,7 @@
 //   solid_ms/paths, solid_ms/loops (MarkerArray), solid_ms/map (PointCloud2), transient local.
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -12,6 +13,8 @@
 #include <pcl_conversions/pcl_conversions.h>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <tf2_ros/static_transform_broadcaster.h>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "solid/backend/aligner.hpp"
@@ -32,9 +35,9 @@ geometry_msgs::msg::Point to_point(const Eigen::Isometry3d& T) {
   return p;
 }
 
-// Session colors: indigo, magenta, teal, amber, ...
-const float kColors[][3] = {{0.25f, 0.32f, 0.71f}, {0.85f, 0.11f, 0.38f}, {0.0f, 0.54f, 0.48f},
-                            {1.0f, 0.62f, 0.0f},   {0.47f, 0.33f, 0.28f}};
+// Bright session colors remain distinct against the black RViz background.
+const float kColors[][3] = {{0.1f, 0.85f, 1.0f}, {1.0f, 0.75f, 0.15f}, {0.2f, 1.0f, 0.55f},
+                            {0.95f, 0.35f, 0.95f}, {0.65f, 0.65f, 1.0f}};
 
 }  // namespace
 
@@ -94,7 +97,7 @@ int main(int argc, char** argv) {
       m.ns = sessions[s]->name();
       m.type = visualization_msgs::msg::Marker::LINE_STRIP;
       m.pose.orientation.w = 1.0;
-      m.scale.x = 0.6;
+      m.scale.x = 0.04;
       const float* c = kColors[s % 5];
       m.color.r = c[0], m.color.g = c[1], m.color.b = c[2], m.color.a = 1.0f;
       for (const auto& T : r.sessions[s].poses) m.points.push_back(to_point(T));
@@ -103,21 +106,61 @@ int main(int argc, char** argv) {
     pub_path->publish(paths);
 
     visualization_msgs::msg::MarkerArray loops;
-    visualization_msgs::msg::Marker lines;
-    lines.header.frame_id = frame;
-    lines.header.stamp = now;
+    visualization_msgs::msg::Marker lines, vertices;
+    lines.header.frame_id = vertices.header.frame_id = frame;
+    lines.header.stamp = vertices.header.stamp = now;
     lines.ns = "inter_session_loops";
+    vertices.ns = "inter_session_loop_vertices";
     lines.type = visualization_msgs::msg::Marker::LINE_LIST;
-    lines.pose.orientation.w = 1.0;
-    lines.scale.x = 0.3;
-    lines.color.r = 0.1f, lines.color.g = 0.8f, lines.color.b = 0.2f, lines.color.a = 1.0f;
+    vertices.type = visualization_msgs::msg::Marker::SPHERE_LIST;
+    lines.pose.orientation.w = vertices.pose.orientation.w = 1.0;
+    lines.scale.x = 0.03;
+    vertices.scale.x = vertices.scale.y = vertices.scale.z = 0.25;
+    lines.color.r = 1.0f, lines.color.g = 0.1f, lines.color.b = 0.1f, lines.color.a = 1.0f;
+    vertices.color = lines.color;
+    std::set<std::pair<std::size_t, std::size_t>> loop_vertices;
     for (const auto& l : r.loops) {
       if (!l.inlier) continue;
       lines.points.push_back(to_point(r.sessions[0].poses[l.central_kf]));
       lines.points.push_back(to_point(r.sessions[l.session].poses[l.query_kf]));
+      loop_vertices.emplace(0, l.central_kf);
+      loop_vertices.emplace(l.session, l.query_kf);
     }
-    if (!lines.points.empty()) loops.markers.push_back(lines);
+    for (const auto& [session, keyframe] : loop_vertices)
+      vertices.points.push_back(to_point(r.sessions[session].poses[keyframe]));
+    lines.action = lines.points.empty() ? visualization_msgs::msg::Marker::DELETE
+                                       : visualization_msgs::msg::Marker::ADD;
+    vertices.action = vertices.points.empty() ? visualization_msgs::msg::Marker::DELETE
+                                             : visualization_msgs::msg::Marker::ADD;
+    loops.markers.push_back(lines);
+    loops.markers.push_back(vertices);
     pub_loops->publish(loops);
+
+    // Offline results have no live robot. Show each aligned session's first and
+    // final recorded sensor pose with unique TF names, without replacing LIO TF.
+    auto tf = std::make_shared<tf2_ros::StaticTransformBroadcaster>(node);
+    std::vector<geometry_msgs::msg::TransformStamped> frames;
+    for (std::size_t s = 0; s < r.sessions.size(); ++s) {
+      const auto& result = r.sessions[s];
+      if (!result.aligned || result.poses.empty()) continue;
+      for (const bool end : {false, true}) {
+        const auto& pose = end ? result.poses.back() : result.poses.front();
+        geometry_msgs::msg::TransformStamped transform;
+        transform.header.frame_id = frame;
+        transform.header.stamp = now;
+        transform.child_frame_id = "solid_ms/session_" + std::to_string(s) + (end ? "_end" : "_start");
+        transform.transform.translation.x = pose.translation().x();
+        transform.transform.translation.y = pose.translation().y();
+        transform.transform.translation.z = pose.translation().z();
+        const Eigen::Quaterniond q(pose.rotation());
+        transform.transform.rotation.x = q.x();
+        transform.transform.rotation.y = q.y();
+        transform.transform.rotation.z = q.z();
+        transform.transform.rotation.w = q.w();
+        frames.push_back(transform);
+      }
+    }
+    tf->sendTransform(frames);
 
     sensor_msgs::msg::PointCloud2 map;
     pcl::toROSMsg(*solid::backend::build_map(sessions, r, map_voxel), map);

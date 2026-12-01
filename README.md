@@ -1,156 +1,130 @@
 # SuperLIO ROS 2：定位、回环、多会话与 BA
 
-Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区。支持 SuperLIO、SE(3)-LIO 前端、RPGO 在线回环、SOLiD/LT-SLAM 离线会话对齐、Removert 地图更新及 HBA/BALM2 几何优化。
+面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖连续里程计、在线回环、多会话地图合并、长期地图更新和离线几何优化。
 
-**先按用途选择流程，再启动节点。** 当前已完成目录迁移与 ROS 2 编译适配；SOLiD 的后端尚未融合到 RPGO / LT-Mapper，RPGO 和 LT-SLAM 也尚未提供统一的 SC/SOLiD 切换参数。
+本页介绍各项目的职责、相互关系和整体使用流程。**环境配置、构建命令、启动参数和数据集示例统一见 [Quickstart](docs/quickstart.md)。**
 
-## 选择使用流程
+## 项目组成
 
-| 需求 | 当前入口 | 说明 |
+### Location：里程计与在线位姿图优化
+
+| 项目 | 主要职责 | ROS 2 包 |
 | --- | --- | --- |
-| 只运行连续 LIO | `super_lio_slam lio.launch.py` | 按传感器选择配置 |
-| 在线回环并保存优化地图 | LIO + `rpgo rpgo.launch.py` | 当前使用 Scan Context → fast_gicp → PCM/LM，亦可选 iSAM2 |
-| SE3LIO + 在线回环 | `rpgo se3_lio.launch.py` | 默认 UrbanNav，组合启动前端和 RPGO |
-| 录制以后可合并的 session | LIO + `solid_ros solid.launch.py` | 保存局部点云、SC/SOLiD 描述子、位姿图和时间戳 |
-| 使用 SOLiD 合并 session | `solid_multi_session align.launch.py` | GICP → 变换共识 → 联合 LM；各查询会话需与首会话重叠 |
-| 使用 LT-SLAM 合并 session | `ltslam run.launch.py` | 当前为双会话 SC/ICP + 锚点图优化 |
-| 清理与更新长期地图 | `removert run_ltmapper.launch.py` | 消费对齐轨迹与局部扫描，执行动态清理和变化检测 |
-| 合并后做几何 BA | `hba` / `balm2` | 保留局部关键帧点云及逐帧位姿 |
-| 单独查看 SC 描述子 | `scancontext_ros2 scancontext_extract.launch.py` | 提取描述子并发布图像，不是 SLAM 后端 |
+| [SuperLIO](src/Location/SuperLIO/README.md) | LiDAR–IMU 前端：点云去畸变、IMU 传播、迭代 ESKF 和局部地图更新，输出连续里程计与点云；也支持基于参考地图的重定位。 | `super_lio_slam` |
+| [SE3LIO](src/Location/SE3LIO/README.md) | 基于 SE(3) 流形的 LiDAR–IMU 前端，可作为另一种里程计方案，通过 ROS 2 点云和里程计接口接入 RPGO。 | `se3_lio` |
+| [RPGO](src/Location/RPGO/README.md) | 独立回环与位姿图优化后端。当前使用 Scan Context 检索、fast_gicp 几何验证，默认采用 PCM3D + LM 筛选与优化回环，也可选择 iSAM2，输出校正轨迹和地图。 | `rpgo` |
 
-对应数据流：
+SuperLIO 与 SE3LIO 负责连续运动估计，RPGO 消费前端输出进行全局校正。当前回环校正通过后端轨迹、地图与 TF 表达，不回写 SuperLIO 的 ESKF 状态。
+
+### Descriptor：地点识别与回环候选检索
+
+| 项目 | 主要职责 | ROS 2 包 |
+| --- | --- | --- |
+| [Scan Context（SC）](src/Descriptor/SC/README.md) | 将点云编码为极坐标描述子，用于地点检索和航向角估计。RPGO 引用这里的核心实现；独立 ROS 2 节点可提取描述子并发布图像。 | `scancontext_ros2` |
+| [SOLiD](src/Descriptor/SOLID/README.md) | 使用 R-SOLiD 检索地点、A-SOLiD 估计航向角。当前目录还保留 session 录制、单会话回环和多会话对齐工具，支持 GICP 验证、会话变换共识初始化与位姿图优化。 | `solid_ros`、`solid_multi_session` |
+
+SC 与 SOLiD 都是描述子方法，负责寻找“可能到过同一地点”的候选；几何配准和图优化由使用它们的后端完成。当前目录分类已完成，SOLiD 的后端仍独立保留，RPGO 和 LT-SLAM 尚未提供统一的 SC / SOLiD 切换接口。
+
+### Lifelong：多会话对齐与长期地图维护
+
+| 项目 | 主要职责 | ROS 2 包 |
+| --- | --- | --- |
+| [LT-Mapper](docs/lt_mapper_lifelong.md) | 包含 LT-SLAM 和 Removert。LT-SLAM 使用 SC 检索、ICP 配准及会话锚点与关键帧联合优化，将两次采集对齐；Removert 使用对齐后的轨迹和扫描，执行动态点清理、变化检测与地图更新。 | `ltslam`、`removert` |
+| [GLIM](src/Lifelong/glim/README.md) | 基于子地图与因子图的建图、优化和多会话合并工具，提供离线查看与交互式合并路线，作为可选工程保留。 | `glim`，默认不参与构建 |
+
+SOLiD 多会话工具与 LT-SLAM 是两条可选对齐路线：前者将查询会话直接匹配到首个参考会话，后者当前处理一个 central / query 会话对，并可继续接 Removert 更新地图。SOLiD 录制器同时生成 SOLiD 和兼容 SC 的描述子，同一批完整 session 可用于比较这两种方法。
+
+GLIM 当前由 `COLCON_IGNORE` 排除，需要额外依赖；工作区转换工具仍有旧源码路径待适配。使用条件与现有限制见 [Quickstart 第 6 节](docs/quickstart.md#6-glim-多会话合并可选)。
+
+### BA：离线点云几何优化
+
+| 项目 | 主要职责 | ROS 2 包 |
+| --- | --- | --- |
+| [HBA](src/BA/HBA/README.md) | 分层 LiDAR Bundle Adjustment，通过分层组织局部优化改善轨迹与地图的几何一致性。 | `hba` |
+| [BALM2](src/BA/BALM/README.md) | 基于点云平面几何约束的 Bundle Adjustment，联合优化多帧位姿；当前使用 BALM 2.0 实现。 | `balm2` |
+
+BA 需要局部关键帧点云和逐帧对应的初始位姿。建议先完成回环或会话对齐，再进行几何优化；合并后的整张 PCD 不能替代这些输入。当前提供 SOLiD 对齐结果到 BA 输入的转换流程，输出与保存方式见 [Quickstart 第 5 节](docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2)。
+
+## 整体使用流程
+
+根据目标选择流程中的分支，无需依次运行所有模块：
 
 ```text
-LiDAR + IMU → SuperLIO / SE3LIO → RPGO → 优化轨迹 / 优化 PCD
+LiDAR + IMU
+  │
+  ├─ SuperLIO / SE3LIO → RPGO → 优化轨迹与地图 PCD
+  │
+  └─ SuperLIO → SOLiD 录制器
+                   ├─ 在线回环 → 校正轨迹与地图
+                   └─ 保存完整 session
+                          ├─ SOLiD 多会话对齐 → HBA / BALM2
+                          └─ LT-SLAM 双会话对齐 → Removert → 更新地图
 
-LiDAR + IMU → SuperLIO → SOLiD session 录制
-                              ├→ SOLiD 对齐 → HBA / BALM2
-                              └→ LT-SLAM 对齐 → Removert → 更新地图
+参考地图 PCD + LiDAR / IMU → SuperLIO 重定位
 ```
 
-SuperLIO 输出连续里程计与去畸变点云。RPGO 和 SOLiD 在线后端各自发布地图校正，同一次流程选择一个后端；回环校正不回写 SuperLIO 的 ESKF。
+### 1. 准备环境与传感器配置
 
-- [完整 Quickstart：在线建图、Unitree 录制、SOLiD 合并、BA、重定位](docs/quickstart.md)
-- [LT-Mapper 使用：同一批 session 的锚点对齐与地图更新](docs/lt_mapper_lifelong.md)
+安装 ROS 2 与算法依赖，初始化子模块并构建工作区。根据设备检查点云、IMU 话题、时间戳、外参及仿真时间配置。工作区通过 [colcon_defaults.yaml](colcon_defaults.yaml) 自动发现嵌套包并统一构建设置，默认包含 10 个 ROS 2 包。
 
-## 环境与构建
+具体步骤见 [Quickstart 第 0 节：环境与构建](docs/quickstart.md#0-环境与构建)。
 
-本机依赖路径：
+### 2. 运行前端，按需启用在线回环
 
-- ROS 2：`/opt/ros/humble`；Livox 驱动：`/home/ros/ros_ws/livox_ros/install`。
-- GTSAM：`/usr/local/lib/cmake/GTSAM`，由 [colcon_defaults.yaml](colcon_defaults.yaml) 统一指定。
-- PCL、Eigen、yaml-cpp、glog、gflags、OpenMP；LT-Mapper 另需 OpenCV，BALM2 另需 Ceres。
-- TEASER++：独立安装到 `install/teaserpp`，用于 SuperLIO 参考地图重定位。
+选择 SuperLIO 或 SE3LIO 获得连续里程计与地图。需要在线回环时，可使用 RPGO；SuperLIO 也可接 SOLiD 在线后端。同一次流程选择一个地图校正后端，避免重复发布同一 TF 校正。
 
-已有编译结果时，每个运行终端只需：
+- SuperLIO / SE3LIO + RPGO、优化地图保存：[Quickstart 第 4 节](docs/quickstart.md#4-rpgo-回环与优化地图保存)。
+- SuperLIO + SOLiD 在线回环：[Quickstart 第 1 节](docs/quickstart.md#1-urbannavsuperlio--solid-在线回环)。
+- 独立提取和查看 SC 描述子：[Quickstart 第 9 节](docs/quickstart.md#9-独立查看-scan-context)。
 
-```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
-source install/setup.bash
-```
+### 3. 为多会话合并录制完整 session
 
-首次获取项目或删除 `install/` 后，在新终端执行：
+每次采集分别运行前端与 SOLiD 录制器，保存局部关键帧点云、描述子、位姿图和时间戳。各会话使用独立目录，结束时正常退出节点，确保位姿图完整写入。原始 rosbag 或单独一张地图 PCD 都不能直接作为完整 session 输入。
 
-```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/livox_ros/install/setup.bash
-git submodule update --init --recursive
-python3 tools/build_teaserpp.py --jobs 1
-MAKEFLAGS=-j2 colcon build --executor sequential
-source install/setup.bash
-```
+两段数据的录制示例见 [Quickstart 第 2 节](docs/quickstart.md#2-unitree分别录制两个无单会话回环的-session)。
 
-日常修改源码后，在已加载 ROS/Livox 环境的终端执行 `MAKEFLAGS=-j2 colcon build --executor sequential`。从旧目录布局迁移后，首次额外加 `--cmake-clean-cache`；已完成迁移构建的本机无需重复清理。
+### 4. 选择多会话对齐与地图更新路线
 
-colcon 从 `src/` 自动发现包，不需要额外指定 RPGO 路径。默认设置统一 Release、symlink-install、GTSAM ABI 和运行时库路径；命令行 `--cmake-args` 会替换默认参数列表，修改时保留相关 ABI/RPATH 参数。源码文件夹名称与 ROS 包名不同，例如 `Location/SuperLIO` 对应 `super_lio_slam`。
+- **SOLiD 对齐**：适合使用 SOLiD 描述子合并会话，各查询会话需与首个参考会话有重叠。见 [Quickstart 第 3 节](docs/quickstart.md#3-solid-session-与多会话对齐)。
+- **LT-SLAM + Removert**：先对齐两个会话，再按需清理动态点、检测变化并生成更新地图。见 [Quickstart 第 8 节](docs/quickstart.md#8-lt-mapper锚点对齐与地图更新)。
 
-## 先跑通一段：SE3LIO + RPGO / UrbanNav
+两条路线可以使用同一批录制数据，分别写入新的输出目录。当前尚未自动串接 SOLiD 的共识初始化与 LT-SLAM 的锚点优化。
 
-本机数据：`/home/ros/dataset/urbannav/2020-03-14-16-45-35`。下面命令使用已编译的 Velodyne 前端和现有 UrbanNav 配置；其他传感器需换用对应配置及外参。
+### 5. 按需进行 BA 或参考地图重定位
 
-终端 1，加载公共环境后启动：
+需要进一步改善点云几何一致性时，将 SOLiD 对齐轨迹与局部扫描转换为 BA 输入，再选择 HBA 或 BALM2，见 [Quickstart 第 5 节](docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2)。
 
-```bash
-OUT="$PWD/maps/se3_rpgo_$(date +%Y%m%d_%H%M%S)"
-ros2 launch rpgo se3_lio.launch.py \
-  use_sim_time:=true rviz:=true \
-  save_map_path:="$OUT/optimized_map.pcd"
-```
+需要在已有地图中定位时，准备参考 PCD，使用 SuperLIO 重定位流程，见 [Quickstart 第 7 节](docs/quickstart.md#7-参考地图重定位)。
 
-终端 2，同样加载公共环境，看到 `Loop backend ready` 后播放：
-
-```bash
-ros2 bag play /home/ros/dataset/urbannav/2020-03-14-16-45-35 \
-  --clock --rate 0.5 --topics /velodyne_points /imu/data
-```
-
-观察 `/lio_slam/map` 和 `/lio_slam/path`。播放结束、队列处理完成后，在终端 1 正常 Ctrl-C，地图保存到其打印的 `$OUT/optimized_map.pcd`。也可在运行期间另开已加载环境的终端手动保存：
-
-```bash
-ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
-```
-
-此 PCD 用于查看或参考地图重定位。需要多会话对齐或 BA 时，按 [Quickstart 第 2 节](docs/quickstart.md#2-unitree分别录制两个无单会话回环的-session) 录制保留局部关键帧的 session，不能仅保留完整 PCD。
-
-## 两种会话合并怎样选择
-
-| 项目 | SOLiD 多会话 | LT-SLAM + Removert |
-| --- | --- | --- |
-| 输入 | `Scans/`、`SOLiDs/`、g2o、时间戳 | 对齐用 `Scans/`、`SCDs/`、g2o；更新地图另用对齐位姿 |
-| 检索与验证 | SOLiD + yaw 初值 + GICP | Scan Context + ICP |
-| 对齐 | 会话变换共识初始化，公共坐标系关键帧 LM | 会话锚点与局部关键帧联合优化，可补充 RS 约束 |
-| 当前规模 | 多会话直接匹配首个参考会话 | 一个 central/query 会话对 |
-| 输出 | KITTI/TUM 轨迹、匹配 CSV、`/solid_ms/map` | 局部/公共坐标系轨迹；Removert 输出更新地图 PCD |
-| 动态与变化处理 | 不包含 | Removert 独立阶段提供 |
-
-SOLiD 录制器同时生成 `SOLiDs/` 与兼容的 `SCDs/`，同一份完整 session 可分别交给两种对齐工具比较，输出请使用不同的新目录。两种图模型尚未合成一条流程；当前不存在“SOLiD 共识初始化后自动接 LT-SLAM”的启动入口。
-
-HBA 会原地更新其输入 `pose.json`；转换工具保留 `pose_initial.json`。BALM2 当前真实数据入口发布优化结果，尚未自动保存优化位姿或完整 PCD。具体转换、启动与输出见 [Quickstart 第 5 节](docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2)。
-
-## 目录与包名
+## 目录结构
 
 ```text
 src/
   Location/
-    SuperLIO/              super_lio_slam
-    SE3LIO/                se3_lio（ROS 包在 ros/）
-    RPGO/                  rpgo
+    SuperLIO/              LiDAR–IMU 前端与参考地图重定位
+    SE3LIO/                SE(3) LiDAR–IMU 前端
+    RPGO/                  在线回环与位姿图优化
   Descriptor/
-    SC/                    scancontext_ros2
-    SOLID/                 solid_ros、solid_multi_session
+    SC/                    Scan Context 核心与提取器
+    SOLID/                 SOLiD 核心、录制与对齐工具
   Lifelong/
-    LT-Mapper/             ltslam、removert
-    glim/                  glim，默认 COLCON_IGNORE 排除
+    LT-Mapper/             LT-SLAM 与 Removert
+    glim/                  可选 GLIM 工程
   BA/
-    HBA/                   hba
-    BALM/                  balm2；BALM-old 排除
-config/solid/              工作区 Unitree / UrbanNav 录制配置
-tools/                     依赖构建、观测可视化、数据转换
-docs/                      使用说明与数学推导
+    HBA/                   分层 BA
+    BALM/                  BALM2；BALM-old 不参与构建
+config/solid/              工作区传感器与 session 录制配置
+tools/                     依赖构建、数据转换与诊断工具
+docs/                      使用指南与原理说明
+colcon_defaults.yaml       工作区构建设置
 ```
 
-GLIM 已位于 `src/Lifelong/glim`，仍为可选工程。根目录 `tools/lio2glim.py` 当前还按旧 `src/glim` 定位源码，使用该转换路线前需先适配定位路径；默认 10 包构建和上述流程不依赖 GLIM。
+目录名与 ROS 包名可不同，运行时使用上表中的包名。各项目内部的配置、launch 和源文件继续保留在对应目录中。
 
-## 验证与进一步阅读
+## 文档入口
 
-目录迁移后，默认 10 个 ROS 2 包编译通过；RPGO 6 项、SE3LIO 2 项、SuperLIO 8 项 CTest 通过，LT-Mapper 合成数据集成检查通过。这些检查覆盖构建、接口与执行路径，不代表真实数据精度评估。
-
-在已加载工作区环境的终端可复查：
-
-```bash
-colcon list
-ctest --test-dir build/rpgo --output-on-failure
-ctest --test-dir build/se3_lio --output-on-failure
-ctest --test-dir build/super_lio_slam --output-on-failure
-python3 src/Lifelong/LT-Mapper/test/smoke_test.py
-```
-
-- [SuperLIO 参数与话题](src/Location/SuperLIO/README.md)
-- [RPGO 输入契约、配准与图优化](src/Location/RPGO/README.md)
-- [SOLiD ROS 2 接口](src/Descriptor/SOLID/README.md)
-- [LT-Mapper 工作区指南](docs/lt_mapper_lifelong.md)
-- [工具与数据格式](tools/README.md)
-- [HBA](src/BA/HBA/README.md) / [BALM2](src/BA/BALM/README.md)
-- [回环与位姿图理论](docs/loop_pgo_path.md) / [重定位数学说明](docs/relocation_math.md)
-- [GLIM 合并实现说明](src/Lifelong/glim/docs/mapping_merge_pipeline.md)
+- [Quickstart](docs/quickstart.md)：环境、构建、运行命令和完整示例。
+- [LT-Mapper 工作区指南](docs/lt_mapper_lifelong.md)：会话格式、对齐配置和地图更新细节。
+- [工具说明](tools/README.md)：依赖构建、数据转换与可视化工具。
+- [回环与位姿图原理](docs/loop_pgo_path.md)、[重定位数学说明](docs/relocation_math.md)。
+- [GLIM 合并实现说明](src/Lifelong/glim/docs/mapping_merge_pipeline.md)。

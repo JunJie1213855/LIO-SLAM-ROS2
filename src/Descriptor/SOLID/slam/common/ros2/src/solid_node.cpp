@@ -4,13 +4,15 @@
 // keyframes, and publishes SOLiD loop candidates for the SLAM back-end.
 //   in : cloud (sensor_msgs/PointCloud2), odom (nav_msgs/Odometry)
 //   out: solid/loop_candidates (solid_ros/LoopCandidate), solid/markers (MarkerArray)
-//        with loop_closing.enable (online, solid::backend::LoopCloser):
-//        solid/odometry (corrected, every scan), solid/path (corrected keyframes)
+//        solid/odometry (every scan; corrected when loop closing is enabled)
+//        with loop_closing.enable: solid/path (corrected keyframes)
 //        solid/map (PointCloud2: the keyframe clouds at their corrected poses, frame map)
 //        TF map -> <odometry frame> (the loop-closing correction; identity without loop closing)
+//        TF map -> solid_robot (current body pose, independent of frontend TF)
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -85,10 +87,10 @@ class SolidNode : public rclcpp::Node {
     params_ = solid::slam::load_params(config);
     detector_ = std::make_unique<solid::slam::LoopDetector>(params_);
     session_ = std::make_unique<solid::slam::SessionWriter>(save_dir_);
+    pub_odom_ = create_publisher<Odom>("solid/odometry", 100);
     const solid::backend::LoopClosingParams lc = solid::backend::load_loop_closing(config);
     if (lc.enable) {
       closer_ = std::make_unique<solid::backend::LoopCloser>(lc);
-      pub_odom_ = create_publisher<Odom>("solid/odometry", 100);
       pub_path_ = create_publisher<nav_msgs::msg::Path>("solid/path", rclcpp::QoS(1).transient_local());
     }
 
@@ -127,24 +129,36 @@ class SolidNode : public rclcpp::Node {
   void callback(const Cloud::ConstSharedPtr& cloud, const Odom::ConstSharedPtr& odom) {
     const Eigen::Isometry3d pose = to_eigen(odom->pose.pose);
     odom_frame_ = odom->header.frame_id;
+    const Eigen::Isometry3d correction = closer_ ? closer_->correction() : Eigen::Isometry3d::Identity();
+    const auto robot_pose = to_msg(correction * pose);
     if (publish_tf_ && odom_frame_ != "map") {  // map -> odometry frame
       geometry_msgs::msg::TransformStamped tf;
       tf.header.stamp = odom->header.stamp;
       tf.header.frame_id = "map";
       tf.child_frame_id = odom_frame_;
-      const auto c = to_msg(closer_ ? closer_->correction() : Eigen::Isometry3d::Identity());
+      const auto c = to_msg(correction);
       tf.transform.translation.x = c.position.x;
       tf.transform.translation.y = c.position.y;
       tf.transform.translation.z = c.position.z;
       tf.transform.rotation = c.orientation;
       tf_->sendTransform(tf);
     }
-    if (closer_) {  // corrected odometry for every scan
-      Odom o = *odom;
-      o.header.frame_id = "map";
-      o.pose.pose = to_msg(closer_->correction() * pose);
-      pub_odom_->publish(o);
+    if (publish_tf_) {
+      geometry_msgs::msg::TransformStamped robot;
+      robot.header.stamp = odom->header.stamp;
+      robot.header.frame_id = "map";
+      robot.child_frame_id = "solid_robot";
+      robot.transform.translation.x = robot_pose.position.x;
+      robot.transform.translation.y = robot_pose.position.y;
+      robot.transform.translation.z = robot_pose.position.z;
+      robot.transform.rotation = robot_pose.orientation;
+      tf_->sendTransform(robot);
     }
+    Odom o = *odom;
+    o.header.frame_id = "map";
+    o.child_frame_id = "solid_robot";
+    o.pose.pose = robot_pose;
+    pub_odom_->publish(o);
     // With a single-scan descriptor, only keyframes need their points.
     if (params_.submap_scans <= 1 && !detector_->is_keyframe(detector_->sensor_pose(pose))) return;
 
@@ -295,37 +309,48 @@ class SolidNode : public rclcpp::Node {
     const std::string frame = map_frame();
     using visualization_msgs::msg::Marker;
     visualization_msgs::msg::MarkerArray arr;
-    Marker path, lines;
-    path.header.frame_id = lines.header.frame_id = frame;
-    path.header.stamp = lines.header.stamp = stamp;
+    Marker path, lines, vertices;
+    path.header.frame_id = lines.header.frame_id = vertices.header.frame_id = frame;
+    path.header.stamp = lines.header.stamp = vertices.header.stamp = stamp;
     path.ns = "keyframes";
     lines.ns = "loops";
+    vertices.ns = "loop_vertices";
     path.type = Marker::LINE_STRIP;
     lines.type = Marker::LINE_LIST;
-    path.pose.orientation.w = lines.pose.orientation.w = 1.0;
-    path.scale.x = 0.3;
-    lines.scale.x = 0.3;
+    vertices.type = Marker::SPHERE_LIST;
+    path.pose.orientation.w = lines.pose.orientation.w = vertices.pose.orientation.w = 1.0;
+    path.scale.x = 0.04;
+    lines.scale.x = 0.03;
+    vertices.scale.x = vertices.scale.y = vertices.scale.z = 0.25;
     path.color.r = 0.2f;
     path.color.g = 0.85f;
     path.color.b = 0.45f;
     path.color.a = 1.0f;
-    lines.color.r = 0.9f;
-    lines.color.g = 0.15f;
-    lines.color.b = 0.15f;
+    lines.color.r = 1.0f;
+    lines.color.g = 0.1f;
+    lines.color.b = 0.1f;
     lines.color.a = 1.0f;
+    vertices.color = lines.color;
     const auto& poses = current_poses();
+    std::set<std::size_t> loop_vertices;
     for (const auto& T : poses) path.points.push_back(to_msg(T).position);
     auto line = [&](std::size_t a, std::size_t b) {
       if (a >= poses.size() || b >= poses.size()) return;
       lines.points.push_back(to_msg(poses[a]).position);
       lines.points.push_back(to_msg(poses[b]).position);
+      loop_vertices.insert(a);
+      loop_vertices.insert(b);
     };
     if (closer_)
       for (const auto& v : verified_) line(v.to, v.from);  // accepted loops only
     else
       for (const auto& l : detector_->loops()) line(l.query_id, l.match_id);
+    for (const auto id : loop_vertices) vertices.points.push_back(to_msg(poses[id]).position);
+    lines.action = lines.points.empty() ? Marker::DELETE : Marker::ADD;
+    vertices.action = vertices.points.empty() ? Marker::DELETE : Marker::ADD;
     arr.markers.push_back(path);
-    if (!lines.points.empty()) arr.markers.push_back(lines);
+    arr.markers.push_back(lines);
+    arr.markers.push_back(vertices);
     pub_markers_->publish(arr);
   }
 

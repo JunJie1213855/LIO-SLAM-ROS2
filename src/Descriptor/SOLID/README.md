@@ -39,4 +39,12 @@ Session 保存 `Scans/` 局部坐标点云、`SOLiDs/`、`singlesession_posegrap
 
 录制时选择与传感器匹配的 profile。`unitree_l1_no_loop` 保留 session、关闭在线图优化；`unitree_l1` 和 `urbannav` 开启在线闭环。同一 TF 树中不要同时运行 SOLiD 与 RPGO 校正后端。
 
+## RViz 显示
+
+在线与合并视图默认黑底，轨迹宽度 0.04 m，闭环边为 0.03 m 红线，连接处显示直径 0.25 m 的红色位姿球。同一关键帧参与多条边时只显示一个球；开启在线闭环时只画已验收回环，关闭时红色标记仍表示检索候选。
+
+在线节点每次同步扫描都发布 `/solid/odometry` 和 `map → solid_robot` TF，包括关闭闭环的录制模式。RViz 显示坐标轴与帧名，默认镜头跟随 `solid_robot`；需要查看完整地图时，在 Views 中将 Target Frame 改为 `map` 并缩放。已有的 `map → odom` 校正与前端 TF 链保留。
+
+离线合并显示 `solid_ms/session_0_start`、`solid_ms/session_0_end` 等已对齐会话的起点/末帧静态 TF。它们对应保存的传感器位姿，不是当前实时机器人；未对齐会话不发布这些 TF。修改 RViz 默认配置后，关闭旧 RViz 并通过相应 launch 重新打开。
+
 算法论文与许可见 `CITATION.cff` 和 `LICENSE`。C++ 核心接口见 `cpp/README.md`。

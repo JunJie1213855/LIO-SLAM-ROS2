@@ -11,6 +11,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(Eigen3 REQUIRED)
@@ -25,7 +27,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../cpp ${CMAKE_CURRENT_BINARY
 
 add_executable(align_node src/align_node.cpp)
 target_link_libraries(align_node solid::backend)
-ament_target_dependencies(align_node rclcpp sensor_msgs visualization_msgs pcl_conversions)
+ament_target_dependencies(align_node rclcpp sensor_msgs geometry_msgs tf2_ros visualization_msgs pcl_conversions)
 
 install(TARGETS align_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME})
