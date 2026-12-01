@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(session_align)
+find_package(ament_cmake REQUIRED)
+install(PROGRAMS scripts/session_align DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+ament_package()

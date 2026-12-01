@@ -166,6 +166,8 @@ void Removerter::mergeScansWithinGlobalCoord(
 
         // local to global (local2global)
         pcl::PointCloud<PointType>::Ptr scan_global_coord(new pcl::PointCloud<PointType>());
+        if (ii_scan->empty())
+            continue;
         pcl::transformPointCloud(*ii_scan, *scan_global_coord, kSE3MatExtrinsicLiDARtoPoseBase);
         pcl::transformPointCloud(*scan_global_coord, *scan_global_coord, ii_pose);
 
@@ -1648,8 +1650,52 @@ void Removerter::saveScans(Session& _sess, std::vector<pcl::PointCloud<PointType
 }
 
 
+void Removerter::saveStableObservations(double max_distance, int min_points) const
+{
+    if (!std::isfinite(max_distance) || max_distance <= 0 || min_points < 1)
+        throw std::invalid_argument("stable_max_distance_m and stable_min_points must be positive");
+    auto export_session = [&](const Session& session, const Session& other, const char* role) {
+        const fs::path directory = fs::path(save_pcd_directory_) / "stable_frames" / role;
+        fs::create_directories(directory);
+        if (session.map_global_curr_static_->empty() || other.map_global_curr_static_->empty())
+            return;
+        pcl::KdTreeFLANN<PointType> own_static, other_static;
+        own_static.setInputCloud(session.map_global_curr_static_);
+        other_static.setInputCloud(other.map_global_curr_static_);
+        const double squared_limit = max_distance * max_distance;
+        std::vector<int> index(1);
+        std::vector<float> distance(1);
+        auto supported = [&](const auto& tree, const PointType& point) {
+            return tree.nearestKSearch(point, 1, index, distance) == 1 &&
+                   distance[0] <= squared_limit;
+        };
+        for (std::size_t i = 0; i < session.keyframe_scans_.size(); ++i) {
+            const Eigen::Affine3f global_from_sensor(
+                (session.keyframe_poses_[i] * session.kSE3MatExtrinsicLiDARtoPoseBase).cast<float>());
+            pcl::PointCloud<PointType> kept;
+            for (const auto& observed : *session.keyframe_scans_[i]) {
+                if (!pcl::isFinite(observed))
+                    continue;
+                PointType world = observed;
+                world.getVector3fMap() = global_from_sensor * observed.getVector3fMap();
+                if (supported(own_static, world) && supported(other_static, world))
+                    kept.push_back(observed);
+            }
+            if (kept.size() >= static_cast<std::size_t>(min_points)) {
+                const auto name = fs::path(session.keyframe_names_[i]).stem().string() + ".pcd";
+                savePointCloudBinary((directory / name).string(), kept);
+            }
+        }
+    };
+    export_session(central_sess_, query_sess_, "central");
+    export_session(query_sess_, central_sess_, "query");
+}
+
 void Removerter::run(void)
 {
+    const bool export_stable = nh->declare_parameter<bool>("export_stable_frames", false);
+    const double stable_distance = nh->declare_parameter<double>("stable_max_distance_m", 0.2);
+    const int stable_min_points = nh->declare_parameter<int>("stable_min_points", 30);
     // # Step 0: Preparations 
     loadSessionInfo();
  
@@ -1672,6 +1718,8 @@ void Removerter::run(void)
     parseLDScansViaProjection(); // TODO
     updateScansScanwise(); // == eq(4) in the paper
     saveAllTypeOfScans(); // TODO
+    if (export_stable)
+        saveStableObservations(stable_distance, stable_min_points);
 
 } // Removerter::run
 

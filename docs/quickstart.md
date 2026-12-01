@@ -1,6 +1,6 @@
 # Quickstart
 
-当前工作区已按 `Location / Descriptor / Lifelong / BA` 分类，ROS 包名保持不变。目录迁移尚未改变算法边界：RPGO 仍使用 SC，SOLiD 保留自己的在线与离线后端，LT-SLAM 仍使用 SC 和会话锚点图。
+推荐使用[四阶段流程](#四阶段流程)，从 LIO 和 RPGO 录制到多会话对齐、地图更新与 BA。现有的独立模块入口和示例保留在后续章节。
 
 | 目标 | 阅读顺序 | 当前入口 |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | 合并后做几何 BA | 第 5 节 | `solid2ba.py` → HBA / BALM2 |
 | 使用参考 PCD 定位 | 第 7 节 | SuperLIO 重定位 |
 
-一次在线流程只启动所选后端，避免 RPGO 和 SOLiD 同时向同一 TF 树发布校正。当前没有统一的 `descriptor:=solid` 参数，也没有自动串接 SOLiD 共识与 LT-SLAM 锚点优化的入口。
+一次在线流程只启动所选后端，避免 RPGO 和 SOLiD 同时向同一 TF 树发布校正。RPGO 的 `descriptor` 可选 `sc` 或 `solid`。离线对齐在 SOLiD 和 LT-SLAM 中另选一种。
 
 以下路径对应本机，其他机器请替换工作区、驱动和数据集路径。所有运行命令均由用户执行；无需额外的 SOLiD/HBA 环境脚本。
 
@@ -43,7 +43,7 @@ PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP 和 Livox 驱动需预�
 colcon build --executor sequential
 ```
 
-`--executor sequential` 只限制包间并行；内存有限时用 `MAKEFLAGS=-j2 colcon build --executor sequential` 限制包内 make 并行度。从旧布局迁移后首次加 `--cmake-clean-cache`；本机已完成迁移编译，无需每次清缓存。`colcon list` 应发现 `super_lio_slam`、`se3_lio`、`rpgo`、`scancontext_ros2`、`solid_ros`、`solid_multi_session`、`ltslam`、`removert`、`hba`、`balm2` 共 10 个包。GLIM 默认由 `COLCON_IGNORE` 排除，见第 6 节。
+`--executor sequential` 只限制包间并行；内存有限时用 `MAKEFLAGS=-j2 colcon build --executor sequential` 限制包内 make 并行度。从旧布局迁移后首次加 `--cmake-clean-cache`；本机已完成迁移编译，无需每次清缓存。`colcon list` 应发现 `super_lio_slam`、`se3_lio`、`rpgo`、`scancontext_ros2`、`solid_ros`、`solid_multi_session`、`ltslam`、`session_align`、`removert`、`hba`、`balm2` 共 11 个包。GLIM 默认由 `COLCON_IGNORE` 排除，见第 6 节。
 
 ### 每个运行终端的公共环境
 
@@ -61,6 +61,78 @@ mkdir -p "$OUT"
 ### 可选：jemalloc 内存分配器
 
 算法默认使用系统分配器。安装 `libjemalloc-dev` 后，在根目录 `colcon_defaults.yaml` 的 `build.cmake-args` 中追加 `-DWITH_JEMALLOC=ON`，再执行普通构建。恢复默认时改为 `OFF`。此选项为支持它的算法节点直接链接分配器，不需要 `LD_PRELOAD`；它不能替代内存泄漏修复或大窗口 BA 的内存规划。
+
+## 四阶段流程
+
+这条路线分别使用 RPGO、SessionAlign、Removert 和 BA 的配置或参数。先按第 0 节构建并加载环境。
+
+### 1. 启动 LIO 前端
+
+可以分别启动 SuperLIO / SE3LIO，也可以使用 RPGO 提供的组合 launch。两个前端继续发布连续里程计和去畸变扫描，RPGO 通过话题适配接入。下面用 Unitree L1 举例。在每段 bag 前重新启动前端和回环节点，第一段用 `firstpart`，第二段用 `secondpart`。
+
+### 2. 用 RPGO 回环并录制 Session
+
+终端 1 启动前端：
+
+```bash
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/unitree_l1.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+终端 2 启动后端。两段采集使用同一个新的 `RUN`，每段使用不同的 `SESSION`：
+
+```bash
+export RUN="$PWD/maps/pipeline_$(date +%Y%m%d_%H%M%S)"
+SESSION=firstpart
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/unitree_slam.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/unitree_l1.yaml" \
+  descriptor:=solid session_dir:="$RUN/sessions/$SESSION" \
+  use_sim_time:=true rviz:=true
+```
+
+终端 3 按第 2 节播放对应的 bag。播放完成后先正常 Ctrl-C 退出 RPGO，确认日志出现 `Saved complete session`，再停止前端。第二段复用原 `RUN`，把 `SESSION` 改为 `secondpart` 后重新启动。需要 SC 在线检索时用 `descriptor:=sc` 或编辑 RPGO YAML。要只录制 Session，可设 `enable_loop_closing:=false`。每个完整 Session 均含独立局部扫描、两种描述子、时间戳和 g2o。首次录制前检查 `body_from_sensor` 和 SOLiD 视场配置与传感器一致。
+
+使用 SE3LIO 的 UrbanNav 配置时，可启动 `ros2 launch rpgo se3_lio.launch.py` 并传入同样的 `descriptor` 与 `session_dir`；其默认 RPGO adapter 包含 UrbanNav 外参。更换前端传感器配置时同步更新 adapter 外参。
+
+### 3. 选择多会话对齐方法
+
+新建 `$RUN/align.yaml`。已有第 2 节录制的旧 Session 也能直接填入绝对路径：
+
+```bash
+cat > "$RUN/align.yaml" <<EOF_ALIGN
+method: ltslam
+sessions:
+  - "$RUN/sessions/firstpart"
+  - "$RUN/sessions/secondpart"
+output_dir: "$RUN/aligned"
+EOF_ALIGN
+
+ros2 run session_align session_align --config "$RUN/align.yaml"
+```
+
+`method: solid` 使用 SOLiD 多会话算法。要对比另一个算法，用同一批 Session 和新的 `output_dir`。可选 `algorithm_config` 指向该算法原有的参数文件。LT-SLAM 接受同一父目录中的一对会话，SOLiD 可指定多个查询会话。第一项始终是参考会话。
+
+两条方法都输出 `alignment.yaml`（原 Session 路径、对齐状态与约束数）和 `poses/<会话名>.txt`（公共地图坐标系中的逐帧 KITTI 位姿）。未对齐会话没有可供下游使用的轨迹。可用离线查看器检查重叠区域：
+
+```bash
+/usr/bin/python3 tools/view_ltmapper.py --alignment "$RUN/aligned/alignment.yaml"
+```
+
+### 4. Removert 更新地图并运行 BA
+
+```bash
+/usr/bin/python3 tools/session_map.py update \
+  --alignment "$RUN/aligned/alignment.yaml" --output "$RUN/updated"
+
+/usr/bin/python3 tools/session_map.py ba \
+  --update "$RUN/updated/update.yaml" --method hba --output "$RUN/ba"
+```
+
+`update` 输出 `updated_map.pcd`、变化结果与 `stable_frames/`。用 `--params-file` 指定 Removert 自己的 ROS YAML 以调整视场、采样间隔和稳定点距离；有多个查询会话时用 `--query` 选择一条。两会话各自的原始观测经稳定性筛选后进入 BA。旧累积子图可用于对齐，但不能恢复各次真实扫描的视线，做变化检测优先使用 RPGO 新录制的单扫描关键帧。
+
+BA 可选 `--method balm2`，BALM2 帧数较多时可用 `--stride` 控制规模。HBA 默认两层，至少需要 51 个参与优化的稳定帧。流程将 BA 修正传播到未参与优化的帧，再用优化位姿重跑 Removert，输出 `ba/poses/` 与 `ba/final_map.pcd`。首次更新结果仍保留在 `updated/`。
 
 ## 1. UrbanNav：SuperLIO + SOLiD 在线回环
 
@@ -249,7 +321,7 @@ TF 为 `map → world → base_link`：前端发布 `world → base_link`，
 可用真实数据短段检查接口、时间戳、TF、关键帧和 PCD 保存：
 
 ```bash
-python3 src/Location/RPGO/ros2/test/se3_lio_urbannav_smoke.py \
+python3 src/RPGO/ros2/test/se3_lio_urbannav_smoke.py \
   --seconds 20 --rate 0.5
 ```
 
@@ -263,14 +335,14 @@ python3 src/Location/RPGO/ros2/test/se3_lio_urbannav_smoke.py \
 ```bash
 ros2 launch rpgo rpgo.launch.py \
   use_sim_time:=true \
-  registration_config:="$PWD/src/Location/RPGO/config/loop_outdoor_gicp.yaml" \
+  registration_config:="$PWD/src/RPGO/config/loop_outdoor_gicp.yaml" \
   save_map_path:="$OUT/reference_map.pcd" \
   save_map_voxel_size:=0.2 save_map_on_shutdown:=true
 ```
 
-默认输入 `/lio/cloud_world`、`/lio/odom`。RPGO 独立选择关键帧，执行 Scan Context → fast_gicp → Kimera PCM3D → LM（`graph_solver:=isam2` 可切回原后端），发布 `map → world`。支持其他 LIO 的标准点云与里程计输入，坐标系、同步与设备配置见 [RPGO README](../src/Location/RPGO/README.md)。
+默认输入 `/lio/cloud_world`、`/lio/odom`。RPGO 独立选择关键帧，默认执行 Scan Context → fast_gicp → Kimera PCM3D → LM（`graph_solver:=isam2` 可切回原后端），发布 `map → world`。支持其他 LIO 的标准点云与里程计输入，坐标系、同步与设备配置见 [RPGO README](../src/RPGO/README.md)。
 
-RPGO 用相邻原始 LIO 位姿的相对增量建立里程计边，新节点初值为“上一节点优化位姿 × 原始运动增量”。回环后保留原始里程计，用最新图节点更新 `T_map_odom = X_latest * inverse(O_latest)`，后续节点继续接入优化轨迹；不向 SuperLIO 的 ESKF 回写校正。`/lio_slam/odom` 按关键帧入图或回环图更新发布，高频地图系位姿可由 `map → world → imu` 的 TF 链获得。详细公式见 [前端位姿如何接入优化图](../src/Location/RPGO/README.md#前端位姿如何接入优化图)。
+RPGO 用相邻原始 LIO 位姿的相对增量建立里程计边，新节点初值为“上一节点优化位姿 × 原始运动增量”。回环后保留原始里程计，用最新图节点更新 `T_map_odom = X_latest * inverse(O_latest)`，后续节点继续接入优化轨迹；不向 SuperLIO 的 ESKF 回写校正。`/lio_slam/odom` 按关键帧入图或回环图更新发布，高频地图系位姿可由 `map → world → imu` 的 TF 链获得。详细公式见 [前端位姿如何接入优化图](../src/RPGO/README.md#前端位姿如何接入优化图)。
 
 默认 CPU GICP；启动时可选 `registration_algorithm:=vgicp registration_device:=cpu`。CUDA 编译条件齐全时可选 `registration_algorithm:=vgicp registration_device:=cuda`；`RPGO_WITH_CUDA=AUTO` 在缺少编译环境时回退 CPU 构建，运行默认仍为 CPU。
 
@@ -443,7 +515,7 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 
 ## 旧版命令迁移
 
-- 源码按 `src/Location`、`src/Descriptor`、`src/Lifelong`、`src/BA` 分类；RPGO 位于 `src/Location/RPGO`，SOLiD 位于 `src/Descriptor/SOLID`。colcon 从 `src/` 自动发现，无需手写嵌套 `--base-paths`。从旧布局迁移后首次构建加 `--cmake-clean-cache`，ROS 包名和 launch 命令不变。
+- 源码按 `src/Location`、`src/Descriptor`、`src/Lifelong`、`src/BA` 分类；RPGO 位于 `src/RPGO`，SOLiD 位于 `src/Descriptor/SOLID`。colcon 从 `src/` 自动发现，无需手写嵌套 `--base-paths`。从旧布局迁移后首次构建加 `--cmake-clean-cache`，ROS 包名和 launch 命令不变。
 - 已删除 SOLiD 可选里程计子模块、集成 `run.launch.py` 和平台 launch。直接使用 `solid_ros solid.launch.py` 订阅 SuperLIO 输出；唯一内置第三方源码为 `nanoflann.hpp`。
 - `super_lio_slam slam.launch.py`、`loop_backend.launch.py` 已迁出。RPGO 使用 `rpgo.launch.py` 或其 `superlio.launch.py` 组合入口；前端传感器 launch 不再自动启动回环。
 - 前端旧的 `enable_loop_backend`、`publish_keyframes`、`slam_config` 不再使用，RPGO 使用 `backend_config`。GLIM 接口属于 `glim`，不再单独构建 `glim_ros`。

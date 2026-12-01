@@ -60,6 +60,8 @@ void transformGlobalMapToLocal(
 {
     // global to local (global2local)
     _map_local->clear();
+    if (_map_global->empty())
+        return;
     pcl::transformPointCloud(*_map_global, *_map_local, _base_pose_inverse);
     pcl::transformPointCloud(*_map_local, *_map_local, _base2lidar); // _base2lidar == kSE3MatExtrinsicPoseBasetoLiDAR
 } // transformGlobalMapToLocal
@@ -154,6 +156,8 @@ pcl::PointCloud<PointType>::Ptr local2global(const pcl::PointCloud<PointType>::P
                                 const Eigen::Matrix4d &_scan_pose, const Eigen::Matrix4d &_lidar2base)
 {
     pcl::PointCloud<PointType>::Ptr scan_global(new pcl::PointCloud<PointType>());
+    if (_scan_local->empty())
+        return scan_global;
     pcl::transformPointCloud(*_scan_local, *scan_global, _lidar2base);
     pcl::transformPointCloud(*scan_global, *scan_global, _scan_pose);
 
@@ -172,6 +176,8 @@ pcl::PointCloud<PointType>::Ptr mergeScansWithinGlobalCoordUtil(
         auto ii_scan = _scans.at(scan_idx);       // pcl::PointCloud<PointType>::Ptr
         auto ii_pose = _scans_poses.at(scan_idx); // Eigen::Matrix4d
 
+        if (ii_scan->empty())
+            continue;
         // local to global (local2global)
         pcl::PointCloud<PointType>::Ptr scan_global_coord(new pcl::PointCloud<PointType>());
         pcl::transformPointCloud(*ii_scan, *scan_global_coord, _lidar2base); // kSE3MatExtrinsicLiDARtoPoseBase
@@ -188,6 +194,8 @@ pcl::PointCloud<PointType>::Ptr global2local(const pcl::PointCloud<PointType>::P
                                 const Eigen::Matrix4d &_scan_pose_inverse, const Eigen::Matrix4d &_base2lidar)
 {
     pcl::PointCloud<PointType>::Ptr scan_local(new pcl::PointCloud<PointType>());
+    if (_scan_global->empty())
+        return scan_local;
     pcl::transformPointCloud(*_scan_global, *scan_local, _scan_pose_inverse);
     pcl::transformPointCloud(*scan_local, *scan_local, _base2lidar); // kSE3MatExtrinsicPoseBasetoLiDAR
 
@@ -198,6 +206,10 @@ void octreeDownsampling(const pcl::PointCloud<PointType>::Ptr &_src,
                               pcl::PointCloud<PointType>::Ptr &_to_save,
                               const float _kDownsampleVoxelSize)
 {
+    if (_src->empty()) {
+        _to_save->clear();
+        return;
+    }
     pcl::octree::OctreePointCloudVoxelCentroid<PointType> octree(_kDownsampleVoxelSize);
     octree.setInputCloud(_src);
     octree.defineBoundingBox();

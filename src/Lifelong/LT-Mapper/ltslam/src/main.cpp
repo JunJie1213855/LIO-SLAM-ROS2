@@ -6,12 +6,13 @@ int main(int argc, char ** argv)
     auto node = std::make_shared<rclcpp::Node>("ltslam");
     int result = 0;
     try {
+        const bool exit_after_save = node->declare_parameter<bool>("exit_after_save", false);
         LTslam processor(node);
         RCLCPP_INFO(node->get_logger(), "Processing started");
         processor.run();
         RCLCPP_INFO(node->get_logger(), "Processing complete");
-        // Keep visualization publishers available until Ctrl-C.
-        rclcpp::spin(node);
+        if (!exit_after_save)
+            rclcpp::spin(node);
     } catch (const std::exception & error) {
         RCLCPP_ERROR(node->get_logger(), "%s", error.what());
         result = 1;

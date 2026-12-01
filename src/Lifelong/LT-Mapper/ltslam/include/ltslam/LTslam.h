@@ -59,6 +59,7 @@ public:
     noiseModel::Base::shared_ptr robustNoise;
 
     std::mutex mtx;
+    std::size_t accepted_inter_session_edges_ = 0;
 
 
 

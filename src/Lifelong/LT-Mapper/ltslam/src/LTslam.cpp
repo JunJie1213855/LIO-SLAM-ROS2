@@ -54,6 +54,8 @@ void LTslam::writeAllSessionsTrajectories(std::string _postfix = "")
 
         std::fstream stream_local(filename_local.c_str(), std::fstream::out);
         std::fstream stream_central(filename_central.c_str(), std::fstream::out);
+        stream_local.exceptions(std::ios::badbit | std::ios::failbit);
+        stream_central.exceptions(std::ios::badbit | std::ios::failbit);
 
         gtsam::Pose3 anchor_transform = parsed_anchor_transforms[session_idx];
         for(auto& _pose: _session_info.second) {
@@ -62,6 +64,8 @@ void LTslam::writeAllSessionsTrajectories(std::string _postfix = "")
             gtsam::Pose3 pose_central = anchor_transform * _pose; // se3 compose (oplus) 
             writePose3ToStream(stream_central, pose_central);
         }
+        stream_local.close();
+        stream_central.close();
     }
 
 } // writeAllSessionsTrajectories
@@ -95,6 +99,11 @@ void LTslam::run( void )
     optimizeMultisesseionGraph(toOpt); // optimize the graph with existing edges + SC loop edges + RS loop edges
 
     writeAllSessionsTrajectories(std::string("aft_intersession_loops"));
+    std::ofstream status(save_directory_ + "alignment_status.txt");
+    status.exceptions(std::ios::badbit | std::ios::failbit);
+    status << "1 0\n" << (accepted_inter_session_edges_ > 0) << ' '
+           << accepted_inter_session_edges_ << '\n';
+    status.close();
 }
 
 void LTslam::initNoiseConstants()
@@ -403,6 +412,7 @@ void LTslam::addSCloops()
                 genGlobalNodeIdx(target_sess_idx, loop_idx_target_session), genGlobalNodeIdx(source_sess_idx, loop_idx_source_session),
                 genAnchorNodeIdx(target_sess_idx), genAnchorNodeIdx(source_sess_idx), 
                 relative_pose, robustNoise) );
+            ++accepted_inter_session_edges_;
             mtx.unlock();
 
             // debug msg (would be removed later)
@@ -548,6 +558,7 @@ bool LTslam::addRSloops()
                 genGlobalNodeIdx(target_sess_idx, loop_idx_target_session), genGlobalNodeIdx(source_sess_idx, loop_idx_source_session),
                 genAnchorNodeIdx(target_sess_idx), genAnchorNodeIdx(source_sess_idx), 
                 relative_pose, robustNoise) );
+            ++accepted_inter_session_edges_;
             mtx.unlock();
 
             // debug msg (would be removed later)

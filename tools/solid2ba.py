@@ -65,27 +65,31 @@ def export(args):
     root = args.input.expanduser().resolve()
     aligned = (args.aligned_dir.expanduser().resolve() if args.aligned_dir
                else root / 'aligned')
-    output = args.output.expanduser().absolute()
+    frames = load_frames(root, aligned, args.sessions, args.order)
+    export_frames(frames, args.output.expanduser().absolute(), args.format)
+
+
+def export_frames(frames, output, output_format):
+    """Save local scans and ordered (stamp, session, id, scan, xyz, rotation) records."""
     if output.exists() or output.is_symlink():
         raise ValueError(f'请使用新的输出目录：{output}')
-    frames = load_frames(root, aligned, args.sessions, args.order)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Stage beside the destination; failed conversions leave no partial BA folder.
     with tempfile.TemporaryDirectory(prefix=f'.{output.name}-', dir=output.parent) as tmp:
         stage = Path(tmp)
         hba = stage / 'hba'
         balm = stage / 'balm/datas/benchmark_realworld'
-        if args.format in ('both', 'hba'):
+        if output_format in ('both', 'hba'):
             (hba / 'pcd').mkdir(parents=True)
-        if args.format in ('both', 'balm2'):
+        if output_format in ('both', 'balm2'):
             balm.mkdir(parents=True)
         hba_poses, balm_matrices, manifest = [], [], []
         for index, (stamp, name, frame, scan, xyz, rotation) in enumerate(frames):
             qx, qy, qz, qw = rotation.as_quat()
-            if args.format in ('both', 'hba'):
+            if output_format in ('both', 'hba'):
                 hba_poses.append([*xyz, qw, qx, qy, qz])
                 shutil.copy2(scan, hba / 'pcd' / f'{index:06d}.pcd')
-            if args.format in ('both', 'balm2'):
+            if output_format in ('both', 'balm2'):
                 transform = np.eye(4)
                 transform[:3, :3] = rotation.as_matrix()
                 transform[:3, 3] = xyz

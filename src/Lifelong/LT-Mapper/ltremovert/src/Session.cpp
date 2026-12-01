@@ -196,6 +196,8 @@ void Session::mergeScansWithinGlobalCoord(void)
 
         // local to global (local2global)
         pcl::PointCloud<PointType>::Ptr scan_global_coord(new pcl::PointCloud<PointType>());
+        if (ii_scan->empty())
+            continue;
         pcl::transformPointCloud(*ii_scan, *scan_global_coord, kSE3MatExtrinsicLiDARtoPoseBase);
         pcl::transformPointCloud(*scan_global_coord, *scan_global_coord, ii_pose);
 

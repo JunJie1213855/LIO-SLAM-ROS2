@@ -190,6 +190,7 @@ public:
     void updateScansScanwise();
 
     void saveAllTypeOfScans();
+    void saveStableObservations(double max_distance, int min_points) const;
     void saveUpdatedScans( Session& _sess );
     void saveLDScans( Session& _sess );
     void savePDScans( Session& _sess );

@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [SuperLIO](src/Location/SuperLIO/README.md) | LiDAR–IMU 前端：点云去畸变、IMU 传播、迭代 ESKF 和局部地图更新，输出连续里程计与点云；也支持基于参考地图的重定位。 | `super_lio_slam` |
 | [SE3LIO](src/Location/SE3LIO/README.md) | 基于 SE(3) 流形的 LiDAR–IMU 前端，可作为另一种里程计方案，通过 ROS 2 点云和里程计接口接入 RPGO。 | `se3_lio` |
-| [RPGO](src/Location/RPGO/README.md) | 独立回环与位姿图优化后端。当前使用 Scan Context 检索、fast_gicp 几何验证，默认采用 PCM3D + LM 筛选与优化回环，也可选择 iSAM2，输出校正轨迹和地图。 | `rpgo` |
+| [RPGO](src/RPGO/README.md) | 独立回环与位姿图优化后端。当前使用 Scan Context 检索、fast_gicp 几何验证，默认采用 PCM3D + LM 筛选与优化回环，也可选择 iSAM2，输出校正轨迹和地图。 | `rpgo` |
 
 SuperLIO 与 SE3LIO 负责连续运动估计，RPGO 消费前端输出进行全局校正。当前回环校正通过后端轨迹、地图与 TF 表达，不回写 SuperLIO 的 ESKF 状态。
 

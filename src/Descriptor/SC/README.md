@@ -26,5 +26,5 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 ## 当前集成边界
 
 - RPGO 使用这里的 SC 核心；LT-SLAM 当前仍使用其源码树中的 SC 实现。
-- SC 与 SOLiD 的源码已分类存放，尚未实现两个后端共用的描述子选择接口。
+- RPGO 通过 `descriptor` 选择 SC 或 SOLiD。LT-SLAM 的检索仍使用 SC。
 - 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/lt_mapper_lifelong.md)。

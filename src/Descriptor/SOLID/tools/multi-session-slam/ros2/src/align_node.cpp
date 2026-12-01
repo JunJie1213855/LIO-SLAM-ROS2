@@ -4,6 +4,7 @@
 // solid::backend::Aligner, saves the result and publishes it for RViz (latched):
 //   solid_ms/paths, solid_ms/loops (MarkerArray), solid_ms/map (PointCloud2), transient local.
 #include <algorithm>
+#include <fstream>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -55,8 +56,12 @@ int main(int argc, char** argv) {
     std::string joined = node->declare_parameter<std::string>("sessions", "");
     std::replace(joined.begin(), joined.end(), ',', ' ');
     std::vector<std::string> dirs;
-    std::istringstream ss(joined);
-    for (std::string d; ss >> d;) dirs.push_back(d);
+    dirs = node->declare_parameter<std::vector<std::string>>("session_paths", std::vector<std::string>{});
+    if (dirs.empty()) {
+      std::istringstream ss(joined);
+      for (std::string d; ss >> d;) dirs.push_back(d);
+    }
+    const bool exit_after_save = node->declare_parameter<bool>("exit_after_save", false);
     if (dirs.size() < 2) throw std::runtime_error("need at least two sessions (first = central)");
     const solid::backend::AlignParams params = solid::backend::load_params(config);
 
@@ -78,8 +83,18 @@ int main(int argc, char** argv) {
     }
     RCLCPP_INFO(log, "[solid_ms] done in %.1f s", r.seconds);
     if (!save_dir.empty()) {
-      solid::backend::Aligner::save(save_dir, sessions, r);
+      if (!solid::backend::Aligner::save(save_dir, sessions, r))
+        throw std::runtime_error("Cannot save SOLiD alignment");
+      std::ofstream status(save_dir + "/alignment_status.txt");
+      status.exceptions(std::ios::badbit | std::ios::failbit);
+      for (const auto& result : r.sessions)
+        status << result.aligned << ' ' << result.inliers << '\n';
+      status.close();
       RCLCPP_INFO(log, "[solid_ms] saved to %s", save_dir.c_str());
+    }
+    if (exit_after_save) {
+      rclcpp::shutdown();
+      return 0;
     }
 
     // ---- RViz (latched) ----

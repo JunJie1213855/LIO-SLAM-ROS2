@@ -5,6 +5,9 @@
 #include <pcl_conversions/pcl_conversions.h>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <random>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <ctime>
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -161,6 +164,9 @@ int main(int argc, char **argv)
   voxel_size = n->declare_parameter<double>("voxel_size", 1.0);
   string file_path;
   file_path = n->declare_parameter<std::string>("file_path", balm_ros::package_path());
+  const auto output_poses = n->declare_parameter<std::string>("output_poses", "");
+  if (!output_poses.empty() && std::filesystem::exists(output_poses))
+    throw std::runtime_error("Choose a new output_poses path");
 
   balm_ros::require(voxel_size > 0.0, "voxel_size must be positive");
   read_file(x_buf, pl_fulls, file_path);
@@ -230,6 +236,24 @@ int main(int argc, char **argv)
     surf_map.clear();
 
     malloc_trim(0);
+  }
+
+  if (!output_poses.empty())
+  {
+    std::ofstream poses;
+    poses.exceptions(std::ios::badbit | std::ios::failbit);
+    poses.open(output_poses);
+    poses << std::setprecision(17);
+    for (const auto& state : x_buf)
+    {
+      Eigen::Matrix<double, 3, 4> matrix;
+      matrix.leftCols<3>() = es0.R * state.R;
+      matrix.col(3) = es0.R * state.p + es0.p;
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c)
+          poses << matrix(r, c) << (r == 2 && c == 3 ? '\n' : ' ');
+    }
+    poses.close();
   }
 
   printf("\nRefined point cloud is publishing...\n");

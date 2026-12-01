@@ -905,7 +905,7 @@ $$
 | 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/SuperLIO/include/lio/ESKF.h) |
 | ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/SuperLIO/src/lio/ESKF.cpp) |
 | 粗配准与几何内点检查 | [TeaserCoarseRegistration.cpp](../src/Location/SuperLIO/src/lio/TeaserCoarseRegistration.cpp) |
-| 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/Location/RPGO/src/core/GicpRegistration.cpp) |
+| 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/RPGO/src/core/GicpRegistration.cpp) |
 | 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/Location/SuperLIO/src/ros/ROSWrapper.cpp) |
 | 启动和独立重定位参数 | [relocation.launch.py](../src/Location/SuperLIO/launch/relocation.launch.py)、[relocation.yaml](../src/Location/SuperLIO/config/relocation/relocation.yaml) |
 

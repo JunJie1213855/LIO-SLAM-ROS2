@@ -1,0 +1,6 @@
+method: ltslam  # ltslam or solid
+sessions:
+  - /path/to/sessions/firstpart  # reference
+  - /path/to/sessions/secondpart
+output_dir: /path/to/aligned
+# algorithm_config: /path/to/algorithm.yaml

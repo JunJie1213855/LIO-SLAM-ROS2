@@ -1,6 +1,6 @@
 # SuperLIO 前端与参考地图重定位
 
-ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环的算法、头文件、源文件、ROS 节点、消息、配置和测试已全部迁入独立的 [RPGO 包](../RPGO/README.md)。
+ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环的算法、头文件、源文件、ROS 节点、消息、配置和测试已全部迁入独立的 [RPGO 包](../../RPGO/README.md)。
 
 ## 模块
 
@@ -28,7 +28,7 @@ ros2 launch super_lio_slam vlp32.launch.py rviz:=true
 
 `downsample_mode:=fixed`（默认）和 `downsample_mode:=adaptive` 均支持。自适应采用场景尺度与 PD 控制，观测和入图使用不同分辨率。LIO 和重定位均只使用点到面观测。
 
-配置保留 `config/common/`（传感器、前端）和 `config/relocation/`（重定位）；回环配置位于相邻 RPGO 的 `../RPGO/config/`。
+配置保留 `config/common/`（传感器、前端）和 `config/relocation/`（重定位）；回环配置位于RPGO 的 `../../RPGO/config/`。
 
 ## 输入输出
 
