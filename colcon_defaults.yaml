@@ -3,8 +3,6 @@
 build:
   base-paths: &workspace_paths
     - src
-    # colcon stops recursing when it finds the parent package/CMake project.
-    - src/SuperLIO_SLAM/third_party/RPGO
 
   symlink-install: true
   cmake-args:

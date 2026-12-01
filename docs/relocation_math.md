@@ -899,15 +899,15 @@ $$
 
 | 环节 | 当前代码 |
 |---|---|
-| 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [super_lio_reloc.cpp](../src/SuperLIO_SLAM/src/lio/super_lio_reloc.cpp) |
-| 固定 S 系点云、先验裁剪、TEASER++ / GICP 组合、重力检查 | [RelocationRegistration.cpp](../src/SuperLIO_SLAM/src/lio/RelocationRegistration.cpp) |
-| 配准快照与结果定义 | [RelocationRegistration.h](../src/SuperLIO_SLAM/include/lio/RelocationRegistration.h) |
-| 误差状态排列与 18×18 协方差 | [ESKF.h](../src/SuperLIO_SLAM/include/lio/ESKF.h) |
-| ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/SuperLIO_SLAM/src/lio/ESKF.cpp) |
-| 粗配准与几何内点检查 | [TeaserCoarseRegistration.cpp](../src/SuperLIO_SLAM/src/lio/TeaserCoarseRegistration.cpp) |
-| 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/SuperLIO_SLAM/third_party/RPGO/src/core/GicpRegistration.cpp) |
-| 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/SuperLIO_SLAM/src/ros/ROSWrapper.cpp) |
-| 启动和独立重定位参数 | [relocation.launch.py](../src/SuperLIO_SLAM/launch/relocation.launch.py)、[relocation.yaml](../src/SuperLIO_SLAM/config/relocation/relocation.yaml) |
+| 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [super_lio_reloc.cpp](../src/Location/SuperLIO/src/lio/super_lio_reloc.cpp) |
+| 固定 S 系点云、先验裁剪、TEASER++ / GICP 组合、重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
+| 配准快照与结果定义 | [RelocationRegistration.h](../src/Location/SuperLIO/include/lio/RelocationRegistration.h) |
+| 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/SuperLIO/include/lio/ESKF.h) |
+| ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/SuperLIO/src/lio/ESKF.cpp) |
+| 粗配准与几何内点检查 | [TeaserCoarseRegistration.cpp](../src/Location/SuperLIO/src/lio/TeaserCoarseRegistration.cpp) |
+| 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/Location/RPGO/src/core/GicpRegistration.cpp) |
+| 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/Location/SuperLIO/src/ros/ROSWrapper.cpp) |
+| 启动和独立重定位参数 | [relocation.launch.py](../src/Location/SuperLIO/launch/relocation.launch.py)、[relocation.yaml](../src/Location/SuperLIO/config/relocation/relocation.yaml) |
 
 当前实现的确定性参考系变换与其右乘姿态误差定义一致。完整的配准不确定性与相关性传播仍是后续工作。
 

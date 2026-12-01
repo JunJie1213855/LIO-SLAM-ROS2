@@ -2,6 +2,8 @@
 
 本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
+目录迁移后的实际输入边界：`solid2ba.py` 读取 SOLiD 对齐的 TUM 轨迹；LT-SLAM 的 KITTI 轨迹尚需单独转换，不能直接传入该工具。LT-Mapper 参数生成和 Removert 使用见 [长期建图指南](../docs/lt_mapper_lifelong.md)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
+
 以下命令均在工作区根目录执行：
 
 ```bash

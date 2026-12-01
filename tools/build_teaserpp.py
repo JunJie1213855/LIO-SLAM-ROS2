@@ -24,9 +24,9 @@ def main():
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     root = Path(__file__).resolve().parents[1]
-    source = root / 'src/SuperLIO_SLAM/third_party/teaserpp'
+    source = root / 'src/Location/SuperLIO/third_party/teaserpp'
     if not source.is_dir():
-        source = root / 'src/SuperLIO_SLAM/third_party/TEASER-plusplus'
+        source = root / 'src/Location/SuperLIO/third_party/TEASER-plusplus'
     if output('git', '-C', str(source), 'rev-parse', 'HEAD') != TEASER_COMMIT:
         raise RuntimeError('Unexpected TEASER++ version; initialize the pinned submodule')
     if output('git', '-C', str(source), 'status', '--porcelain'):
@@ -47,6 +47,13 @@ def main():
             raise RuntimeError(f'Dependency has local changes: {path}')
         flags.append(f'-DFETCHCONTENT_SOURCE_DIR_{name.upper()}={path}')
     build = root / 'build/teaserpp'
+    cache = build / 'CMakeCache.txt'
+    if cache.is_file():
+        home = next((line.split('=', 1)[1] for line in cache.read_text().splitlines()
+                     if line.startswith('CMAKE_HOME_DIRECTORY:INTERNAL=')), None)
+        if home is not None and Path(home) != source.resolve():
+            # The workspace layout changed; CMake must rediscover source paths.
+            cache.unlink()
     subprocess.run(['cmake', '-S', str(source), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_INSTALL_PREFIX={root / "install/teaserpp"}',
                     '-DBUILD_TESTING=OFF', '-DBUILD_DOC=OFF', '-DBUILD_PYTHON_BINDINGS=OFF',

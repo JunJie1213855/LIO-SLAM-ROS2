@@ -1,0 +1,23 @@
+FROM ros:humble-perception
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libeigen3-dev libyaml-cpp-dev ros-humble-gtsam ros-humble-rviz2 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . /ros2_ws/src/Descriptor/SOLID
+
+# 1. The SOLiD library (cpp/): solid::core, solid::slam, solid::backend.
+RUN . /opt/ros/humble/setup.sh \
+    && cmake -S /ros2_ws/src/Descriptor/SOLID/cpp -B /tmp/solid_build -DCMAKE_BUILD_TYPE=Release \
+      -DSOLID_USE_PCL=OFF -DSOLID_BUILD_BACKEND=ON \
+    && cmake --build /tmp/solid_build -j4 && cmake --install /tmp/solid_build && rm -rf /tmp/solid_build
+
+# 2. ROS 2 packages find the shared core with find_package(solid).
+WORKDIR /ros2_ws
+RUN . /opt/ros/humble/setup.sh && \
+    colcon build --base-paths src/Descriptor/SOLID/slam/common/ros2 src/Descriptor/SOLID/tools/multi-session-slam/ros2 \
+      --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+RUN echo "source /ros2_ws/install/setup.bash" >> /root/.bashrc
+CMD ["bash"]

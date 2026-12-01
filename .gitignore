@@ -66,9 +66,9 @@ logs/
 # Tests: keep C++/Python sources and test configuration in Git.
 # Write local reports/artifacts into these directories instead of the source tree.
 /test_results/
-/src/SuperLIO_SLAM/test/results/
-/src/SuperLIO_SLAM/test/output/
-/src/SuperLIO_SLAM/test/artifacts/
+/src/Location/SuperLIO/test/results/
+/src/Location/SuperLIO/test/output/
+/src/Location/SuperLIO/test/artifacts/
 
 # CTest / coverage output
 Testing/
