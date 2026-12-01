@@ -71,6 +71,8 @@ namespace LI2Sup
     void pub_odom(const NavState &);
     void pub_cloud_world(const BASIC::CloudPtr &pc, double time);
     void pub_cloud_world_dense(const BASIC::CloudPtr &pc, double time);
+    bool localMapWanted() const { return local_map_pub_->get_subscription_count() > 0; }
+    void publishLocalMap(const std::vector<float> &xyz, double time);
     void pub_cloud2planner(const BASIC::CloudPtr &pc, double time);
     void pub_cloud_world_pose(const BASIC::CloudPtr &pc,
                               const NavState &state);
@@ -133,6 +135,7 @@ namespace LI2Sup
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_world_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_world_dense_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr local_map_pub_;
   };
 
 } // namespace END.

@@ -2,7 +2,7 @@
 
 本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
-目录迁移后的实际输入边界：`solid2ba.py` 读取 SOLiD 对齐的 TUM 轨迹；LT-SLAM 的 KITTI 轨迹尚需单独转换，不能直接传入该工具。LT-Mapper 参数生成和 Removert 使用见 [长期建图指南](../docs/lt_mapper_lifelong.md)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
+`session_map.py` 通过统一清单接入 SOLiD 和 LT-SLAM 的对齐结果。`solid2ba.py` 用于直接转换旧版 SOLiD 对齐的 TUM 轨迹。LT-Mapper 参数生成和 Removert 使用见 [长期建图指南](../docs/lt_mapper_lifelong.md)。统一对齐后的 Removert 与 BA 用法见 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
 
 以下命令均在工作区根目录执行：
 
@@ -17,7 +17,8 @@ cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 | [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 参考地图重定位使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
-| [view_ltmapper.py](view_ltmapper.py) | 离线查看 LT-SLAM 已保存的对齐结果 | LT-SLAM 参数 YAML、原扫描、对齐轨迹 → 双色点云与轨迹窗口 |
+| [view_ltmapper.py](view_ltmapper.py) | 离线查看统一对齐或旧 LT-SLAM 结果 | 对齐清单或 LT-SLAM YAML、原扫描 → 点云与轨迹窗口 |
+| [session_map.py](session_map.py) | 用 Removert 更新地图并用 HBA/BALM2 优化 | 对齐清单 → 更新地图、稳定观测、BA 位姿和最终 PCD |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
 | [lio2glim.py](lio2glim.py) | 将外部 LIO 结果组织为 GLIM 子地图 | 世界系 PCD 序列 + TUM 位姿 → GLIM dump |
 | [glim_graph_writer.cpp](glim_graph_writer.cpp) | 生成 GLIM 二进制位姿图的 C++ 源码 | 子图位姿 → `graph.bin`、`values.bin` |
@@ -127,7 +128,7 @@ ba_input_new/
 - BALM2 的 `alidarPose.csv` 每个位姿占四行，逗号分隔；按当前实验读取器约定，矩阵 `(3,3)` 存时间戳。
 - `frame_manifest.json` 保存新索引与原 session、帧号、时间戳之间的对应关系。
 
-脚本校验帧数、时间戳、四元数及点云文件是否存在，复制点云并保持局部坐标。它不执行 BA，也不去重或删除失效点。HBA 的 `data_path` 指向输出下的 `hba/`，BALM2 的 `file_path` 指向 `balm/`；启动命令见 [Quickstart](../docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2)。
+脚本校验帧数、时间戳、四元数及点云文件是否存在，复制点云并保持局部坐标。它不执行 BA，也不去重或删除失效点。HBA 的 `data_path` 指向输出下的 `hba/`，BALM2 的 `file_path` 指向 `balm/`；启动命令见 [Quickstart](../docs/quickstart.md#已有-solid-结果直接运行-ba)。
 
 ## export_superlio.py：结果 bag → PCD + TUM
 

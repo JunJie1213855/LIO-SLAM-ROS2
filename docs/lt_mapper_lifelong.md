@@ -1,20 +1,20 @@
 # LT-Mapper：双会话对齐、变化检测与地图更新
 
-本指南对应 `src/Lifelong/LT-Mapper` 的 ROS 2 实现。所有命令从工作区根目录执行；这里只说明操作，不会自动启动数据播放或优化。
+本指南说明 `src/Lifelong/LT-Mapper` 的独立 ROS 2 入口和参数。使用统一对齐、Removert 和 BA，见 [Quickstart 四阶段流程](quickstart.md#二unitree-四阶段流程)。所有命令从工作区根目录执行。
 
 ## 1. 当前功能与 SOLiD 的关系
 
 ```text
-SuperLIO → solid_ros 录制两个 session
-                    ├→ solid_multi_session：SOLiD / GICP / 共识 / LM
-                    └→ ltslam：SC / ICP / 锚点图 / iSAM2
-                                 ↓
-                              removert
-                                 ↓
-                       更新地图与变化扫描
+两个完整 Session（RPGO 或 solid_ros 录制）
+  ├→ solid_multi_session：SOLiD / GICP / 共识 / LM
+  └→ ltslam：SC / ICP / 锚点图 / iSAM2
+                ↓
+     共同坐标系轨迹 + 原始扫描
+                ↓
+   Removert → 更新地图与变化扫描
 ```
 
-`ltslam` 和 `solid_multi_session` 是使用同一份原始 session 的两种对齐方式。无需先跑 SOLiD 对齐再跑 LT-SLAM，也不应把两套结果的约束重复叠加。当前尚未实现统一的描述子选择或“SOLiD 共识 → LT-SLAM 锚点图”组合入口。
+`ltslam` 和 `solid_multi_session` 是使用同一份原始 session 的两种对齐方式。无需先跑 SOLiD 对齐再跑 LT-SLAM，也不应把两套结果的约束重复叠加。统一入口按方法分派并导出共同格式，详见 Quickstart。
 
 | 模块 | 当前输入与职责 | 当前输出 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ LT-SLAM 的全局位姿由“会话锚点 × 会话内关键帧位姿”组成�
 
 ## 2. 准备输入 session
 
-先按 [Quickstart 第 2 节](quickstart.md#2-unitree分别录制两个无单会话回环的-session) 分别录制 Unitree 的 `firstpart`、`secondpart`。每段播放前重启前端和录制节点，结束后先正常停止 SOLiD，确认保存完成，再停止前端。
+按 [Quickstart 的 Session 录制步骤](quickstart.md#录制两段-session) 用 RPGO 分别录制 `firstpart`、`secondpart`。已有完整的 SOLiD 录制也可复用。每段结束后先正常停止录制节点，确认保存完成，再停止前端。下文以旧版录制目录 `maps/unitree_solid/` 为例，使用新录制目录时将 `SESSIONS` 指向对应的 `$RUN/sessions`。
 
 预期目录：
 
@@ -45,7 +45,7 @@ maps/unitree_solid/
     times.txt
 ```
 
-LT-SLAM 使用 `Scans/`、`SCDs/` 和 g2o，不使用 `SOLiDs/`。关键帧 ID 为连续的 `0..N-1`，点云、描述子和图节点逐帧对应；SC 矩阵为 20×60。SOLiD 录制器已经生成这些兼容文件，无需重新提取 SC。
+LT-SLAM 使用 `Scans/`、`SCDs/` 和 g2o，不使用 `SOLiDs/`。关键帧 ID 为连续的 `0..N-1`，点云、描述子和图节点逐帧对应；SC 矩阵为 20×60。RPGO 与旧版 SOLiD 录制器均生成这些文件。
 
 若主要目标是 Removert 清理，建议使用单扫描 session。现有 Unitree profile 的 `submap.scans: 10` 会累积多次观测；虽然输出仍位于当前关键帧坐标系，但其中各点原始观测位置不同，会影响 Removert 基于传感器视线的判断。可以在录制前复制 profile、将 `submap.scans` 改为 `1`，再把新 YAML 的绝对路径传给 `solid_ros` 的 `config` 参数。此修改只用于新的录制，不能从已有累积子图恢复各次原始扫描。
 
@@ -198,8 +198,8 @@ $RUN/updated/
 
 - LT-SLAM / SOLiD 对齐优化的是位姿图；Removert 处理点云清理和地图变化，两者职责不同。
 - HBA/BALM2 需要局部关键帧与对应的初始位姿。仅有 `updated_map.pcd` 无法替代这些输入。
-- 当前 `tools/solid2ba.py` 直接读取 SOLiD 的 `*_aligned_tum.txt`；它不会自动识别 LT-SLAM 的 `*_central_aft_intersession_loops.txt`。接 LT-SLAM 结果做 BA 需要结合原 `times.txt` 转换格式，当前指南不提供自动入口。
-- SOLiD → BA 的可用命令见 [Quickstart 第 5 节](quickstart.md#5-将-solid-合并结果用于-hba--balm2)。
+- 当前 `tools/solid2ba.py` 直接读取 SOLiD 的 `*_aligned_tum.txt`；它不会自动识别 LT-SLAM 的 `*_central_aft_intersession_loops.txt`。接 LT-SLAM 结果做 BA 需要结合原 `times.txt` 转换格式，新流程的 `session_map.py ba` 可通过统一清单接入两种对齐结果。
+- SOLiD → BA 的可用命令见 [Quickstart 旧版 BA 示例](quickstart.md#已有-solid-结果直接运行-ba)。
 
 ## 8. 复查安装与执行路径
 

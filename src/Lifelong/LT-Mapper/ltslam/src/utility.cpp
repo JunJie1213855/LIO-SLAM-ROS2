@@ -140,12 +140,13 @@ G2oLineInfo splitG2oFileLine(std::string _str_line) {
 
 	std::vector<std::string> parsed_elms ;
     std::string elm;
-	char delimiter = ' ';
-    while (getline(ss, elm, delimiter)) {
-        parsed_elms.push_back(elm); // convert string to "double"
+    while (ss >> elm) {
+        parsed_elms.push_back(elm);
     }
 
 	G2oLineInfo parsed;
+    if (parsed_elms.empty())
+        return parsed;
 	if( isTwoStringSame(parsed_elms.at(0), G2oLineInfo::kVertexTypeName) )
 	{
 		parsed.type = parsed_elms.at(0);

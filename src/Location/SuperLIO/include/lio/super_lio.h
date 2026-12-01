@@ -67,6 +67,7 @@ namespace LI2Sup
     StateFn state_fn_;
     ESKF::Ptr kf_;
     OctVoxMapType::Ptr ivox_;
+    double last_local_map_stamp_ = -1.0;
     VoxelGridClosest<BASIC::PointType> voxel_grid_fliter_;
     bool adaptive_downsample_ = false;
     std::unique_ptr<AdaptiveVoxelFilter> adaptive_voxel_filter_;

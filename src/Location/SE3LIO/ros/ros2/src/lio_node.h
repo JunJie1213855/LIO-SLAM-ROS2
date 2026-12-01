@@ -50,6 +50,8 @@ private:
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_body_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_map_;
+    double last_map_stamp_ = -1.0;
 
     rclcpp::Subscription<IMU_MSG_TYPE>::SharedPtr sub_imu_;
     rclcpp::Subscription<LIDAR_MSG_TYPE>::SharedPtr sub_lidar_;
@@ -95,6 +97,7 @@ private:
     void broadcastTF(const se3_lio::State &_state,
                      std::string frame_id,
                      std::string child_frame_id);
+    void publishLocalMap(double stamp);
 
     void pushAllROSMessages();
 

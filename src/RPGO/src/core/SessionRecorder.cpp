@@ -45,7 +45,9 @@ namespace rpgo
     void pose(std::ostream &out, const Eigen::Isometry3d &transform)
     {
       const Eigen::Quaterniond q(transform.rotation());
-      out << transform.translation().transpose() << ' ' << q.coeffs().transpose();
+      out << transform.translation().x() << ' ' << transform.translation().y() << ' '
+          << transform.translation().z() << ' ' << q.x() << ' ' << q.y() << ' '
+          << q.z() << ' ' << q.w();
     }
 
     void kitti(std::ostream &out, const Eigen::Isometry3d &transform)

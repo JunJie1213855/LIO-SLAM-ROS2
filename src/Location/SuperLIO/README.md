@@ -2,6 +2,8 @@
 
 ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环的算法、头文件、源文件、ROS 节点、消息、配置和测试已全部迁入独立的 [RPGO 包](../../RPGO/README.md)。
 
+局部体素地图发布到 `/lio/local_map`，有订阅时以约 1 Hz 更新。在线回环输入仍使用 `/lio/odom` 与逐帧去畸变点云。
+
 ## 模块
 
 - `src/lio/super_lio.cpp`：IMU 传播、去畸变、固定/自适应采样、点到面迭代 ESKF 与地图更新。

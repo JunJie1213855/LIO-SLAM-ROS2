@@ -2,7 +2,7 @@
 
 独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、fast_gicp、Scan Context、SOLiD 和 GTSAM；PCM 与求解器源码已由 Kimera-RPGO 移植并内置；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
 
-工作区路径为 `src/RPGO`。可直接运行的 SuperLIO / SE3LIO 启动、bag 播放与地图保存步骤见 [Quickstart 第 4 节](../../docs/quickstart.md#4-rpgo-回环与优化地图保存)。通过 `descriptor: sc | solid` 切换检索，通过 `session_dir` 启用 Session 录制。录制目录在正常退出时完成，可直接用于两种离线对齐。见 [四阶段流程](../../docs/quickstart.md#四阶段流程)。
+工作区路径为 `src/RPGO`。可直接运行的 SuperLIO / SE3LIO 启动、bag 播放与地图保存步骤见 [Quickstart 在线回环示例](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。通过 `descriptor: sc | solid` 切换检索，通过 `session_dir` 启用 Session 录制。录制目录在正常退出时完成，可直接用于两种离线对齐。见 [四阶段流程](../../docs/quickstart.md#二unitree-四阶段流程)。
 
 ## 目录与职责
 
@@ -26,7 +26,7 @@ RPGO/
   examples/          独立 find_package(rpgo) 外部 LIO 消费示例
 ```
 
-源码位于 `src/RPGO`，位于工作区源码根目录，不使用工作区软链接。工作区从 `src/` 自动发现该包，无需额外的嵌套 `base-paths`。Scan Context 源码位于 `src/Descriptor/SC`，fast_gicp 位于 `src/Location/SuperLIO/third_party/fast_gicp`；CMake 默认路径与此布局一致，也可通过缓存参数覆盖。
+源码位于 `src/RPGO`。工作区从 `src/` 自动发现该包，无需额外的嵌套 `base-paths`。Scan Context 源码位于 `src/Descriptor/SC`，fast_gicp 位于 `src/Location/SuperLIO/third_party/fast_gicp`；CMake 默认路径与此布局一致，也可通过缓存参数覆盖。
 
 ## 算法与设备
 
@@ -133,7 +133,7 @@ SE(3)-LIO 使用 `ros2 launch rpgo se3_lio.launch.py`，默认配置为 UrbanNav
 前端须按 `LIDAR_TYPE=velodyne` 构建。其 `/local/odometry` 和
 `/local/cloud_registered_body` 采用相同扫描末端时间；点云已在 body 系，
 `config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
-完整构建和播放命令见 [工作区 Quickstart](../../docs/quickstart.md#4-rpgo-回环与优化地图保存)。
+完整构建和播放命令见 [工作区 Quickstart](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
 接其他 LIO 时配置自己的话题和坐标系，例如：
 

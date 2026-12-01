@@ -126,6 +126,7 @@ LioNode::LioNode() : Node("se3_lio_node") {
     pub_path_ = this->create_publisher<nav_msgs::msg::Path>("/local/path", qos_reliable);
     pub_cloud_body_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
         "/local/cloud_registered_body", qos_reliable);
+    pub_map_ = create_publisher<sensor_msgs::msg::PointCloud2>("/local/map", 1);
 
     tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(this);
 }
@@ -199,6 +200,25 @@ void LioNode::pubCloud(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedP
     cloud_msg.header.frame_id = frame_id;
 
     pub_cloud->publish(cloud_msg);
+}
+
+void LioNode::publishLocalMap(double stamp) {
+    if (pub_map_->get_subscription_count() == 0 ||
+        (last_map_stamp_ >= 0 && stamp >= last_map_stamp_ && stamp - last_map_stamp_ < 1.0))
+        return;
+    const auto planes = se3_lio_pipeline_.getMapPlanes();
+    pcl::PointCloud<pcl::PointXYZ> points;
+    points.reserve(planes.size());
+    for (const auto &plane : planes) {
+        if (plane.is_plane && plane.center.allFinite())
+            points.emplace_back(plane.center.x(), plane.center.y(), plane.center.z());
+    }
+    sensor_msgs::msg::PointCloud2 cloud;
+    pcl::toROSMsg(points, cloud);
+    cloud.header.stamp = rclcpp::Time(static_cast<int64_t>(stamp * 1e9));
+    cloud.header.frame_id = odom_frame_id_;
+    pub_map_->publish(cloud);
+    last_map_stamp_ = stamp;
 }
 
 void LioNode::broadcastTF(const se3_lio::State &_state,
@@ -306,6 +326,7 @@ void LioNode::process() {
         pubOdometry(pub_odom_, state, odom_frame_id_, body_frame_id_);
         pubPath(pub_path_, state, odom_frame_id_);
         pubCloud(pub_cloud_body_, synced_measurement->lidar, body_frame_id_);
+        publishLocalMap(state.stamp);
         broadcastTF(state, odom_frame_id_, body_frame_id_);
 
         rate.sleep();

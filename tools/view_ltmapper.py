@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""View saved LT-SLAM alignment without running optimization or changing inputs."""
+"""View saved session alignment without running optimization or changing inputs."""
 
 import argparse
+from colorsys import hsv_to_rgb
 from pathlib import Path
 
 import numpy as np
@@ -12,12 +13,11 @@ import yaml
 COLORS = ((0.15, 0.85, 1.0), (1.0, 0.55, 0.15))
 
 
-def load_session(root, aligned, name, color, voxel, stride):
-    poses_path = aligned / f'{name}_central_aft_intersession_loops.txt'
+def load_session(session_dir, poses_path, name, color, voxel, stride):
     poses = np.loadtxt(poses_path, ndmin=2)
     if poses.shape[1] != 12 or not np.isfinite(poses).all():
         raise ValueError(f'{poses_path}: expected finite N x 12 KITTI poses')
-    scans = sorted((root / name / 'Scans').glob('*.pcd'), key=lambda p: int(p.stem))
+    scans = sorted((session_dir / 'Scans').glob('*.pcd'), key=lambda p: int(p.stem))
     if len(scans) != len(poses) or [int(p.stem) for p in scans] != list(range(len(poses))):
         raise ValueError(f'{name}: scans must have continuous IDs 0..N-1 matching poses')
     matrices = poses.reshape(-1, 3, 4)
@@ -53,7 +53,9 @@ def load_session(root, aligned, name, color, voxel, stride):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, required=True, help='LT-SLAM ROS 2 parameter YAML')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--config', type=Path, help='Legacy LT-SLAM ROS 2 parameter YAML')
+    source.add_argument('--alignment', type=Path, help='SessionAlign alignment.yaml')
     parser.add_argument('--voxel', type=float, default=0.2, help='Display voxel size in metres')
     parser.add_argument('--stride', type=int, default=1, help='Load every Nth scan; keep full trajectories')
     parser.add_argument('--check-only', action='store_true', help='Load geometry without opening a window')
@@ -61,16 +63,34 @@ def main():
     if not np.isfinite(args.voxel) or args.voxel <= 0 or args.stride < 1:
         parser.error('--voxel must be positive and finite; --stride must be at least 1')
     try:
-        params = yaml.safe_load(args.config.expanduser().read_text())['/**']['ros__parameters']
-        root = Path(params['sessions_dir']).expanduser()
-        aligned = Path(params['save_directory']).expanduser()
+        sessions = []
+        if args.alignment is not None:
+            manifest = args.alignment.expanduser().resolve()
+            data = yaml.safe_load(manifest.read_text())
+            for name, entry in data['sessions'].items():
+                if entry['aligned']:
+                    sessions.append((name, Path(entry['session_dir']), manifest.parent / entry['poses']))
+                else:
+                    print(f'Skipping unaligned session: {name}', flush=True)
+        else:
+            params = yaml.safe_load(args.config.expanduser().read_text())['/**']['ros__parameters']
+            root = Path(params['sessions_dir']).expanduser()
+            aligned = Path(params['save_directory']).expanduser()
+            sessions = [(name, root / name, aligned / f'{name}_central_aft_intersession_loops.txt')
+                        for name in (params['central_sess_name'], params['query_sess_name'])]
+        if not sessions:
+            raise ValueError('No aligned sessions to display')
         geometries = []
-        for name, color in zip((params['central_sess_name'], params['query_sess_name']), COLORS):
-            geometries.extend(load_session(root, aligned, name, color, args.voxel, args.stride))
+        for i, (name, folder, poses) in enumerate(sessions):
+            if i < len(COLORS):
+                color = COLORS[i]
+            else:
+                color = hsv_to_rgb((i * 0.618033988749895) % 1.0, 0.65, 1.0)
+            geometries.extend(load_session(folder, poses, name, color, args.voxel, args.stride))
         if args.check_only:
             return
         viewer = o3d.visualization.Visualizer()
-        if not viewer.create_window(window_name='LT-SLAM: central (cyan) / query (orange)', width=1440, height=900):
+        if not viewer.create_window(window_name='Session alignment (central: cyan, first query: orange)', width=1440, height=900):
             raise RuntimeError('Cannot create Open3D window; check the desktop/display environment')
         try:
             for geometry in geometries:
@@ -85,7 +105,7 @@ def main():
             viewer.run()
         finally:
             viewer.destroy_window()
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, yaml.YAMLError) as error:
         raise SystemExit(f'Cannot view alignment: {error}') from error
 
 

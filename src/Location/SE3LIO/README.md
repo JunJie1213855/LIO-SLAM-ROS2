@@ -103,7 +103,7 @@ the core and optional Python project have `COLCON_IGNORE` to avoid duplicate bui
 
 For UrbanNav with RPGO, build `se3_lio rpgo`, then run
 `ros2 launch rpgo se3_lio.launch.py`; see the workspace
-[Quickstart](../../../docs/quickstart.md#4-rpgo-回环与优化地图保存) for bag playback and map saving.
+[Quickstart](../../../docs/quickstart.md#三urbannav-在线回环与地图保存) for bag playback and map saving.
 
 ### Run
 

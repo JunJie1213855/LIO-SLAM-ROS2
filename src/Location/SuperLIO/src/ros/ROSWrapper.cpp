@@ -373,6 +373,7 @@ namespace LI2Sup
     pub_cloud_world_dense_ =
         this->create_publisher<sensor_msgs::msg::PointCloud2>(
             "/lio/cloud_world_dense", 10);
+    local_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("/lio/local_map", 1);
 
     tf_broadcaster_ =
         std::make_shared<tf2_ros::TransformBroadcaster>(this);
@@ -859,6 +860,19 @@ namespace LI2Sup
     cloud.header.frame_id = "world";
     cloud.header.stamp = outputStamp(time);
     pub_cloud_world_dense_->publish(cloud);
+  }
+
+  void ROSWrapper::publishLocalMap(const std::vector<float> &xyz, double time)
+  {
+    pcl::PointCloud<pcl::PointXYZ> points;
+    points.reserve(xyz.size() / 3);
+    for (std::size_t i = 0; i < xyz.size(); i += 3)
+      points.emplace_back(xyz[i], xyz[i + 1], xyz[i + 2]);
+    sensor_msgs::msg::PointCloud2 cloud;
+    pcl::toROSMsg(points, cloud);
+    cloud.header.frame_id = "world";
+    cloud.header.stamp = outputStamp(time);
+    local_map_pub_->publish(cloud);
   }
 
   void ROSWrapper::pub_cloud2planner(const CloudPtr &pc, double time)

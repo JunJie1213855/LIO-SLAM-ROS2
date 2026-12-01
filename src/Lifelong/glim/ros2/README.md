@@ -13,4 +13,4 @@ ros2 run glim map_editor <dump目录>
 
 组件为 `glim::GlimROS`，组件资源归属 `glim`。头文件仍使用 `glim_ros/...`，运行库仍为 `libglim_ros.so` 和 `librviz_viewer.so`，原有话题、配置键不变。RViz 配置安装在 `share/glim/rviz`。非 ROS 构建不编译此目录。
 
-详细流程见 [工作区 Quickstart](../../../docs/quickstart.md)。
+详细流程见 [工作区 Quickstart](../../../../docs/quickstart.md#六glim-多会话合并可选)。

@@ -399,7 +399,17 @@ namespace rpgo
       }
       const double search_ms = milliseconds(search_begin);
       if (recorder_)
-        recorder_->add(index, *finite);
+      {
+        try
+        {
+          recorder_->add(index, *finite);
+        }
+        catch (...)
+        {
+          faulted_ = true;
+          throw;
+        }
+      }
       {
         // Serialize graph mutations + external notifications, but release
         // graph_mutex_ before user code runs. snapshot() is therefore safe inside

@@ -822,6 +822,15 @@ namespace LI2Sup
   {
     auto state = kf_->GetNavState();
     data_wrapper_->pub_odom(state);
+    if (data_wrapper_->localMapWanted() &&
+        (last_local_map_stamp_ < 0 || state.timestamp < last_local_map_stamp_ ||
+         state.timestamp - last_local_map_stamp_ >= 1.0))
+    {
+      std::vector<float> xyz;
+      ivox_->getMap(xyz);
+      data_wrapper_->publishLocalMap(xyz, state.timestamp);
+      last_local_map_stamp_ = state.timestamp;
+    }
 
     Eigen::Matrix4f transformation = Eigen::Matrix4f::Identity();
     transformation.block<3, 3>(0, 0) = state.R.R_.cast<float>();

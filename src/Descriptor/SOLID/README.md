@@ -2,11 +2,11 @@
 
 本工作区仅保留 ROS 2 接口和共享 C++ 算法。ROS 1、macOS 脚本及 pip/pybind11 包装已移除。Python 编写的 ROS 2 launch 和消息适配脚本仍保留。
 
-工作区位置为 `src/Descriptor/SOLID`，ROS 包仍为 `solid_ros`、`solid_multi_session`。当前目录中仍包含独立在线回环和多会话实现，尚未迁入 RPGO / LT-Mapper。
+工作区位置为 `src/Descriptor/SOLID`，ROS 包仍为 `solid_ros`、`solid_multi_session`。这个目录提供 SOLiD 描述子核心及独立 ROS 2 节点。主流程由 RPGO 做在线 SOLiD 检索和录制，由 SessionAlign 调用 SOLiD 多会话算法。
 
-- [Unitree 双 session 录制与 SOLiD 合并](../../../docs/quickstart.md#2-unitree分别录制两个无单会话回环的-session)
+- [Unitree 双 Session 录制与统一对齐](../../../docs/quickstart.md#二unitree-四阶段流程)
 - [将同一批 session 交给 LT-SLAM / Removert](../../../docs/lt_mapper_lifelong.md)
-- [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#5-将-solid-合并结果用于-hba--balm2)
+- [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有-solid-结果直接运行-ba)
 
 ## 目录
 

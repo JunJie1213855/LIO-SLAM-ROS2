@@ -61,6 +61,9 @@ public:
     bool hasDeskewedScan() { return state_predictor_.isValid(); }
 
     size_t getMapSize() const { return map_manager_ ? map_manager_->mapSize() : 0; }
+    std::vector<Plane> getMapPlanes() const {
+        return map_manager_ ? map_manager_->getPlanes() : std::vector<Plane>{};
+    }
 
 private:
     void writeFilterDiagnostics(const State &prediction);

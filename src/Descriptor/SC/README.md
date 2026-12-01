@@ -21,7 +21,7 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 
 另一个已加载环境的终端发布点云或播放包含该话题的 bag。节点保存 `scancontext_0.csv` 等逐帧矩阵，并发布 `/scancontext/image`。需要 RViz 时，将 launch 文件改为 `visualize_descriptors.launch.py`，参数相同。
 
-只提取描述子不会产生局部关键帧、连续 ID 与位姿图。需要用于 SOLiD / LT-SLAM 合并的完整数据，使用 [Quickstart 的 session 录制流程](../../../docs/quickstart.md#2-unitree分别录制两个无单会话回环的-session)。SOLiD 录制器已生成兼容 `SCDs/`，不需要再运行此提取器补文件。
+只提取描述子不会产生局部关键帧、连续 ID 与位姿图。需要用于 SOLiD / LT-SLAM 合并的完整数据，使用 [Quickstart 的 session 录制流程](../../../docs/quickstart.md#录制两段-session)。RPGO 与旧版 SOLiD 录制器均会保存兼容的 `SCDs/`。
 
 ## 当前集成边界
 

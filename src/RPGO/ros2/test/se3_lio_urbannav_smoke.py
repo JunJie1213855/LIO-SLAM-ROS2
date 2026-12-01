@@ -39,10 +39,11 @@ def main():
     os.environ['ROS_LOG_DIR'] = str(output / 'ros_logs')
     rclpy.init()
     node = rclpy.create_node('se3_rpgo_urbannav_smoke')
-    odometry, clouds, keyframes, paths, edges = {}, {}, [], [], set()
+    odometry, clouds, keyframes, paths, local_maps, edges = {}, {}, [], [], [], set()
     node.create_subscription(Odometry, '/local/odometry', lambda m: odometry.update({stamp(m): m}), 100)
     node.create_subscription(PointCloud2, '/local/cloud_registered_body', lambda m: clouds.update({stamp(m): m}), 100)
     node.create_subscription(KeyFrame, '/lio_slam/keyframe', keyframes.append, 100)
+    node.create_subscription(PointCloud2, '/local/map', local_maps.append, 2)
     node.create_subscription(RosPath, '/lio_slam/path', paths.append,
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     node.create_subscription(TFMessage, '/tf',
@@ -95,6 +96,8 @@ def main():
         while time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0.05)
         assert len(clouds) >= 10 and len(keyframes) >= 2 and paths
+        assert any(m.width > 0 and m.header.frame_id == 'world' and stamp(m) in odometry
+                   for m in local_maps), 'Missing frontend map in odometry frame'
         for ns, cloud in clouds.items():
             assert ns in odometry, 'Deskewed cloud has no exactly matching odometry'
             odom = odometry[ns]
@@ -124,7 +127,7 @@ def main():
         pcd = output / 'optimized_map.pcd'
         assert pcd.stat().st_size > 1000
         print(f'PASS: {len(odometry)} poses, {len(clouds)} deskewed scans, '
-              f'{len(keyframes)} RPGO keyframes; exact timestamps, body coordinates, TF and PCD save')
+              f'{len(keyframes)} RPGO keyframes; exact timestamps, body coordinates, TF local map and PCD save')
         print(f'Results and logs: {output}')
     finally:
         for process in reversed(processes):

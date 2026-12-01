@@ -43,14 +43,6 @@ namespace rpgo
 
   struct Settings
   {
-    std::string descriptor = "sc";  // sc or solid
-    bool enable_loop_closing = true;
-    int solid_candidate_count = 30;
-    double solid_min_similarity = 0.99;
-    double solid_fov_up = 2.0, solid_fov_down = -24.8;
-    double solid_min_range = 3.0, solid_max_range = 80.0, solid_voxel_size = 0.4;
-    Eigen::Isometry3d body_from_sensor = Eigen::Isometry3d::Identity();
-    std::string session_dir;
     double candidate_radius_m = 15.0;
     int sc_candidate_count = 10;
     double sc_distance_threshold = 0.13;
@@ -73,6 +65,14 @@ namespace rpgo
     std::string graph_solver = "kimera_pcm";  // kimera_pcm (PCM3D + LM) or isam2.
     double pcm_odom_threshold = -1.0;  // Negative disables raw-odometry consistency gate.
     double pcm_lc_threshold = 5.0;  // Mahalanobis distance, not meters/radians.
+    std::string descriptor = "sc";  // sc or solid
+    bool enable_loop_closing = true;
+    int solid_candidate_count = 30;
+    double solid_min_similarity = 0.99;
+    double solid_fov_up = 2.0, solid_fov_down = -24.8;
+    double solid_min_range = 3.0, solid_max_range = 80.0, solid_voxel_size = 0.4;
+    Eigen::Isometry3d body_from_sensor = Eigen::Isometry3d::Identity();
+    std::string session_dir;
   };
 
   enum class LogLevel

@@ -64,6 +64,16 @@ def write_poses(path, poses):
     np.savetxt(path, poses[:, :3].reshape(-1, 12), fmt='%.17g')
 
 
+def pcd_points(path):
+    with path.open('rb') as stream:
+        for line in stream:
+            if line.startswith(b'POINTS '):
+                return int(line.split()[1])
+            if line.startswith(b'DATA '):
+                break
+    raise ValueError(f'Invalid PCD header: {path}')
+
+
 def run_removert(parameters, pair, poses, output, config_file, export_stable):
     central, query = pair
     run_node('removert', 'removert_removert', config_file, {
@@ -78,8 +88,8 @@ def run_removert(parameters, pair, poses, output, config_file, export_stable):
         'export_stable_frames': export_stable,
         'exit_after_save': True,
     })
-    if not (output / 'updated_map.pcd').is_file():
-        raise ValueError('Removert did not produce updated_map.pcd')
+    if pcd_points(output / 'updated_map.pcd') < 1:
+        raise ValueError('Removert produced an empty updated map')
 
 
 def update(args):
@@ -130,7 +140,7 @@ def update(args):
                                                removert_parameters=parameters))
 
 
-def frames_for_ba(update_dir, pair, initial, stride):
+def frames_for_ba(update_dir, pair, initial, stride, min_points):
     frames = []
     for entry, poses in zip(pair, initial):
         name, count = entry['name'], entry['keyframes']
@@ -139,6 +149,7 @@ def frames_for_ba(update_dir, pair, initial, stride):
             raise ValueError(f'{name}: missing or mismatched timestamps')
         scans = sorted((update_dir / entry['stable_frames']).glob('*.pcd'),
                        key=lambda path: int(path.stem))
+        scans = [scan for scan in scans if pcd_points(scan) >= min_points]
         ids = [int(path.stem) for path in scans]
         if not ids or len(set(ids)) != len(ids) or ids[0] < 0 or ids[-1] >= count:
             raise ValueError(f'{name}: missing stable frames or invalid frame IDs')
@@ -152,8 +163,13 @@ def frames_for_ba(update_dir, pair, initial, stride):
 def run_ba(args, work, frames, config_file):
     export_frames(frames, work, args.method)
     if args.method == 'hba':
-        if len(frames) < 10:
-            raise ValueError('HBA needs at least ten selected frames in its first layer')
+        required = 10
+        for _ in range(args.hba_layers - 1):
+            # HBA uses windows of ten frames with a five-frame step.
+            required = 10 + 5 * (required - 2) + 1
+        if len(frames) < required:
+            raise ValueError(f'HBA with {args.hba_layers} layers needs at least {required} stable frames; '
+                             f'only {len(frames)} selected')
         hba = work / 'hba'
         run_node('hba', 'hba', config_file, dict(data_path=str(hba), pcd_name_fill_num=6,
                                                 total_layer_num=args.hba_layers, thread_num=args.threads))
@@ -163,7 +179,11 @@ def run_ba(args, work, frames, config_file):
         result = np.tile(np.eye(4), (len(frames), 1, 1))
         result[:, :3, 3] = rows[:, :3]
         result[:, :3, :3] = Rotation.from_quat(rows[:, [4, 5, 6, 3]]).as_matrix()
-        return result
+        # HBA writes poses relative to its first frame. Restore the map gauge.
+        anchor = np.eye(4)
+        anchor[:3, :3] = frames[0][5].as_matrix()
+        anchor[:3, 3] = frames[0][4]
+        return anchor @ result
 
     output = work / 'optimized.txt'
     run_node('balm2', 'benchmark_realworld', config_file, dict(
@@ -192,7 +212,7 @@ def refine(args):
         raise ValueError('Expected version 1 update manifest')
     pair = data['sessions']
     initial = [load_poses(source.parent / entry['poses'], entry['keyframes']) for entry in pair]
-    frames = frames_for_ba(source.parent, pair, initial, args.stride)
+    frames = frames_for_ba(source.parent, pair, initial, args.stride, args.min_points)
     output = args.output.resolve()
     with new_result(output, [source.parent, *(Path(row['session_dir']) for row in pair)]) as stage:
         work = stage.parent / 'ba_input'
@@ -215,7 +235,8 @@ def refine(args):
                      stage.parent / 'removert_final.yaml', False)
         (updated / 'updated_map.pcd').rename(stage / 'final_map.pcd')
         write_yaml(stage / 'ba.yaml', dict(version=1, method=args.method, update=str(source),
-                                          optimized_frames=len(frames), stride=args.stride))
+                                          optimized_frames=len(frames), stride=args.stride,
+                                          min_points=args.min_points))
 
 
 def main():
@@ -231,11 +252,14 @@ def main():
     b.add_argument('--method', choices=['hba', 'balm2'], required=True)
     b.add_argument('--output', type=Path, required=True)
     b.add_argument('--stride', type=int, default=1)
+    b.add_argument('--min-points', type=int, default=1,
+                   help='Exclude stable scans with fewer original observations')
     b.add_argument('--hba-layers', type=int, default=2)
     b.add_argument('--threads', type=int, default=4)
     b.add_argument('--voxel', type=float, default=2.0, help='BALM2 association voxel size')
     args = parser.parse_args()
-    if args.command == 'ba' and (args.stride < 1 or args.threads < 1 or args.hba_layers < 2 or
+    if args.command == 'ba' and (args.stride < 1 or args.min_points < 1 or
+                                args.threads < 1 or args.hba_layers < 2 or
                                 not np.isfinite(args.voxel) or args.voxel <= 0):
         parser.error('Invalid BA stride, layer count, thread count or voxel size')
     try:

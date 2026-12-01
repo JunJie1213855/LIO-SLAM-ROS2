@@ -22,10 +22,21 @@ def resolve(path, base):
 
 
 def session_size(session, method):
+    if not session.is_dir():
+        raise ValueError(f'Session directory does not exist: {session}')
     if (session / 'session.incomplete').exists():
         raise ValueError(f'Session was not finalized: {session}')
-    scans = sorted((session / 'Scans').glob('*.pcd'), key=lambda path: int(path.stem))
-    if not scans or [int(path.stem) for path in scans] != list(range(len(scans))):
+    scan_dir = session / 'Scans'
+    if not scan_dir.is_dir():
+        raise ValueError(f'Missing Scans directory: {scan_dir}')
+    scans = [path for path in scan_dir.glob('*.pcd') if path.is_file()]
+    if not scans:
+        raise ValueError(f'No PCD scans found in {scan_dir}')
+    for scan in scans:
+        if not (scan.stem.isascii() and scan.stem.isdecimal()):
+            raise ValueError(f'Scan filename must have a numeric ID: {scan}')
+    scans.sort(key=lambda path: int(path.stem))
+    if [int(path.stem) for path in scans] != list(range(len(scans))):
         raise ValueError(f'{session}: scans must have continuous numeric IDs from zero')
     desc_dir, extension = ('SOLiDs', 'txt') if method == 'solid' else ('SCDs', 'scd')
     for scan in scans:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real Scan Context -> submap GICP -> PCM/PGO ROS node on a repeated static scene.
+"""Exercise the real SC/SOLiD -> submap GICP -> PCM/PGO ROS node on a repeated static scene.
 
 Run after sourcing the package overlay. An optional binary XYZI PCD supplies a
 real scene; the default scene is deterministic and generated in memory.
@@ -57,6 +57,8 @@ def scene_points(pcd):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--backend', required=True, help='loop_backend_node executable')
+    parser.add_argument('--descriptor', choices=['sc', 'solid'], default='sc')
+    parser.add_argument('--session-dir', type=Path, help='Record and validate a fresh session')
     parser.add_argument('--pcd', help='Optional binary PCD scene')
     parser.add_argument('--graph-solver', choices=['kimera_pcm', 'isam2'], default='kimera_pcm')
     parser.add_argument('--moving', action='store_true', help='Use nonzero true translation and rotation')
@@ -78,6 +80,7 @@ def main():
     log = tempfile.NamedTemporaryFile(prefix='super_lio_loop_test_', suffix='.log', delete=False)
     command = [args.backend, '--ros-args', '-p', 'input_mode:=keyframes',
                '-p', f'graph_solver:={args.graph_solver}',
+               '-p', f'descriptor:={args.descriptor}',
                '-p', 'loop_min_interval:=1',
                '-p', 'graph_loop_translation_sigma:=0.02',
                '-p', 'map_publish_stride:=1',
@@ -86,6 +89,11 @@ def main():
                '-p', f'loop_min_time_separation_s:={args.loop_min_time_separation}']
     # Let the loop constrain yaw strongly enough to observe its sign in PGO.
     command += ['-p', 'graph_loop_rotation_sigma:=0.01']
+    if args.descriptor == 'solid':
+        command += ['-p', 'solid_fov_up:=90.0', '-p', 'solid_fov_down:=-45.0',
+                    '-p', 'solid_min_similarity:=0.8']
+    if args.session_dir is not None:
+        command += ['-p', f'session_dir:={args.session_dir.resolve()}']
     if args.reject_registration:
         command += ['-p', 'registration_min_points:=100000']
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -218,15 +226,18 @@ def main():
         if args.reject_time_window or args.reject_distance:
             assert 'matched:' not in diagnostic_log and 'Accept:' not in diagnostic_log, 'Candidate passed rejection gate'
         else:
-            assert re.search(r'SC \d+ -> \d+ matched: sc_distance=', diagnostic_log), 'Missing Scan Context match'
-            if args.moving:
+            label = 'SOLiD' if args.descriptor == 'solid' else 'SC'
+            assert re.search(rf'{label} \d+ -> \d+ matched: {args.descriptor}_distance=', diagnostic_log), 'Missing descriptor match'
+            if args.moving and args.descriptor == 'sc':
                 yaw_hints = re.findall(r'SC 0 -> [34] matched:.*?yaw=([\d.]+) deg', diagnostic_log)
                 assert any(abs(float(hint) - 90.0) <= 6.0 for hint in yaw_hints), 'Incorrect Scan Context yaw direction'
         if args.reject_registration:
             assert 'Stage=FewGICPPoints' in diagnostic_log, 'Missing GICP gate diagnostic'
         elif not expect_rejection:
             assert re.search(r'Loop \d+ -> \d+ Accept: Solver=', diagnostic_log), 'No GICP constraint selected by graph backend'
-            assert 'Accept: Initial=SCYaw' in diagnostic_log, 'Scan Context yaw did not seed an accepted GICP result'
+            expected = ('SolidYaw', 'SolidReverseYaw') if args.descriptor == 'solid' else ('SCYaw',)
+            assert any(f'Accept: Initial={hint}' in diagnostic_log for hint in expected), (
+                'Descriptor yaw did not seed an accepted GICP result')
         print(f'Backend log: {log.name}')
     finally:
         node.destroy_node()
@@ -239,6 +250,16 @@ def main():
             process.wait()
         log.close()
         print(Path(log.name).read_text())
+    if args.session_dir is not None:
+        session = args.session_dir
+        assert process.returncode == 0 and not (session / 'session.incomplete').exists()
+        for folder, suffix in [('Scans', 'pcd'), ('SCDs', 'scd'), ('SOLiDs', 'txt')]:
+            assert len(list((session / folder).glob(f'*.{suffix}'))) == 5
+        assert np.loadtxt(session / 'times.txt').shape == (5,)
+        graph = (session / 'singlesession_posegraph.g2o').read_text()
+        assert graph.count('VERTEX_SE3:QUAT ') == 5
+        assert (graph.count('EDGE_SE3:QUAT ') > 4) == (not expect_rejection)
+        print(f'PASS: recorded session with both descriptors and finalized graph at {session}')
 
 
 if __name__ == '__main__':
