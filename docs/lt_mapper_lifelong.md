@@ -113,7 +113,19 @@ $RUN/aligned/
 - 每行是 KITTI 风格的 3×4 行优先矩阵，共 12 个数，没有时间戳。
 - 轨迹行与原 `Scans/` 数字文件名排序一一对应。
 
-处理完成后节点继续存活供可视化使用，正常 Ctrl-C 后再执行下一步。`Processing complete` 只表示流程结束；需要检查跨会话约束是否建立及对齐几何，不能据此认定没有重影或误匹配。LT-SLAM 此阶段不自动输出最终的更新地图 PCD。
+处理完成后节点继续存活，正常 Ctrl-C 后再执行下一步。`Processing complete` 只表示流程结束；需要检查跨会话约束是否建立及对齐几何，不能据此认定没有重影或误匹配。LT-SLAM 此阶段不自动输出最终的更新地图 PCD。
+
+### 查看已保存的对齐结果
+
+当前 LT-SLAM 不发布对齐地图话题，附带的 `ltmapper_visualization.rviz` 配置订阅的是 Removert 话题，因此只开启 `rviz:=true` 无法查看这一步的对齐地图。使用工作区离线查看器读取原 session 点云及保存的 `central_aft` 轨迹：
+
+```bash
+/usr/bin/python3 tools/view_ltmapper.py --config "$RUN/ltslam.yaml"
+```
+
+依赖 Python NumPy、PyYAML、Open3D 和桌面显示环境，不需要重新优化，也不修改输入文件。青色为 central 会话，橙色为 query 会话；黑色背景显示点云与细轨迹线，RGB 坐标轴标记各会话的起点和终点姿态。这些坐标轴表示离线保存的位姿，不是实时机器人 TF。
+
+鼠标左键拖动旋转、滚轮缩放、Ctrl + 左键拖动平移，按 Q 退出。重点检查重叠区域的墙面、柱子和地面是否重合，是否存在明显双层或错位。默认以 0.2 m 体素显示全部扫描；加载较慢时可增加 `--voxel 0.3 --stride 3`，轨迹仍保留所有位姿。
 
 ## 5. 生成 Removert 配置
 

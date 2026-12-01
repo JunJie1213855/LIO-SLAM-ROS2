@@ -17,6 +17,7 @@ cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 | [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 参考地图重定位使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
+| [view_ltmapper.py](view_ltmapper.py) | 离线查看 LT-SLAM 已保存的对齐结果 | LT-SLAM 参数 YAML、原扫描、对齐轨迹 → 双色点云与轨迹窗口 |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
 | [lio2glim.py](lio2glim.py) | 将外部 LIO 结果组织为 GLIM 子地图 | 世界系 PCD 序列 + TUM 位姿 → GLIM dump |
 | [glim_graph_writer.cpp](glim_graph_writer.cpp) | 生成 GLIM 二进制位姿图的 C++ 源码 | 子图位姿 → `graph.bin`、`values.bin` |

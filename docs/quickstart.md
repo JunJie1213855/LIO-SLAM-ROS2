@@ -413,7 +413,15 @@ ros2 topic echo /lio/relocation/status \
 ros2 launch ltslam run.launch.py params_file:="$RUN/ltslam.yaml"
 ```
 
-此处 `$RUN` 由该指南中的准备步骤创建，不是录制目录。看到 `Processing complete` 后检查 `firstpart_central_aft_intersession_loops.txt`、`secondpart_central_aft_intersession_loops.txt`，正常 Ctrl-C 后继续：
+此处 `$RUN` 由该指南中的准备步骤创建，不是录制目录。看到 `Processing complete` 后，可直接查看已保存的对齐结果，不需要重新优化：
+
+```bash
+/usr/bin/python3 tools/view_ltmapper.py --config "$RUN/ltslam.yaml"
+```
+
+查看器依赖 NumPy、PyYAML、Open3D 和桌面显示环境。青色为 central，橙色为 query，RGB 坐标轴标记各会话起终点姿态。当前 LT-SLAM 不发布对齐地图，附带 RViz 配置订阅的是 Removert 话题，不能直接显示这一步结果。
+
+检查重叠区域是否对齐，正常 Ctrl-C 结束 LT-SLAM，并按指南生成 `removert.yaml` 后继续：
 
 ```bash
 ros2 launch removert run_ltmapper.launch.py params_file:="$RUN/removert.yaml"
