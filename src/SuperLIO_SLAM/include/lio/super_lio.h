@@ -25,6 +25,7 @@
 #include "lio/AdaptiveVoxelFilter.h"
 #include "ros/ROSWrapper.h"
 #include <std_msgs/msg/float64_multi_array.hpp>
+#include "super_lio_slam/msg/observation_count.hpp"
 
 namespace LI2Sup
 {
@@ -72,6 +73,8 @@ namespace LI2Sup
     AdaptiveVoxelStats adaptive_voxel_stats_;
     double last_adaptive_log_time_ = -1;
     std::size_t plane_observation_count_ = 0;
+    uint64_t observation_scan_id_ = 0;
+    rclcpp::Publisher<super_lio_slam::msg::ObservationCount>::SharedPtr observation_count_pub_;
     struct ObservationSample
     {
       uint32_t kind = 0; // 0=未使用，1=实际采用的点到面观测；保留诊断协议类型字段。

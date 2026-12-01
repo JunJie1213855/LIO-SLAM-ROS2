@@ -118,6 +118,8 @@ namespace LI2Sup
         "/lio/observation/points", rclcpp::SensorDataQoS());
     observation_metrics_pub_ = data_wrapper_->create_publisher<std_msgs::msg::Float64MultiArray>(
         "/lio/observation/metrics", rclcpp::SensorDataQoS());
+    observation_count_pub_ = data_wrapper_->create_publisher<super_lio_slam::msg::ObservationCount>(
+        "/lio/observation/count", rclcpp::QoS(100));
 
     ivox_.reset(new OctVoxMapType(OctVoxMapType::Options{g_ivox_resolution, g_ivox_capacity}));
     kf_.reset(new ESKF());
@@ -584,6 +586,7 @@ namespace LI2Sup
 
   void SuperLIO::Observe()
   {
+    const uint64_t scan_id = ++observation_scan_id_;
     // 观测只直接约束 6 维位姿；速度、零偏和重力通过 ESKF 的交叉协方差间接得到修正。
     size_t ptsize = ds_undistort_->size();
 
@@ -618,7 +621,7 @@ namespace LI2Sup
     }
 
     ivox_->reset_max_group();
-    int iter_num = 0;
+    uint32_t iteration = 0;
     const SE3 prior_pose = kf_->GetSE3();
 
     kf_->UpdateObserve([&, this](const ESKF::KFState &kf_state, M6 &HTVH, V6 &HTVr)
@@ -699,6 +702,17 @@ namespace LI2Sup
     HTVH = sum_HTVH.cast<scalar>();
     HTVr = sum_HTVr.cast<scalar>();
 
+    // 每次观测回调紧接着一次 ESKF 增量求解；先发布再进入收敛分支，避免漏掉后几轮。
+    // 使用线程归并后的真实残差数，不触发完整残差点云诊断，也不改变滤波器输入。
+    super_lio_slam::msg::ObservationCount count;
+    count.header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround(measures_.lidar.end_time * 1e9)));
+    count.header.frame_id = "world";
+    count.scan_id = scan_id;
+    count.iteration = ++iteration;
+    count.input_points = ptsize;
+    count.observation_count = plane_observation_count_;
+    observation_count_pub_->publish(count);
+
     if(need_converge) return;
 
     int _effect_knn_num = 0;
@@ -712,7 +726,7 @@ namespace LI2Sup
     // LOG(INFO) << "effect_knn_num_: " << effect_knn_num_ << ", _effect_knn_num: " << _effect_knn_num;
     effect_knn_num_ = _effect_knn_num;
 
-    iter_num++; });
+    });
 
     if (capture) PublishObservationDiagnostics(prior_pose);
     frame_num_++;

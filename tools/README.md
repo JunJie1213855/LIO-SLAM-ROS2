@@ -1,6 +1,6 @@
 # 工具说明
 
-本目录提供依赖编译、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
+本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
 以下命令均在工作区根目录执行：
 
@@ -13,12 +13,29 @@ cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 | 文件 | 作用 | 主要输入 → 输出 |
 | --- | --- | --- |
 | [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 参考地图重定位使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
+| [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
 | [lio2glim.py](lio2glim.py) | 将外部 LIO 结果组织为 GLIM 子地图 | 世界系 PCD 序列 + TUM 位姿 → GLIM dump |
 | [glim_graph_writer.cpp](glim_graph_writer.cpp) | 生成 GLIM 二进制位姿图的 C++ 源码 | 子图位姿 → `graph.bin`、`values.bin` |
 | [glim_graph_writer](glim_graph_writer) | 上述源码的可执行程序，由 `lio2glim.py` 调用 | 同上，通常无需手动运行 |
 | [glim2lio.py](glim2lio.py) | 导出 GLIM dump 中的地图和轨迹 | GLIM dump → 世界系 PCD、TUM 位姿及可选全局地图 |
+
+## plot_observation_count.py：实时观测数量
+
+加载编译后的工作区环境，在前端启动前或运行期间打开曲线：
+
+```bash
+source install/setup.sh
+/usr/bin/python3 tools/plot_observation_count.py \
+  --topic /lio/observation/count --history 2000 --refresh-ms 100
+# 编译安装后同样可以使用：
+ros2 run super_lio_slam plot_observation_count.py
+```
+
+依赖 ROS 2 `rclpy`、工作区生成的 `ObservationCount` 消息、matplotlib 和可用的桌面图形后端。蓝线为每轮真正累加到信息矩阵/负梯度中的点到面观测数；灰色虚线为该帧降采样后的输入点数，不统计 IMU 先验。每次迭代单独显示，提前收敛后没有后续样本，空扫描不产生虚构的零值迭代。
+
+`--history` 控制内存中的样本上限，`--refresh-ms` 仅控制绘图刷新间隔；ROS 接收由独立线程处理。横轴为收到的增量序号，标题显示扫描时间、扫描序号及迭代序号。传感器时间回退或扫描序号回退时清空旧曲线；关闭窗口或 Ctrl-C 退出。
 
 ## build_teaserpp.py：编译重定位依赖
 

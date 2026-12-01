@@ -39,8 +39,27 @@ ros2 launch super_lio_slam vlp32.launch.py rviz:=true
 - `/lio/cloud_world`：里程计世界系当前扫描，可直接接 RPGO 的 `cloud_coordinates=odom` 输入。
 - `/lio/cloud_world_dense`：启用 dense 输出时的完整去畸变扫描。
 - `/lio/observation/points`、`/lio/observation/metrics`：点到面残差和观测统计。
+- `/lio/observation/count`：每次 ESKF 增量求解所采用的观测数，类型 `super_lio_slam/msg/ObservationCount`。
 
 前端 TF 为 `world → imu`。回环后端独立发布 `map → world`。点云、位姿和 TF 保留传感器时间，重播到过去或更换会话时重启节点。
+
+## 实时查看每次增量的观测数
+
+正常启动 SuperLIO 后，另开终端运行：
+
+```bash
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+source install/setup.sh
+ros2 run super_lio_slam plot_observation_count.py --history 2000 --refresh-ms 100
+# 查看原始消息：
+ros2 topic echo /lio/observation/count
+```
+
+蓝线为实际参与求解的点到面标量残差数，灰色虚线为降采样后的输入点数。横轴按收到的每次增量递增，同一扫描内的多次迭代分别保留；标题显示扫描时间、扫描序号和迭代序号。窗口保留最近 `--history` 个样本，GUI 刷新频率不改变 ROS 接收频率。
+
+计数在每轮线程归并完成、ESKF 计算增量之前发布，包含零观测的实际迭代；它排除了未通过平面/残差检查的点和 IMU 先验。初始化阶段、空扫描没有执行观测增量求解时不发布。提前收敛后不补发剩余迭代。`scan_id` 从 1 开始，`iteration` 在每次扫描内从 1 开始，`header.stamp` 为扫描结束的传感器时间。仅订阅此话题不会开启完整残差点云复制。
+
+脚本依赖 `rclpy`、matplotlib 和桌面图形环境，可通过 `sudo apt install python3-matplotlib python3-tk` 安装绘图库和 Tk 后端。也可以从源码运行 `/usr/bin/python3 tools/plot_observation_count.py`，其他参数见 `--help`。
 
 ## 已有地图重定位
 

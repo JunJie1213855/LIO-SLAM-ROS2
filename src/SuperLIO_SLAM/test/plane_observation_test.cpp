@@ -19,9 +19,9 @@ struct Result
 class Harness : public SuperLIO
 {
 public:
-  Result run(const VV3 &map, const VV3 &scan, const V3 &initial)
+  Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iterations)
   {
-    ESKF::Options options; options.num_iterations_=5; options.quit_eps_=1e-6;
+    ESKF::Options options; options.num_iterations_=5; options.quit_eps_=all_iterations ? 0.0 : 1e-6;
     kf_->SetInitialConditions(options,V3::Zero(),V3::Zero(),1,V3(0,0,-9.81));
     const M3 identity = M3::Identity();
     kf_->SetX(SysState(100,SE3(identity,initial)));
@@ -36,7 +36,7 @@ public:
     return {kf_->GetSE3(),before,kf_->GetCov(),plane_observation_count_};
   }
 };
-Result run(const VV3 &map, const VV3 &scan, const V3 &initial)
+Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iterations = false)
 {
   rclcpp::NodeOptions options;
   options.use_intra_process_comms(true);
@@ -50,14 +50,37 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial)
   Harness lio;lio.setROSWrapper(wrapper);lio.init();
   sensor_msgs::msg::PointCloud2::ConstSharedPtr cloud;
   std_msgs::msg::Float64MultiArray::ConstSharedPtr metrics;
+  std::vector<super_lio_slam::msg::ObservationCount> counts;
+  auto count_sub = wrapper->create_subscription<super_lio_slam::msg::ObservationCount>(
+      "/lio/observation/count", rclcpp::QoS(100),
+      [&](super_lio_slam::msg::ObservationCount::ConstSharedPtr msg) { counts.push_back(*msg); });
   auto cloud_sub = wrapper->create_subscription<sensor_msgs::msg::PointCloud2>(
       "/lio/observation/points", rclcpp::SensorDataQoS(),
       [&](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) { cloud = msg; });
   auto metrics_sub = wrapper->create_subscription<std_msgs::msg::Float64MultiArray>(
       "/lio/observation/metrics", rclcpp::SensorDataQoS(),
       [&](std_msgs::msg::Float64MultiArray::ConstSharedPtr msg) { metrics = msg; });
-  auto result=lio.run(map,scan,initial);
-  rclcpp::spin_some(wrapper);
+  auto result=lio.run(map,scan,initial,all_iterations);
+  // spin_some may take only one sample per ready subscription in a pass.
+  // Drain all five possible iteration messages, not just the last-frame diagnostics.
+  for (int i = 0; i < 8; ++i) rclcpp::spin_some(wrapper);
+  if (scan.empty()) {
+    require(counts.empty(), "empty scan published an increment that was never computed");
+  } else {
+    require(counts.size() >= 2 && counts.size() <= 5, "increment messages missing or duplicated");
+    if (all_iterations) require(counts.size() == 5, "convergence branch lost iteration 4 or 5");
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+      const auto &count = counts[i];
+      require(count.scan_id == 1 && count.iteration == i + 1, "incorrect scan/iteration indices");
+      require(count.header.stamp.sec == 100 && count.header.stamp.nanosec == 0 &&
+              count.header.frame_id == "world", "increment count lost scan time/frame");
+      require(count.input_points == scan.size() && count.observation_count <= scan.size(),
+              "incorrect input/effective observation count");
+      if (result.planes == 0) require(count.observation_count == 0, "rejected points counted as observations");
+    }
+    require(counts.back().observation_count == result.planes, "last iteration count differs from accumulated residuals");
+    if (map.empty()) require(counts.size() == 2, "early convergence published nonexistent iterations");
+  }
   require(cloud && metrics, "observation diagnostics were not published");
   require(cloud->width * cloud->height == result.planes, "diagnostic plane count differs from ESKF");
   require(metrics->data.size() == 17 && metrics->data[2] == result.planes && metrics->data[3] == 0,
@@ -96,6 +119,8 @@ void productionTest()
   require(ordinary.planes>0, "valid surface produced no plane observations");
   require(std::abs(ordinary.pose.t_.z())<.01f, "plane observation did not correct normal displacement");
   require(ordinary.after.trace()<ordinary.before.trace(), "plane information did not update covariance");
+  run(surface,surface,V3(0,0,.03f),true);
+  run(surface,{},V3::Zero());
 
 }
 } // namespace

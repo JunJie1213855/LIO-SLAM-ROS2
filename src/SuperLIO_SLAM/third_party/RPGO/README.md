@@ -126,6 +126,13 @@ ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_devic
 
 也可用 `ros2 launch rpgo superlio.launch.py` 一次启动 SuperLIO 与 RPGO。SuperLIO 各传感器 launch 现在只启动前端；不再在前端产生回环关键帧，也不向 ESKF 回写 PGO 校正。
 
+SE(3)-LIO 使用 `ros2 launch rpgo se3_lio.launch.py`，默认配置为 UrbanNav，
+`use_sim_time:=true`，按 `map → world → base_link` 建立 TF，关闭时自动保存地图。
+前端须按 `LIDAR_TYPE=velodyne` 构建。其 `/local/odometry` 和
+`/local/cloud_registered_body` 采用相同扫描末端时间；点云已在 body 系，
+`config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
+完整构建和播放命令见 [工作区 Quickstart](../../../../docs/quickstart.md#4-rpgo-回环与优化地图保存)。
+
 接其他 LIO 时配置自己的话题和坐标系，例如：
 
 ```bash

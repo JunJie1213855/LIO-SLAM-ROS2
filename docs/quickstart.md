@@ -170,6 +170,80 @@ ros2 launch solid_multi_session align.launch.py \
 
 ## 4. RPGO 回环与优化地图保存
 
+### SE(3)-LIO + RPGO：UrbanNav
+
+本工作区提供 `rpgo/se3_lio.launch.py` 组合入口，默认使用
+`se3_lio/config/urbannav.yaml`、室外 VGICP/CPU 配准和 Kimera PCM3D。
+UrbanNav 目录下有多段数据，下面选择完整的 `2020-03-14-16-45-35`（约 301 秒）。
+
+首次或修改源码后编译（新终端）：
+
+```bash
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+source /opt/ros/humble/setup.bash
+source /home/ros/ros_ws/livox_ros/install/setup.bash
+MAKEFLAGS=-j1 colcon build --executor sequential --packages-select se3_lio rpgo
+source install/setup.bash
+```
+
+SE(3)-LIO 的 C++ ROS 2 节点在本工作区默认按 `LIDAR_TYPE=velodyne` 编译，
+可读取 UrbanNav 不带逐点时间的 32 线点云；按方位角和 10 Hz 转速近似逐点时间，
+沿用现有 `urbannav.yaml` 外参。此近似和外参尚未通过真值精度评估。
+旧构建若缓存了其他雷达类型，用
+`MAKEFLAGS=-j1 colcon build --cmake-clean-cache --executor sequential --packages-select se3_lio`
+清理该包的 CMake 缓存并按新默认重建；工作区已有的 GTSAM/RPATH 默认设置会继续生效。
+核心和 Python 目录的 `COLCON_IGNORE` 只阻止 colcon 重复发现独立 CMake 工程；
+ROS 包仍通过 `add_subdirectory` 构建核心。
+
+终端 1，一次启动前端、RPGO 和专用 RViz：
+
+```bash
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+source install/setup.bash
+OUT="$PWD/maps/se3_lio_urbannav_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$OUT"
+ros2 launch rpgo se3_lio.launch.py \
+  use_sim_time:=true rviz:=true \
+  save_map_path:="$OUT/optimized_map.pcd"
+```
+
+终端 2，看到 `Loop backend ready` 后播放：
+
+```bash
+cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+source install/setup.bash
+ros2 bag play /home/ros/dataset/urbannav/2020-03-14-16-45-35 \
+  --clock --rate 0.5 --topics /velodyne_points /imu/data
+```
+
+默认 0.5 倍速播放约需 10 分钟；无图形界面时用 `rviz:=false`。
+不要同时启动其他 LIO 或回环后端。播放结束后等待处理完成，
+在终端 1 按 Ctrl-C 正常关闭，RPGO 自动将全部保留关键帧按最终图位姿保存为
+`$OUT/optimized_map.pcd`（0.2 m 体素）。也可在节点仍运行时手动保存：
+
+```bash
+ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
+```
+
+接口为 `/local/odometry` + `/local/cloud_registered_body`，点云已在 IMU/body 系，
+RPGO 使用 `cloud_coordinates=body`，不会重复施加雷达到 IMU 的外参。
+初始化未完成的扫描不发往后端；有效点云和里程计使用相同的扫描末端参考时间。
+TF 为 `map → world → base_link`：前端发布 `world → base_link`，
+后端发布 `map → world`。RViz 显示原始轨迹、优化轨迹、当前点云、优化地图和已选回环。
+地图发布话题为 `/lio_slam/map`，优化轨迹为 `/lio_slam/path`。
+
+可用真实数据短段检查接口、时间戳、TF、关键帧和 PCD 保存：
+
+```bash
+python3 src/SuperLIO_SLAM/third_party/RPGO/ros2/test/se3_lio_urbannav_smoke.py \
+  --seconds 20 --rate 0.5
+```
+
+该检查默认使用独立 ROS domain 176，不启动 RViz；临时结果目录会在终端打印。
+短段接口检查不等同于完整序列回环率或轨迹精度评估。
+
+### SuperLIO + RPGO
+
 这是与 SOLiD 并列的后端路线。先按第 1 节启动 SuperLIO，在播放数据前另启 RPGO：
 
 ```bash

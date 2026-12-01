@@ -9,6 +9,7 @@
 | 模块 | 职责 | ROS 2 包 |
 | --- | --- | --- |
 | SuperLIO | IMU 传播、点云去畸变、点到面迭代 ESKF、体素地图更新 | `super_lio_slam` |
+| SE(3)-LIO | SE(3) 流形 LiDAR–IMU 前端；支持 UrbanNav 接入 RPGO | `se3_lio` |
 | RPGO | Scan Context 检索、fast_gicp 配准、Kimera PCM3D/LM 回环、优化地图保存 | `rpgo` |
 | SOLiD | 描述子检索、可选单会话回环、session 保存 | `solid_ros` |
 | SOLiD 多会话 | 跨会话检索、GICP 验证、变换共识、关键帧位姿图联合优化 | `solid_multi_session` |
@@ -23,6 +24,9 @@
 LiDAR + IMU → SuperLIO → SOLiD session → 多会话对齐 → HBA / BALM2
                       └→ RPGO → 关键帧导出 → GLIM dump → Viewer 合并
 ```
+
+SE(3)-LIO + RPGO 的 UrbanNav 组合启动：`ros2 launch rpgo se3_lio.launch.py`。
+构建、数据播放和地图保存命令见 [Quickstart 第 4 节](docs/quickstart.md#4-rpgo-回环与优化地图保存)。
 
 SuperLIO 输出连续里程计与去畸变点云。RPGO 和 SOLiD 是可选的独立回环后端；一次流程只启动所选后端，避免重复发布 `map → world`。回环不向 SuperLIO 的 ESKF 回写状态，前端 TF 为 `world → imu`。
 

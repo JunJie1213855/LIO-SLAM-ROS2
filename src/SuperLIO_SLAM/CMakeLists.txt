@@ -77,6 +77,7 @@ endif()
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CloudPose.msg"
   "msg/CloudPose2.msg"
+  "msg/ObservationCount.msg"
   DEPENDENCIES std_msgs geometry_msgs sensor_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target
@@ -149,12 +150,18 @@ install(DIRECTORY basic/include/ DESTINATION include/${PROJECT_NAME}/basic)
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(DIRECTORY rviz/ DESTINATION share/${PROJECT_NAME}/rviz)
+install(PROGRAMS ../../tools/plot_observation_count.py
+  DESTINATION lib/${PROJECT_NAME})
 
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()
 
 if(BUILD_TESTING)
   enable_testing()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME observation_count_plot_test COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/test_observation_count_plot.py)
+  set_tests_properties(observation_count_plot_test PROPERTIES ENVIRONMENT "MPLBACKEND=Agg")
   add_executable(adaptive_voxel_filter_test test/adaptive_voxel_filter_test.cpp)
   target_link_libraries(adaptive_voxel_filter_test PRIVATE adaptive_voxel_filter)
   add_test(NAME adaptive_voxel_filter_test COMMAND adaptive_voxel_filter_test)
