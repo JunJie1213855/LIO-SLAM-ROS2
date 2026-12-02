@@ -50,9 +50,11 @@ mkdir -p "$OUT"
 
 示例的录制数据位于 `$UNITREE_DATA/session-1` 和 `$UNITREE_DATA/session-2`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
 
-### 启动 SuperLIO 前端
+### 选择 Unitree 前端
 
-在终端 1 启动前端。
+在终端 1 任选一种启动方式。在终端 2 启动 RPGO 时，将 `FRONTEND` 设为对应的 `superlio` 或 `se3_lio`。
+
+**Super-LIO**
 
 ```bash
 SENSOR_CONFIG="$WS_DIR/src/Location/SuperLIO/config/common/unitree_l1.yaml"
@@ -61,7 +63,15 @@ ros2 launch super_lio_slam lio.launch.py \
   use_sim_time:=true rviz:=false
 ```
 
-SuperLIO 的连续位姿在 `/lio/odom`，本例用 `/lio/cloud_world_dense` 提供去畸变扫描。`/lio/local_map` 是用于显示的局部体素地图。SE(3)-LIO 的对应话题及独立启动命令见[第三节](#三urbannav-在线回环与地图保存)。
+**SE(3)-LIO**
+
+```bash
+ros2 launch se3_lio run.launch.py \
+  config:="$WS_DIR/src/Location/SE3LIO/ros/ros2/config/unitree_l1.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+SE(3)-LIO 使用工作区默认的 `LIDAR_TYPE=velodyne` 构建。Unitree 点云自带以秒为单位的 `float32 time`，这条输入路径直接读取逐点时间。
 
 ### 录制两段 Session
 
@@ -70,20 +80,22 @@ SuperLIO 的连续位姿在 `/lio/odom`，本例用 `/lio/cloud_world_dense` 提
 ```bash
 export RUN="$OUT/unitree_$(date +%Y%m%d_%H%M%S)"
 export SESSIONS="$RUN/sessions"
+mkdir -p "$SESSIONS"
 echo "$RUN"
 ```
 
 终端 2 首次使用 `SESSION=session-1`。第二次改为 `SESSION=session-2`，再执行同一条启动命令：
 
 ```bash
+FRONTEND=superlio  # 选 SE(3)-LIO 时改为 se3_lio
 SESSION=session-1
 ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$PWD/src/RPGO/config/unitree_slam.yaml" \
-  registration_config:="$PWD/src/RPGO/config/loop_indoor_gicp.yaml" \
-  adapter_config:="$PWD/src/RPGO/config/superlio_unitree.yaml" \
+  backend_config:="$WS_DIR/src/RPGO/config/unitree_slam.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/loop_indoor_gicp.yaml" \
+  adapter_config:="$WS_DIR/src/RPGO/config/${FRONTEND}_unitree.yaml" \
   descriptor:=solid session_dir:="$SESSIONS/$SESSION" \
   use_sim_time:=true rviz:=true \
-  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz"
+  rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz"
 ```
 
 `descriptor:=sc` 选 Scan Context，也可编辑 RPGO YAML 的 `descriptor`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和 SOLiD 视场参数与前端配置对齐。
@@ -97,7 +109,7 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
   --clock --rate 0.5 --topics /unilidar/cloud /unilidar/imu
 ```
 
-每段播放结束后等待后端处理完成，在终端 2 正常按 Ctrl+C。确认出现 `Saved complete session` 后，再停止终端 1 的 SuperLIO。下一段重新启动前端和 RPGO。每个完整 Session 下有 `Scans/`、`SCDs/`、`SOLiDs/`、`times.txt` 和 `singlesession_posegraph.g2o`。
+每段播放结束后等待后端处理完成，在终端 2 正常按 Ctrl+C。确认出现 `Saved complete session` 后，再停止终端 1 的前端。下一段重新启动所选前端和 RPGO。每个完整 Session 下有 `Scans/`、`SCDs/`、`SOLiDs/`、`times.txt` 和 `singlesession_posegraph.g2o`。
 
 若对齐时报缺少 `singlesession_posegraph.g2o`，先核对输入路径和录制终端的保存日志。录制未完成时，重新录制缺失的那一段。
 
@@ -189,60 +201,56 @@ ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 
 从仓库根目录启动，每个终端都加载本工作区。选择一个前端，由 RPGO 的 launch 打开对应的 RViz。第三个终端播放 UrbanNav bag。
 
-### 选用 SE(3)-LIO
+### 选择 UrbanNav 前端
 
-终端 1 启动 SE(3)-LIO 前端。UrbanNav 需要 `LIDAR_TYPE=velodyne` 的构建。
+在终端 1 任选一种启动方式。SE(3)-LIO 需要工作区默认的 `LIDAR_TYPE=velodyne` 构建，两份配置使用相同的 UrbanNav 雷达外参。
 
-```bash
-ros2 launch se3_lio run.launch.py \
-  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/urbannav.yaml" \
-  use_sim_time:=true rviz:=false
-```
-
-终端 2 第一次录制时设置任务目录。
-
-```bash
-RUN="$OUT/urbannav_se3_$(date +%Y%m%d_%H%M%S)"
-SESSIONS="$RUN/sessions"
-mkdir -p "$SESSIONS"
-```
-
-在终端 2 启动 RPGO 和 RViz。录制同一任务的多段数据时，复用 `RUN` 和 `SESSIONS`，每段设置对应的 `SESSION` 并重启前端和后端。
-
-```bash
-SESSION=session-2
-ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$PWD/src/RPGO/config/slam.yaml" \
-  registration_config:="$PWD/src/RPGO/config/loop_outdoor_gicp.yaml" \
-  adapter_config:="$PWD/src/RPGO/config/se3_lio.yaml" \
-  descriptor:=solid use_sim_time:=true \
-  rviz:=true rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz" \
-  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true \
-  session_dir:="$SESSIONS/$SESSION"
-```
-
-此例使用 SOLiD 和 CPU VGICP。前端发布 `/local/odometry`、`/local/cloud_registered_body` 和 `/local/map`。UrbanNav adapter 已配置外参，换传感器时需一同更新。同一任务内若要保留每段的独立 PCD，可将 `save_map_path` 设为 `$RUN/${SESSION}_optimized_map.pcd`。
-
-### 选用 SuperLIO
-
-终端 1 启动前端。
+**Super-LIO**
 
 ```bash
 ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/vlp32.yaml" \
+  sensor_config:="$WS_DIR/src/Location/SuperLIO/config/common/urbannav.yaml" \
   use_sim_time:=true rviz:=false
 ```
 
-终端 2 启动 RPGO。
+**SE(3)-LIO**
 
 ```bash
-RUN="$OUT/urbannav_superlio_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$RUN"
+ros2 launch se3_lio run.launch.py \
+  config:="$WS_DIR/src/Location/SE3LIO/ros/ros2/config/urbannav.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+本例 UrbanNav 点云没有逐点时间字段。Super-LIO 使用扫描时间，SE(3)-LIO 根据方位角估计逐点时间。
+
+### 启动 RPGO 并录制 Session
+
+在终端 2 将 `FRONTEND` 设为终端 1 所选的前端，第一次录制时设置任务目录。两条路线均使用 SOLiD 和室外 CPU VGICP。
+
+```bash
+FRONTEND=se3_lio  # 选 Super-LIO 时改为 superlio
+RUN="$OUT/urbannav_${FRONTEND}_$(date +%Y%m%d_%H%M%S)"
+SESSIONS="$RUN/sessions"
+mkdir -p "$SESSIONS"
+
+case "$FRONTEND" in
+  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/superlio_urbannav.yaml" ;;
+  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/se3_lio.yaml" ;;
+esac
+```
+
+录制同一任务的多段数据时，复用 `RUN` 和 `SESSIONS`，为每段设置对应的 `SESSION` 并重启前端和后端。
+
+```bash
+SESSION=session-1
 ros2 launch rpgo rpgo.launch.py \
-  descriptor:=solid use_sim_time:=true rviz:=true \
-  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz" \
-  registration_config:="$PWD/src/RPGO/config/loop_outdoor_gicp.yaml" \
-  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
+  backend_config:="$WS_DIR/src/RPGO/config/slam.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/loop_outdoor_gicp.yaml" \
+  adapter_config:="$ADAPTER_CONFIG" \
+  descriptor:=solid use_sim_time:=true \
+  rviz:=true rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz" \
+  save_map_path:="$RUN/${SESSION}_optimized_map.pcd" save_map_on_shutdown:=true \
+  session_dir:="$SESSIONS/$SESSION"
 ```
 
 ### 回放与保存
@@ -250,32 +258,27 @@ ros2 launch rpgo rpgo.launch.py \
 终端 3 在 RPGO 打印 `Loop backend ready` 后开始回放。若正在录制 Session，请把 `URBANNAV_BAG` 设为与终端 2 当前 `SESSION` 对应的 bag 目录。
 
 ```bash
-URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
+SESSION=session-1
+URBANNAV_DATA="/path/to/urbannav_dataset"
+URBANNAV_BAG="$URBANNAV_DATA/$SESSION"
 ros2 bag play "$URBANNAV_BAG" \
   --clock --rate 0.5 --topics /velodyne_points /imu/data
 ```
 
-在 RViz 查看 `/lio_slam/path`、`/lio_slam/map` 和回环约束。播放结束后，等 RPGO 处理完再在终端 2 按 Ctrl+C，地图会保存到本次的 `save_map_path`。启用 `session_dir` 时，看到 `Saved complete session` 后再关闭前端。也可以在运行时用服务保存地图。
+在 RViz 查看 `/lio_slam/path`、`/lio_slam/map` 和回环约束。播放结束后，等 RPGO 处理完再在终端 2 按 Ctrl+C，地图会保存到本次的 `save_map_path`。启用 `session_dir` 时，看到 `Saved complete session` 后再关闭前端。两段 Session 录制完成后，可复用第二节的 [多会话对齐步骤](#对齐已有-session)。也可以在运行时用服务保存地图。
 
 ```bash
 ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 ```
 
-也可以用短段回放脚本验证 SE(3)-LIO 的输入、帧同步、局部地图与 RPGO PCD 保存。脚本独立启动前后端和回放，并分别保存日志。
-
-```bash
-URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
-/usr/bin/python3 src/RPGO/ros2/test/se3_lio_urbannav_smoke.py --bag "$URBANNAV_BAG" --seconds 20 --rate 0.5
-```
-
 ## 四、参考地图重定位
 
-停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的 PCD 绝对路径：
+停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的 PCD 绝对路径。
 
 ```bash
 MAP="/absolute/path/to/optimized_map.pcd"
 ros2 launch super_lio_slam relocation.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/vlp32.yaml" \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/urbannav.yaml" \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
 

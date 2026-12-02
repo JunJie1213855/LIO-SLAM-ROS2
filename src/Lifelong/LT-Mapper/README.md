@@ -51,19 +51,7 @@ ros2 launch removert run_ltmapper.launch.py params_file:="$REMOVERT_CONFIG" rviz
 
 参数格式和数据交接见 [LT-SLAM](ltslam/README.md) 和 [Removert](ltremovert/README.md)。如果要产出统一清单并接 BA，使用 [SessionAlign](../SessionAlign/README.md) 和 [Quickstart](../../../docs/quickstart.md#二unitree-四阶段流程)。
 
-### Synthetic integration check
-
-After building and sourcing the workspace, run:
-
-```bash
-python3 src/Lifelong/LT-Mapper/test/smoke_test.py
-```
-
-This generates two 12-frame sessions, launches both nodes, checks optimized
-trajectory and updated-map outputs, and stops the nodes. Logs and data remain
-in the printed temporary directory. This checks the execution path, including
-empty change sets; it does not measure real-world map quality. Empty change
-clouds are saved as zero-point PCD files instead of aborting the update.
+Removert saves empty change clouds as zero-point PCD files.
 
 ## 独立模块与实现
 

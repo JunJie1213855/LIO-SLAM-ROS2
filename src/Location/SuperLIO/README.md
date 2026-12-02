@@ -46,6 +46,8 @@ ros2 bag play "$BAG_DIR" --clock
 
 接实时传感器时设 `use_sim_time:=false`。回环配置和运行见 [RPGO](../../RPGO/README.md)。算法与数据流见 [前端和回环实现](../../../docs/1.lio_loop_rpgo.md)。 `downsample_mode` 可用 `fixed` 或 `adaptive`。
 
+Unitree L1 使用 `config/common/unitree_l1.yaml`，UrbanNav 使用 `config/common/urbannav.yaml`。联用 RPGO 时，在前端设置 `rviz:=false`，由 RPGO 打开 `superlio.rviz`。 [Unitree 示例](../../../docs/quickstart.md#二unitree-四阶段流程) · [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)
+
 ## 输入输出
 
 传感器配置支持 Livox、Velodyne、Robosense、Unitree 等。点云逐点时间、IMU 同步和 LiDAR/IMU 外参应正确。启动需短暂静止或低动态初始化。

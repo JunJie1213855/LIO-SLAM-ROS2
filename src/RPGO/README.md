@@ -22,7 +22,6 @@ RPGO/
   ros2/launch/       RPGO 独立启动入口
   config/            后端、室内/室外配准与适配参数
   test/              无 ROS 的集成测试
-  ros2/test/         ROS 回归及通用 LIO 输入测试
   examples/          独立 find_package(rpgo) 外部 LIO 消费示例
 ```
 
@@ -131,8 +130,16 @@ SE(3)-LIO 使用 `ros2 launch se3_lio run.launch.py` 启动前端，在另一个
 前端须按 `LIDAR_TYPE=velodyne` 构建。其 `/local/odometry` 和
 `/local/cloud_registered_body` 采用相同扫描末端时间；点云已在 body 系，
 `config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
-联用时在前端关闭 RViz，由 RPGO 的 `rviz_config` 选择对应的前端视图。 [SE(3)-LIO RViz](ros2/rviz/se3_lio.rviz) · [SuperLIO RViz](ros2/rviz/superlio.rviz)
-完整构建和播放命令见 [工作区 Quickstart](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
+联用时在前端关闭 RViz，在 RPGO 中按数据集和前端选择 `adapter_config` 与 `rviz_config`。
+
+| 数据集 | Super-LIO 适配器 | SE(3)-LIO 适配器 |
+| --- | --- | --- |
+| Unitree L1 | [superlio_unitree.yaml](config/superlio_unitree.yaml) | [se3_lio_unitree.yaml](config/se3_lio_unitree.yaml) |
+| UrbanNav | [superlio_urbannav.yaml](config/superlio_urbannav.yaml) | [se3_lio.yaml](config/se3_lio.yaml) |
+
+RViz 配置按前端选择。 [SE(3)-LIO RViz](ros2/rviz/se3_lio.rviz) · [Super-LIO RViz](ros2/rviz/superlio.rviz)
+
+完整启动和播放命令见 Quickstart。 [Unitree](../../docs/quickstart.md#二unitree-四阶段流程) · [UrbanNav](../../docs/quickstart.md#三urbannav-在线回环与地图保存)
 
 ### 用自己的配置连接 LIO
 
