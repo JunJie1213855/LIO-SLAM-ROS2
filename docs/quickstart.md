@@ -27,7 +27,7 @@ MAKEFLAGS=-j2 colcon build --executor sequential
 source install/setup.bash
 ```
 
-首次拉取源码时初始化子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线脚本需要 NumPy、PyYAML 和 SciPy，点云查看器另需 Open3D。
+首次拉取源码时初始化子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。
 
 `colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令。默认构建 11 个 ROS 2 包，GLIM 为可选工程。
 
@@ -48,7 +48,7 @@ mkdir -p "$OUT"
 
 ## 二、Unitree 四阶段流程
 
-示例的录制数据位于 `$UNITREE_DATA/session-1` 和 `$UNITREE_DATA/session-`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
+示例的录制数据位于 `$UNITREE_DATA/session-1` 和 `$UNITREE_DATA/session-2`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
 
 ### 启动 SuperLIO 前端
 
@@ -61,7 +61,7 @@ ros2 launch super_lio_slam lio.launch.py \
   use_sim_time:=true rviz:=false
 ```
 
-SuperLIO 的连续位姿在 `/lio/odom`，本例用 `/lio/cloud_world_dense` 提供去畸变扫描。`/lio/local_map` 是用于显示的局部体素地图。使用 SE(3)-LIO 时对应 `/local/odometry`、`/local/cloud_registered_body` 和 `/local/map`，组合启动见第三节。
+SuperLIO 的连续位姿在 `/lio/odom`，本例用 `/lio/cloud_world_dense` 提供去畸变扫描。`/lio/local_map` 是用于显示的局部体素地图。SE(3)-LIO 的对应话题及独立启动命令见[第三节](#三urbannav-在线回环与地图保存)。
 
 ### 录制两段 Session
 
@@ -79,14 +79,16 @@ echo "$RUN"
 SESSION=session-1
 ros2 launch rpgo rpgo.launch.py \
   backend_config:="$PWD/src/RPGO/config/unitree_slam.yaml" \
-  adapter_config:="$PWD/src/RPGO/config/unitree_l1.yaml" \
+  registration_config:="$PWD/src/RPGO/config/loop_indoor_gicp.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/superlio_unitree.yaml" \
   descriptor:=solid session_dir:="$SESSIONS/$SESSION" \
-  use_sim_time:=true rviz:=true
+  use_sim_time:=true rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz"
 ```
 
 `descriptor:=sc` 选 Scan Context，也可编辑 RPGO YAML 的 `descriptor`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和 SOLiD 视场参数与前端配置对齐。
 
-终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `session-`：
+终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `session-2`。
 
 ```bash
 SESSION=session-1
@@ -185,21 +187,41 @@ ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 
 ## 三、UrbanNav 在线回环与地图保存
 
-将 `URBANNAV_BAG` 设为实际的 UrbanNav bag 目录，话题为 `/velodyne_points` 和 `/imu/data`。选择以下一种启动方式。
+从仓库根目录启动，每个终端都加载本工作区。选择一个前端，由 RPGO 的 launch 打开对应的 RViz。第三个终端播放 UrbanNav bag。
 
 ### 选用 SE(3)-LIO
 
-终端 1 启动 SE(3)-LIO、RPGO 和 RViz。
+终端 1 启动 SE(3)-LIO 前端。UrbanNav 需要 `LIDAR_TYPE=velodyne` 的构建。
+
+```bash
+ros2 launch se3_lio run.launch.py \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/urbannav.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+终端 2 第一次录制时设置任务目录。
 
 ```bash
 RUN="$OUT/urbannav_se3_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$RUN"
-ros2 launch rpgo se3_lio.launch.py \
-  descriptor:=sc use_sim_time:=true rviz:=true \
-  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
+SESSIONS="$RUN/sessions"
+mkdir -p "$SESSIONS"
 ```
 
-默认使用 UrbanNav Velodyne 配置、CPU VGICP 和 Kimera PCM3D + LM。需要 SOLiD 检索时改为 `descriptor:=solid`，需要保存完整会话时加 `session_dir:="$RUN/session"`。SE(3)-LIO 的 UrbanNav adapter 已配置外参，换传感器时需一同更新。
+在终端 2 启动 RPGO 和 RViz。录制同一任务的多段数据时，复用 `RUN` 和 `SESSIONS`，每段设置对应的 `SESSION` 并重启前端和后端。
+
+```bash
+SESSION=session-2
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/slam.yaml" \
+  registration_config:="$PWD/src/RPGO/config/loop_outdoor_gicp.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/se3_lio.yaml" \
+  descriptor:=solid use_sim_time:=true \
+  rviz:=true rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz" \
+  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true \
+  session_dir:="$SESSIONS/$SESSION"
+```
+
+此例使用 SOLiD 和 CPU VGICP。前端发布 `/local/odometry`、`/local/cloud_registered_body` 和 `/local/map`。UrbanNav adapter 已配置外参，换传感器时需一同更新。同一任务内若要保留每段的独立 PCD，可将 `save_map_path` 设为 `$RUN/${SESSION}_optimized_map.pcd`。
 
 ### 选用 SuperLIO
 
@@ -218,13 +240,14 @@ RUN="$OUT/urbannav_superlio_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$RUN"
 ros2 launch rpgo rpgo.launch.py \
   descriptor:=solid use_sim_time:=true rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz" \
   registration_config:="$PWD/src/RPGO/config/loop_outdoor_gicp.yaml" \
   save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
 ```
 
 ### 回放与保存
 
-另开终端，看到 `Loop backend ready` 后播放：
+终端 3 在 RPGO 打印 `Loop backend ready` 后开始回放。若正在录制 Session，请把 `URBANNAV_BAG` 设为与终端 2 当前 `SESSION` 对应的 bag 目录。
 
 ```bash
 URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
@@ -232,13 +255,13 @@ ros2 bag play "$URBANNAV_BAG" \
   --clock --rate 0.5 --topics /velodyne_points /imu/data
 ```
 
-在 RViz 查看 `/lio_slam/path`、`/lio_slam/map` 和回环约束。播放结束并等待后端处理完成后，正常退出 RPGO，地图保存到该后端终端的 `$RUN/optimized_map.pcd`。也可在运行时手动保存：
+在 RViz 查看 `/lio_slam/path`、`/lio_slam/map` 和回环约束。播放结束后，等 RPGO 处理完再在终端 2 按 Ctrl+C，地图会保存到本次的 `save_map_path`。启用 `session_dir` 时，看到 `Saved complete session` 后再关闭前端。也可以在运行时用服务保存地图。
 
 ```bash
 ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 ```
 
-可用以下短段回放检查 SE(3)-LIO 的输入、帧同步、局部地图与 RPGO PCD 保存。
+也可以用短段回放脚本验证 SE(3)-LIO 的输入、帧同步、局部地图与 RPGO PCD 保存。脚本独立启动前后端和回放，并分别保存日志。
 
 ```bash
 URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
@@ -304,30 +327,32 @@ Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs
 | `solid_multi_session align.launch.py` 或 `ltslam run.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid` 或 `ltslam` |
 | 手动生成 Removert 参数里的扫描和位姿路径 | `ros2 launch session_align update.launch.py config:=...`，读取统一的 `alignment.yaml` |
 | 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
-| SuperLIO 旧 `slam.launch.py` 或前端参数 `enable_loop_backend` | 前端单独启动，回环用 `rpgo.launch.py` 或 SE(3)-LIO 组合入口 |
+| SuperLIO 旧 `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
 
 模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [Removert 实现说明](3.lifelong_removert.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
 
-### 已有 SOLiD 结果直接运行 BA
+### 已有合并结果直接运行 BA
 
-已有旧版 `*_aligned_tum.txt` 且只想做几何 BA 时，可直接转换并选择下面的一条 BA 命令。转换目录须是新目录：
+SOLiD 和 LT-SLAM 的合并结果都可以从现有产物继续运行。
 
-```bash
-BA_INPUT="$OUT/legacy_ba_$(date +%Y%m%d_%H%M%S)"
-/usr/bin/python3 tools/solid2ba.py \
-  --input "$OUT/unitree_solid" --aligned-dir "$OUT/unitree_solid/aligned" \
-  --output "$BA_INPUT" --sessions session-1 session-
-```
+- 已有 Removert 生成的 `updated/update.yaml` 和 `stable_frames/` 时，直接启动 BA。
+- 已有 `aligned/alignment.yaml` 时，从该清单运行一次 Removert 导出稳定帧，再启动 BA。可以跳过录制和对齐。 [地图更新命令](#用-removert-更新地图再运行-ba)
+
+BA 使用逐帧稳定扫描及对应的位姿，所以需要保留结果清单引用的扫描和轨迹。把 `UPDATE_MANIFEST` 设为 Removert **结果目录**中的 `update.yaml` 的绝对路径。
 
 ```bash
-ros2 launch hba hba.launch.py \
-  data_path:="$BA_INPUT/hba" pcd_name_fill_num:=6 total_layer_num:=2 thread_num:=4
+UPDATE_MANIFEST="/path/to/updated/update.yaml"
+BA_RUN="$(mktemp -d "$OUT/ba_resume.XXXXXX")"
+METHOD=balm2  # 也可设为 hba
+
+cat > "$BA_RUN/ba.yaml" <<YAML
+method: $METHOD
+update: "$UPDATE_MANIFEST"
+output_dir: result
+visualization: after
+YAML
+
+ros2 launch session_align ba.launch.py config:="$BA_RUN/ba.yaml"
 ```
 
-```bash
-ros2 launch balm2 benchmark_realworld.launch.py \
-  file_path:="$BA_INPUT/balm" output_poses:="$BA_INPUT/balm_optimized.txt" \
-  voxel_size:=2.0 rviz:=true interactive:=false keep_alive:=true
-```
-
-HBA 在转换目录内写 `pose.json`，初值保留为 `pose_initial.json`。BALM2 通过 `output_poses` 写 KITTI 12 列位姿，并可在 RViz 查看结果。需要稳定观测筛选和最终地图 PCD 时，按第二节使用 Removert 和统一 BA 工具。
+输出写到 `$BA_RUN/result/`，包含 `final_map.pcd`、优化后轨迹和结果清单 `ba.yaml`。RViz 默认开启，可以切换优化前后的图层。BALM2 可改用 `visualization: live` 查看迭代，追加 `rviz:=false` 可关闭可视化。

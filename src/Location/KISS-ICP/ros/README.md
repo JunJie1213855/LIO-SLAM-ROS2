@@ -1,0 +1,92 @@
+# KISS-ICP ROS 2 Wrapper
+
+### How to build
+
+You should not need any extra dependency, just clone and build:
+
+```sh
+git clone https://github.com/PRBonn/kiss-icp
+colcon build
+source ./install/setup.bash
+```
+
+### How to run
+
+The only required argument to provide is the **topic name** so KISS-ICP knows which PointCloud2 to process:
+
+```sh
+ros2 launch kiss_icp odometry.launch.py bagfile:=<path_to_rosbag> topic:=<topic_name>
+```
+
+You can optionally launch the node with any bagfile, and play the bagfiles on a different shell:
+
+```sh
+ros2 launch kiss_icp odometry.launch.py topic:=<topic_name>
+```
+
+and then,
+
+```sh
+ros2 bag play <path>*.bag
+```
+
+A preconfigured Rviz2 window is launched by default. To disable it, you can set the `visualize` launch argument to `false`:
+```sh
+ros2 launch kiss_icp odometry.launch.py topic:=<topic_name> visualize:=false
+```
+
+The default RViz configuration shows the trajectory as an orange line on `kiss/path`,
+the current odometry axes, and TF axes, names, and arrows in `odom_lidar`.
+The path retains the latest 10,000 poses and is cleared by `kiss/reset`.
+It uses transient-local durability so RViz can receive the trajectory when opened later.
+For UrbanNav, use `topic:=/velodyne_points base_frame:=velodyne invert_odom_tf:=false`
+and play the ROS 2 bag with `--clock --topics /velodyne_points`.
+
+`kiss/local_map` is the sliding map used by ICP: it removes points farther than
+`data.max_range` from the current position (100 m by default). This is a spatial
+limit, not an RViz timeout. RViz's point-cloud `Decay Time: 0` shows only the latest
+message; it does not accumulate previous messages.
+
+The separate `kiss/global_map` display accumulates preprocessed scans using the
+estimated LiDAR poses, without time or distance eviction. It retains one point per
+0.5 m voxel and publishes a complete snapshot once per second by default. Its
+transient-local publisher supports opening RViz after mapping has started.
+The `global_map.enabled`, `global_map.voxel_size` (metres), and
+`global_map.publish_period` (wall-clock seconds) parameters can be set in the YAML
+configuration. Memory grows with the number of occupied voxels; increase voxel size
+for longer routes. `kiss/reset` clears both the global map and the trajectory.
+This is an odometry-accumulated visualization map without loop-closure correction.
+
+### Configuration
+
+The parameters for the KISS-ICP algorithm itself are written in a yaml configuration file. They are meant to be set before launching the node. An **example** yaml file is given in config/config.yaml. The file parsed by default is located in the share directory of the kiss_icp package (in your workspace that would be `install/kiss_icp/share/kiss_icp/config/config.yaml`), but any file path can be provided with the `config_file` launch argument, e.g.: `ros2 launch kiss_icp odometry.launch.py config_file:=/path/to/my/config_file.yaml`.
+
+The ROS-related parameters can be set via command-line when launching the node:
+* `base_frame`
+* `lidar_odom_frame`
+* `publish_odom_tf`
+* `invert_odom_tf`
+* `position_covariance`
+* `orientation_covariance`
+
+You can set them like so:
+```sh
+ros2 launch kiss_icp odometry.launch.py topic:=<topic_name> <parameter_name>:=<parameter_value>
+```
+For example:
+```sh
+ros2 launch kiss_icp odometry.launch.py topic:=/lidar/points base_frame:=lidar_cloud
+```
+Note that if you set the ROS-related parameters in the yaml configuration file and via command-line, the values in the yaml file will be selected in the end.
+
+## Out of source builds
+
+Good news! If you don't have git or you don't need to change the core KISS-ICP library, you can just
+copy paste this folder into your ROS2 workspace and build as usual. The build system will fetch
+the latest stable release for you.
+
+## Looking how to run KITTI on ROS along with KISS-ICP?
+
+I believe you could use the python API instead, to avoid converting all the data to a format that is
+not the original one. If you still insist in doing it, I've created a separate repository for this,
+just clone and build [this package](https://github.com/nachovizzo/kiss_icp_kitti)

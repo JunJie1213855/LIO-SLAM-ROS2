@@ -2,7 +2,9 @@
 
 本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
-`session_map.py` 通过统一清单接入 SOLiD 和 LT-SLAM 的对齐结果。`solid2ba.py` 用于直接转换旧版 SOLiD 对齐的 TUM 轨迹。Removert 用法见 [功能包 README](../src/Lifelong/LT-Mapper/ltremovert/README.md)。统一对齐后的 Removert 与 BA 用法见 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
+标准离线流程通过 `ros2 launch session_align` 启动对齐、Removert 和 BA。`session_map.py` 和下表中的离线查看器是兼容工具。`solid2ba.py` 可转换旧版 SOLiD 对齐的 TUM 轨迹。 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)
+
+GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
 
 以下命令均在工作区根目录执行：
 

@@ -19,7 +19,7 @@ RPGO/
   ros2/include/      ROS 节点头文件
   ros2/src/          标准话题/关键帧输入、时间同步、TF、可视化、保存服务
   ros2/msg/          RPGO 自己的 KeyFrame 消息
-  ros2/launch/       rpgo.launch.py；可选 superlio.launch.py 组合入口
+  ros2/launch/       RPGO 独立启动入口
   config/            后端、室内/室外配准与适配参数
   test/              无 ROS 的集成测试
   ros2/test/         ROS 回归及通用 LIO 输入测试
@@ -127,18 +127,16 @@ ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_devic
 ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_device:=cuda
 ```
 
-也可用 `ros2 launch rpgo superlio.launch.py` 一次启动 SuperLIO 与 RPGO。SuperLIO 各传感器 launch 现在只启动前端；不再在前端产生回环关键帧，也不向 ESKF 回写 PGO 校正。
-
-SE(3)-LIO 使用 `ros2 launch rpgo se3_lio.launch.py`，默认配置为 UrbanNav，
-`use_sim_time:=true`，按 `map → world → base_link` 建立 TF，关闭时自动保存地图。
+SE(3)-LIO 使用 `ros2 launch se3_lio run.launch.py` 启动前端，在另一个终端用 `ros2 launch rpgo rpgo.launch.py` 启动后端。UrbanNav 分别用 `urbannav.yaml`、`se3_lio.yaml` adapter 和 `loop_outdoor_gicp.yaml` 配准配置，前后端均设置 `use_sim_time:=true`。TF 为 `map → world → base_link`，可通过 `save_map_on_shutdown:=true` 在退出时保存地图。
 前端须按 `LIDAR_TYPE=velodyne` 构建。其 `/local/odometry` 和
 `/local/cloud_registered_body` 采用相同扫描末端时间；点云已在 body 系，
 `config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
+联用时在前端关闭 RViz，由 RPGO 的 `rviz_config` 选择对应的前端视图。 [SE(3)-LIO RViz](ros2/rviz/se3_lio.rviz) · [SuperLIO RViz](ros2/rviz/superlio.rviz)
 完整构建和播放命令见 [工作区 Quickstart](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
 ### 用自己的配置连接 LIO
 
-将三个 YAML 指向实际文件。可以从 `$(ros2 pkg prefix --share rpgo)/config` 复制 `adapter.yaml`、`slam.yaml` 和 `loop_gicp.yaml`。在 adapter 中填写话题、帧名和必要的外参。
+将三个 YAML 指向实际文件。可以从 RPGO 安装目录的 `config/` 复制 `adapter.yaml`、`slam.yaml`，以及 `loop_indoor_gicp.yaml` 或 `loop_outdoor_gicp.yaml`。在 adapter 中填写话题、帧名和必要的外参。
 
 ```bash
 ADAPTER_CONFIG="/path/to/lio_adapter.yaml"

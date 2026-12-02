@@ -57,7 +57,10 @@ MAP_PCD="/path/to/map.pcd"
 ros2 launch hba MME_evaluate.launch.py file_path:="$MAP_PCD" THR_NUM:=8
 ```
 
-See the [LiDAR BA implementation guide](../../../docs/4.lidar_mapba.md) for the shared workflow.
+For a Removert result, use `ros2 launch session_align ba.launch.py config:=...`.
+In the task YAML set `update` to the saved Removert `update.yaml`, set
+`method: hba` and `visualization: after`, and choose a fresh `output_dir`.
+RViz opens by default. See the [LiDAR BA guide](../../../docs/4.lidar_mapba.md).
 
 ### 3.2 File Structure
 To test on your own data, please prepare the file structure as follows: a folder named `pcd` containing point clouds and a `pose.json` file containing the initial poses of each LiDAR scan. Despite its name, `pose.json` is whitespace-separated text, one pose per line, in the format `tx ty tz qw qx qy qz`. PCD scans must be expressed in their local LiDAR frames and indexed from zero. Each hierarchy layer needs at least `WIN_SIZE` poses; reduce `total_layer_num` for small datasets.
