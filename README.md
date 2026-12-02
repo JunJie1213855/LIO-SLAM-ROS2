@@ -15,34 +15,7 @@ source install/setup.bash
 
 ## 四阶段流程
 
-```mermaid
-flowchart TD
-    sensors["LiDAR + IMU"]
-    lio["1. 前端 LIO<br/>SuperLIO 或 SE(3)-LIO"]
-    rpgo["2. RPGO 在线回环与录制<br/>Scan Context 或 SOLiD"]
-    sessions["每次采集保存一个 Session<br/>局部扫描、两种描述子、时间戳、位姿图"]
-    align["3. SessionAlign 多会话对齐<br/>SOLiD Multi-session 或 LT-SLAM"]
-    aligned["公共坐标系下的对齐结果<br/>alignment.yaml + 逐帧位姿"]
-
-    subgraph refinement["4. 地图更新与 BA"]
-        update["LT-Removert<br/>变化检测与地图更新"]
-        quick_map["updated_map.pcd<br/>可直接查看"]
-        ba["HBA 或 BALM2<br/>优化关键帧位姿"]
-        rebuild["按 BA 位姿重新运行 LT-Removert"]
-        final_map["final_map.pcd + 优化后轨迹"]
-
-        update --> quick_map
-        update -->|"稳定观测 + 对齐位姿"| ba
-        ba --> rebuild --> final_map
-    end
-
-    sensors --> lio
-    lio -->|"同步位姿 + 去畸变扫描"| rpgo
-    rpgo -->|"按会话录制"| sessions
-    sessions --> align
-    align --> aligned
-    aligned -->|"已对齐的位姿 + 原始扫描"| update
-```
+![四阶段流程从左上向右，再向下和向左，左侧开口](docs/workflow.svg)
 
 在线描述子和离线对齐方法可以独立选择。RPGO 默认使用 SC，并通过 ROS 2 分别接入两套前端。录制同时保存两种描述子，同一批 Session 可用于两种离线对齐。只需要在线建图时，可在 RPGO 阶段保存优化地图。运行命令见 [Quickstart 四阶段流程](docs/quickstart.md#二unitree-四阶段流程)。
 
