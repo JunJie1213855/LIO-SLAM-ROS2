@@ -5,6 +5,11 @@
   ros__parameters:
     imu_topic: /imu/data
     lidar_topic: /velodyne_points
+    # Must match RPGO's adapter (config/se3_lio.yaml): odom frame "world",
+    # body frame "base_link". The node defaults are map/base_link, which makes
+    # RPGO reject every odometry message ("odometry frame IDs differ").
+    odom_frame_id: world
+    body_frame_id: base_link
     sensors:
       imu:
         acc_cov: 0.1

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import argparse
+from pathlib import Path
+import subprocess
+
+import yaml
+from session_align.stages import stage_config
+from session_align.workflow import refine, update
+
+parser = argparse.ArgumentParser()
+parser.add_argument('stage', choices=['update', 'ba'])
+parser.add_argument('--config', required=True)
+parser.add_argument('--preview', type=Path)
+args = parser.parse_args()
+try:
+    config = stage_config(args.stage, args.config)
+    if args.stage == 'ba':
+        refine(config, args.preview)
+    else:
+        update(config)
+except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError, yaml.YAMLError) as error:
+    parser.exit(1, f'{args.stage} failed: {error}\n')

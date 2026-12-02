@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Publish saved offline maps in their common map frame, with latched RViz layers."""
+import argparse
+from array import array
+from pathlib import Path
+
+import numpy as np
+import open3d as o3d
+import rclpy
+from geometry_msgs.msg import Point
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from sensor_msgs.msg import PointCloud2, PointField
+from visualization_msgs.msg import Marker, MarkerArray
+import yaml
+
+from session_align.pcd_io import pcd_points
+from session_align.stages import stage_config
+
+
+def points(path, voxel=0.1):
+    if pcd_points(path) == 0:
+        return o3d.geometry.PointCloud()
+    cloud = o3d.io.read_point_cloud(str(path), remove_nan_points=True, remove_infinite_points=True)
+    if cloud.is_empty():
+        raise ValueError(f'Cannot read point cloud: {path}')
+    return cloud.voxel_down_sample(voxel)
+
+
+def poses(path):
+    rows = np.loadtxt(path, ndmin=2)
+    if rows.shape[1] != 12 or not np.isfinite(rows).all():
+        raise ValueError(f'Invalid KITTI poses: {path}')
+    return rows.reshape(-1, 3, 4)
+
+
+class Display(Node):
+    def __init__(self, stage, config, directory):
+        super().__init__(f'{stage}_display')
+        self.stage = stage
+        self.output = stage_config(stage, config).output
+        self.directory = directory
+        self.qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.cloud_publishers = {}
+        self.paths = self.create_publisher(MarkerArray, f'/offline/{stage}/paths', self.qos)
+        self.samples = {}
+        self.groups = {}
+        self.stamp = None
+        self.timer = self.create_timer(0.25, self.refresh)
+
+    def cloud(self, name, xyz):
+        if name not in self.cloud_publishers:
+            self.cloud_publishers[name] = self.create_publisher(PointCloud2, f'/offline/{self.stage}/{name}', self.qos)
+        xyz = np.ascontiguousarray(xyz, dtype='<f4').reshape(-1, 3)
+        msg = PointCloud2()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.width, msg.height = len(xyz), 1
+        msg.fields = [PointField(name=c, offset=i*4, datatype=PointField.FLOAT32, count=1)
+                      for i, c in enumerate('xyz')]
+        msg.point_step, msg.row_step = 12, 12 * len(xyz)
+        msg.data = array('B', xyz.tobytes())
+        self.cloud_publishers[name].publish(msg)
+
+    def trajectories(self, entries):
+        markers = [Marker(action=Marker.DELETEALL)]
+        for name, matrices, color in entries:
+            m = Marker(ns=name, id=0, action=Marker.ADD, type=Marker.LINE_STRIP)
+            m.header.frame_id = 'map'
+            m.pose.orientation.w = 1.0
+            m.scale.x = 0.045
+            m.color.r, m.color.g, m.color.b, m.color.a = (*color, 1.0)
+            m.points = [Point(x=float(x), y=float(y), z=float(z)) for x, y, z in matrices[:, :, 3]]
+            markers.append(m)
+        self.paths.publish(MarkerArray(markers=markers))
+
+    def alignment(self):
+        data = yaml.safe_load((self.output / 'alignment.yaml').read_text())
+        groups = {}
+        tracks = []
+        for name, entry in data['sessions'].items():
+            if not entry['aligned']:
+                continue
+            matrices = poses(self.output / entry['poses'])
+            role = 'reference' if name == data['reference_session'] else 'queries'
+            merged = o3d.geometry.PointCloud()
+            files = sorted((Path(entry['session_dir']) / 'Scans').glob('*.pcd'), key=lambda p: int(p.stem))
+            if len(files) != len(matrices):
+                raise ValueError(f'{name}: scan and pose counts differ')
+            for i, (file, matrix) in enumerate(zip(files, matrices)):
+                transform = np.eye(4)
+                transform[:3] = matrix
+                merged += points(file, 0.2).transform(transform)
+                if i % 16 == 15:
+                    merged = merged.voxel_down_sample(0.2)
+            groups.setdefault(role, o3d.geometry.PointCloud())
+            groups[role] += merged.voxel_down_sample(0.2)
+            tracks.append((name, matrices, (0.1, 0.85, 1.0) if role == 'reference' else (1.0, 0.5, 0.15)))
+        for role, cloud in groups.items():
+            self.cloud(role, cloud.points)
+        self.trajectories(tracks)
+
+    def update_maps(self):
+        layers = dict(updated=['updated_map'], hd=['central_sess_high_dyn', 'query_sess_high_dyn'],
+                      ld=['pd_map', 'nd_map'], strong_pd=['strong_pd_map'], strong_nd=['strong_nd_map'],
+                      weak_pd=['weak_pd_map'], weak_nd=['weak_nd_map'])
+        for name, stems in layers.items():
+            cloud = o3d.geometry.PointCloud()
+            for stem in stems:
+                path = self.output / (stem + '.pcd')
+                if path.is_file():
+                    cloud += points(path)
+            self.cloud(name, cloud.points)
+
+    def ba_result(self):
+        data = yaml.safe_load((self.output / 'ba.yaml').read_text())
+        update = self.output / data['update']
+        before = yaml.safe_load(update.read_text())
+        self.cloud('before', points(update.parent / 'updated_map.pcd').points)
+        self.cloud('after', points(self.output / 'final_map.pcd').points)
+        self.cloud('iteration', [])
+        tracks = []
+        for entry in before['sessions']:
+            name = entry['name']
+            tracks.extend([(f'before/{name}', poses(update.parent / entry['poses']), (1.0, 0.55, 0.15)),
+                           (f'after/{name}', poses(self.output / 'poses' / f'{name}.txt'), (0.25, 1.0, 0.45))])
+        self.trajectories(tracks)
+
+    def iteration(self):
+        manifest = self.directory / 'preview.yaml'
+        if not manifest.is_file():
+            return
+        if not self.samples:
+            frames = yaml.safe_load(manifest.read_text())['frames']
+            for i, frame in enumerate(frames):
+                self.groups.setdefault(frame['session'], []).append(i)
+            for i in np.linspace(0, len(frames)-1, min(len(frames), 48), dtype=int):
+                xyz = np.asarray(points(Path(frames[i]['scan'])).points)
+                self.samples[i] = xyz[::max(1, (len(xyz)+1499)//1500)].copy()
+        path = self.directory / 'current.txt'
+        if not path.is_file():
+            path = self.directory / 'initial.txt'
+        stamp = (path.name, path.stat().st_mtime_ns)
+        if self.stamp == stamp:
+            return
+        matrices = poses(path)
+        self.cloud('iteration', np.vstack([xyz @ matrices[i, :, :3].T + matrices[i, :, 3]
+                                          for i, xyz in self.samples.items()]))
+        self.trajectories([(name, matrices[ids], (0.25, 1.0, 0.45)) for name, ids in self.groups.items()])
+        self.stamp = stamp
+
+    def refresh(self):
+        if (self.directory / 'complete').exists():
+            self.timer.cancel()
+            {'align': self.alignment, 'update': self.update_maps, 'ba': self.ba_result}[self.stage]()
+            self.get_logger().info('Result published in map frame. Close RViz to exit.')
+        elif self.stage == 'ba':
+            self.iteration()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('stage', choices=('align', 'update', 'ba'))
+    parser.add_argument('config')
+    parser.add_argument('directory', type=Path)
+    args = parser.parse_args()
+    rclpy.init(args=[])
+    node = Display(args.stage, args.config, args.directory)
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()

@@ -1,10 +1,9 @@
-# narrowwide VLP16 (10 Hz), VectorNav IMU (200 Hz).
-# Build with -DLIDAR_TYPE=velodyne. Extrinsics reused from ALIVE-LIO config.
+# Controlled sampling ablation of narrowwide.yaml: fixed baseline settings retained.
 /**:
   ros__parameters:
     diagnostics:
       enabled: true
-      csv_path: /tmp/se3_filter.csv
+      csv_path: /tmp/se3_adaptive_controlled_filter.csv
     imu_topic: /vectornav/IMU
     lidar_topic: /velodyne_points
     sensors:
@@ -14,7 +13,7 @@
         b_acc_cov: 0.0001
         b_gyr_cov: 0.0001
       lidar:
-        min_range: 0.1
+        min_range: 0.01
         range_cov: 0.02
         angle_cov: 0.15
         point_filter_num: 1
@@ -28,7 +27,7 @@
       - 0.0
       - 0.0
     downsample:
-      resolution: 0.3
+      resolution: 0.25
     max_iter: 4
     verbose: false
     voxel_map:
@@ -40,8 +39,23 @@
       - 5
       - 5
       - 5
-      max_point_size: 200
+      max_point_size: 1000
       plane_threshold: 0.01
       map_sliding_en: true
       sliding_thresh: 8.0
       half_map_size: 50
+    adaptive_voxelization:
+      enable: true
+      window_size: 5
+      scale_threshold: 30.0
+      setpoint_exponent: 2
+      min_points: 1000
+      max_points: 4000
+      min_leaf_size: 0.02
+      max_leaf_size: 0.3
+      error_sensitivity: 0.1
+      error_rate_sensitivity: 0.2
+      p_gain_min: 5.0e-06
+      p_gain_max: 5.0e-05
+      d_gain_min: 5.0e-08
+      d_gain_max: 5.0e-07

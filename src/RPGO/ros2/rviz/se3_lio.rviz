@@ -1,3 +1,8 @@
+# SE(3)-LIO + RPGO visualization.
+# Frontend topics (SE3-LIO): /local/odometry, /local/path,
+# /local/cloud_registered_body (base_link), /local/map (world, plane centers).
+# Backend topics (RPGO): /lio_slam/map, /lio_slam/path, /lio_slam/loop_markers (map).
+# Fixed frame is map; RPGO publishes map -> world and the frontend world -> base_link.
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -18,6 +23,7 @@ Visualization Manager:
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: true
+    # ---- RPGO backend outputs (optimized, map frame) ----
     - Class: rviz_default_plugins/PointCloud2
       Name: Optimized map
       Enabled: true
@@ -31,6 +37,43 @@ Visualization Manager:
         Value: /lio_slam/map
         Reliability Policy: Reliable
         Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/Path
+      Name: Optimized trajectory
+      Enabled: true
+      Color: 255; 180; 0
+      Line Style: Lines
+      Line Width: 0.1
+      Topic:
+        Value: /lio_slam/path
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Accepted loops
+      Enabled: true
+      Topic:
+        Value: /lio_slam/loop_markers
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    # ---- SE(3)-LIO frontend outputs (continuous, world frame) ----
+    - Class: rviz_default_plugins/PointCloud2
+      Name: LIO local map
+      Enabled: true
+      Color Transformer: AxisColor
+      Axis: Z
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 3
+      Decay Time: 0
+      Topic:
+        Value: /local/map
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 1
     - Class: rviz_default_plugins/PointCloud2
@@ -59,27 +102,6 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 1
-    - Class: rviz_default_plugins/Path
-      Name: Optimized trajectory
-      Enabled: true
-      Color: 255; 180; 0
-      Line Style: Lines
-      Line Width: 0.1
-      Topic:
-        Value: /lio_slam/path
-        Reliability Policy: Reliable
-        Durability Policy: Transient Local
-        History Policy: Keep Last
-        Depth: 1
-    - Class: rviz_default_plugins/MarkerArray
-      Name: Accepted loops
-      Enabled: true
-      Topic:
-        Value: /lio_slam/loop_markers
-        Reliability Policy: Reliable
-        Durability Policy: Transient Local
-        History Policy: Keep Last
-        Depth: 1
   Tools:
     - Class: rviz_default_plugins/Interact
     - Class: rviz_default_plugins/MoveCamera
@@ -90,7 +112,7 @@ Visualization Manager:
       Distance: 100
       Pitch: 1.1
       Yaw: 0.5
-      Target Frame: base_link
+      Target Frame: <Fixed Frame>
 Window Geometry:
   Width: 1440
   Height: 900

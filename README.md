@@ -30,7 +30,7 @@
 4. [LiDAR 地图 BA](docs/4.lidar_mapba.md)
 5. [参考地图重定位](docs/5.relocation.md)
 
-各功能包 README 包含单包构建和通用启动方式。完整串联示例见 [Quickstart](docs/quickstart.md)。
+离线对齐、地图更新和 BA 共用已有 `session_align` 包的三个 launch 入口，统一接受 `config` 和 `rviz` 参数，默认打开 RViz。各功能包 README 包含单包构建和通用启动方式。完整串联示例见 [Quickstart](docs/quickstart.md)。
 
 ## 阶段之间的数据
 

@@ -1,0 +1,66 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Background Color: 0; 0; 0
+  Displays:
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Before BA
+    Enabled: false
+    Topic:
+      Value: /offline/ba/before
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 160; 170; 185
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: After BA
+    Enabled: true
+    Topic:
+      Value: /offline/ba/after
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 40; 200; 250
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Live iteration
+    Enabled: true
+    Topic:
+      Value: /offline/ba/iteration
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 50; 225; 225
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Trajectories
+    Enabled: true
+    Topic:
+      Value: /offline/ba/paths
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 45

@@ -1,0 +1,51 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Background Color: 0; 0; 0
+  Displays:
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Reference
+    Enabled: true
+    Topic:
+      Value: /offline/align/reference
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 0; 215; 255
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Queries
+    Enabled: true
+    Topic:
+      Value: /offline/align/queries
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 255; 145; 32
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Trajectories
+    Enabled: true
+    Topic:
+      Value: /offline/align/paths
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 45
