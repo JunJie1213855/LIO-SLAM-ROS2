@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 484" role="img" aria-labelledby="title desc">
+  <title id="title">LIO-SLAM-ROS2 四阶段流程</title>
+  <desc id="desc">从左上的前端 LIO 向右进入 RPGO，再向下进行多会话对齐，最后向左进行地图更新和 BA。左侧没有连接线。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 1 1 L 11 6 L 1 11 Z" fill="#2563a6"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="998" height="482" rx="20" fill="#f8fafc" stroke="#cbd5e1"/>
+  <g stroke-width="1.5">
+    <rect x="24" y="24" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
+    <rect x="616" y="24" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
+    <rect x="616" y="280" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
+    <rect x="24" y="280" width="360" height="180" rx="14" fill="#eaf7f3" stroke="#97cabb"/>
+  </g>
+
+  <g fill="none" stroke="#2563a6" stroke-width="3" marker-end="url(#arrow)">
+    <path d="M 396 114 H 604"/>
+    <path d="M 796 213 V 270"/>
+    <path d="M 604 370 H 396"/>
+  </g>
+
+  <g font-family="system-ui, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+    <g font-size="16" fill="#334155">
+      <text x="500" y="98" text-anchor="middle">位姿 + 去畸变扫描</text>
+      <text x="818" y="247">多个 Session</text>
+      <text x="500" y="354" text-anchor="middle">对齐位姿 + 原始扫描</text>
+    </g>
+    <g font-size="23" font-weight="700" fill="#142b46">
+      <text x="48" y="69">1. 前端 LIO</text>
+      <text x="640" y="69">2. RPGO 回环与录制</text>
+      <text x="640" y="325">3. SessionAlign 多会话对齐</text>
+      <text x="48" y="325" fill="#16463b">4. 地图更新与 BA</text>
+    </g>
+    <g font-size="17" fill="#334155">
+      <text x="48" y="111">SuperLIO 或 SE(3)-LIO</text>
+      <text x="48" y="142">输入 LiDAR + IMU</text>
+      <text x="48" y="173">发布连续位姿、扫描与局部地图</text>
+
+      <text x="640" y="111">Scan Context 或 SOLiD</text>
+      <text x="640" y="142">输出校正轨迹与地图，按会话录制</text>
+      <text x="640" y="173">局部扫描、两种描述子、时间戳、位姿图</text>
+
+      <text x="640" y="367">SOLiD Multi-session 或 LT-SLAM</text>
+      <text x="640" y="398">输出 alignment.yaml 和逐帧位姿</text>
+      <text x="640" y="429">位姿统一到同一地图坐标系</text>
+
+      <text x="48" y="360">LT-Removert 输出更新地图与稳定观测</text>
+      <text x="48" y="386">HBA 或 BALM2 优化关键帧位姿</text>
+      <text x="48" y="412">按优化位姿重跑 LT-Removert</text>
+      <text x="48" y="438" font-weight="700" fill="#16463b">输出 final_map.pcd 与优化后轨迹</text>
+    </g>
+  </g>
+</svg>
