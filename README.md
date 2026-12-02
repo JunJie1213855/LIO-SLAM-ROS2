@@ -41,27 +41,29 @@ source install/setup.bash
 
 ## 目录结构
 
-- `src/`
-  - `Location/`
-    - `SuperLIO/`
-    - `SE3LIO/`
-  - `Descriptor/`
-    - `SC/`
-    - `SOLID/`
-  - `RPGO/`
-  - `Lifelong/`
-    - `SessionAlign/`
-    - `LT-Mapper/`
-      - `ltslam/`
-      - `ltremovert/`
-    - `glim/`
-  - `BA/`
-    - `HBA/`
-    - `BALM/`
-- `config/solid/`：独立 SOLiD 的传感器配置
-- `tools/`：数据转换、查看器、Removert 与 BA 交接
-- `docs/`：Quickstart 和模块指南
-- `colcon_defaults.yaml`：工作区构建设置
+```markdown
+- src/
+  - Location/
+    - SuperLIO/
+    - SE3LIO/
+  - Descriptor/
+    - SC/
+    - SOLID/
+  - RPGO/
+  - Lifelong/
+    - SessionAlign/
+    - LT-Mapper/
+      - ltslam/
+      - ltremovert/
+    - glim/
+  - BA/
+    - HBA/
+    - BALM/
+- config/solid/：独立 SOLiD 的传感器配置
+- tools/：数据转换、查看器、Removert 与 BA 交接
+- docs/：Quickstart 和模块指南
+- colcon_defaults.yaml：工作区构建设置
+```
 
 - [Quickstart](docs/quickstart.md)
 - [LT-Mapper 使用与数据格式](docs/lt_mapper_lifelong.md)
