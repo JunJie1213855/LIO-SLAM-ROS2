@@ -77,6 +77,3 @@ skip = ["*-musllinux*", "pp*"]
 archs = ["auto64"]
 build-frontend = "build"
 test-command = "python -c \"import se3_lio\""
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]

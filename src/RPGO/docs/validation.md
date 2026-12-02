@@ -28,8 +28,6 @@ export ROS_LOCALHOST_ONLY=1
 export CYCLONEDDS_URI=file://$PWD/src/Location/SuperLIO/config/common/cyclonedds_wsl.xml
 ctest --test-dir build/refactor_ros/rpgo --output-on-failure
 ctest --test-dir build/refactor_ros/super_lio_slam --output-on-failure
-python3 src/RPGO/ros2/test/generic_lio_smoke.py \
-  --backend install/refactor_ros/rpgo/lib/rpgo/rpgo_backend_node --coordinates odom
 ```
 
 本机 ROS 通信验证使用已有的 Cyclone DDS WSL 配置。默认 Fast DDS 在本次隔离进程测试中未能完成发现，因此不将其记为已验证。构建仍有原工作区 `/usr/local/lib` 与系统 TBB 的搜索路径警告，运行时使用已选定的库路径完成上述检查。
@@ -53,22 +51,13 @@ python3 src/RPGO/ros2/test/generic_lio_smoke.py \
 - 独立 `find_package(rpgo)` 消费程序配置、链接和运行通过，使用临时合成点云保存 27 点地图。
 - 启动参数显示、Python/YAML 语法、文档本地链接和 `git diff --check` 通过。动态链接确认 RPGO 与 Kimera 均使用 `/usr/local/lib/libgtsam.so.4`；Kimera RPATH 为 `$ORIGIN:/usr/local/lib`。
 
-发现并保留的配准限制：`online_loop_smoke.py --moving` 使用默认四帧子图时，Kimera LM 的误差约为 `0.555449454 m`，原 iSAM2 模式约为 `0.555449428 m`，两者均未达到测试中的 `<0.5 m` 要求。这是共用多帧配准路径上的限制，不能将本次接入表述为该场景精度达标。测试阈值未放宽；单帧运动测试用于隔离验证图优化、位姿方向和 TF。实际数据仍需独立评估配准误差、轨迹精度和批量 LM 耗时。
+历史合成运动验证使用默认四帧子图时，Kimera LM 的误差约为 `0.555449454 m`，原 iSAM2 模式约为 `0.555449428 m`，均超过测试的 `0.5 m` 阈值。另一次单帧运动验证用于检查图优化、位姿方向和 TF。实际数据仍需评估配准误差、轨迹精度和批量 LM 耗时。
 
 复现主要检查：
 
 ```bash
 source install/setup.sh
 ctest --test-dir build/rpgo --output-on-failure
-python3 src/RPGO/ros2/test/online_loop_smoke.py \
-  --backend install/rpgo/lib/rpgo/rpgo_backend_node --moving --submap-frames 1
-python3 src/RPGO/ros2/test/generic_lio_smoke.py \
-  --backend install/rpgo/lib/rpgo/rpgo_backend_node --coordinates odom
-python3 src/RPGO/ros2/test/async_backend_smoke.py \
-  --backend install/rpgo/lib/rpgo/rpgo_backend_node
-# 对照上述已知多帧运动场景：
-python3 src/RPGO/ros2/test/online_loop_smoke.py \
-  --backend install/rpgo/lib/rpgo/rpgo_backend_node --moving --graph-solver isam2
 ```
 
 这些验证仅使用合成数据和临时目录，没有播放数据集、运行 BA 或修改 `maps/` 中的结果。构建仍有现有 PCL/CMake 策略、上游代码弃用及 TBB 搜索路径警告，运行时库解析及上述检查通过。

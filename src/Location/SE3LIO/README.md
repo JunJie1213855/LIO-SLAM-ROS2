@@ -92,7 +92,7 @@ colcon build --executor sequential --packages-select se3_lio
 source "$WS_DIR/install/setup.bash"
 ```
 
-单独运行前端时，按雷达、IMU 话题与外参选择 `config`。UrbanNav 使用 [urbannav.yaml](ros/ros2/config/urbannav.yaml)。
+单独运行前端时，按雷达、IMU 话题与外参选择 `config`。Unitree L1 和 UrbanNav 都使用 `LIDAR_TYPE=velodyne` 构建。Unitree L1 读取点云里的逐点时间，UrbanNav 示例根据 Velodyne 方位角估计逐点时间。 [Unitree L1 配置](ros/ros2/config/unitree_l1.yaml) · [UrbanNav 配置](ros/ros2/config/urbannav.yaml)
 
 ```bash
 LIO_CONFIG="/path/to/se3_lio.yaml"
@@ -106,7 +106,7 @@ BAG_DIR="/path/to/rosbag2_directory"
 ros2 bag play "$BAG_DIR" --clock
 ```
 
-联用 RPGO 时，在前端设置 `rviz:=false`，随后单独启动 `rpgo rpgo.launch.py`，用 `adapter_config` 指向 RPGO 的 [se3_lio.yaml](../../RPGO/config/se3_lio.yaml)，用 `rviz_config` 指向 [se3_lio.rviz](../../RPGO/ros2/rviz/se3_lio.rviz)。前端输出 `/local/odometry` 和 `/local/cloud_registered_body`，两者以扫描结束时间对齐。回放时前后端均设置 `use_sim_time:=true`，实时采集时均设置为 `false`。完整命令见 [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
+联用 RPGO 时，在前端设置 `rviz:=false`，随后单独启动 `rpgo rpgo.launch.py`。Unitree 使用 `se3_lio_unitree.yaml` 适配器，UrbanNav 使用 `se3_lio.yaml`，RViz 均选择 `se3_lio.rviz`。前端输出 `/local/odometry` 和 `/local/cloud_registered_body`，两者以扫描结束时间对齐。回放时前后端均设置 `use_sim_time:=true`，实时采集时均设置为 `false`。 [Unitree 示例](../../../docs/quickstart.md#二unitree-四阶段流程) · [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)
 
 <details>
 <summary><b>Python bindings (pybind11)</b></summary>
@@ -127,7 +127,6 @@ in. Build **inside the ROS2 Docker image**, where OpenMP is available.
 # inside the se3_lio:ros2 container
 pip install pybind11 scikit-build-core pydantic
 pip install --no-build-isolation ./python/      # self-contained wheel ($ORIGIN RPATH)
-pytest python/tests/
 ```
 
 ### Use
