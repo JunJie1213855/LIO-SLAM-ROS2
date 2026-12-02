@@ -1,0 +1,117 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Background Color: 0; 0; 0
+  Displays:
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Updated map
+    Enabled: true
+    Topic:
+      Value: /offline/update/updated
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 140; 150; 160
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: HD
+    Enabled: true
+    Topic:
+      Value: /offline/update/hd
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 210; 75; 255
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: LD
+    Enabled: false
+    Topic:
+      Value: /offline/update/ld
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 50; 155; 255
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Strong PD
+    Enabled: true
+    Topic:
+      Value: /offline/update/strong_pd
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 50; 250; 105
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Strong ND
+    Enabled: true
+    Topic:
+      Value: /offline/update/strong_nd
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 255; 50; 65
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Weak PD
+    Enabled: true
+    Topic:
+      Value: /offline/update/weak_pd
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 255; 235; 55
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Weak ND
+    Enabled: true
+    Topic:
+      Value: /offline/update/weak_nd
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+      History Policy: Keep Last
+    Color Transformer: FlatColor
+    Color: 255; 140; 45
+    Position Transformer: XYZ
+    Style: Points
+    Size (Pixels): 2
+    Decay Time: 0
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 45

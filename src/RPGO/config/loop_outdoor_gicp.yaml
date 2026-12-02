@@ -11,11 +11,11 @@ loop_backend_node:
     gicp_max_correspondence_distance_m: 2.0
     gicp_max_iterations: 40
 
-    # gicp 质量
-    quality_max_inlier_mse_m2: 0.15
-    quality_max_refinement_rotation_deg: 20.0
-    quality_max_refinement_translation_m: 5.0
-    quality_min_current_frame_overlap: 0.9
+    # gicp 质量 - 室内室外的质量设置
+    quality_max_inlier_mse_m2: 0.15           # 内点阈值
+    quality_max_refinement_rotation_deg: 20.0 # 细化后的旋转角度阈值
+    quality_max_refinement_translation_m: 5.0 # 细化后的平移距离阈值
+    quality_min_current_frame_overlap: 0.9    # 重叠百分比阈值
     quality_min_information_ratio: 1.0e-05
     quality_min_inlier_count: 100
     quality_min_source_overlap: 0.9
@@ -29,5 +29,5 @@ loop_backend_node:
     registration_submap_max_duration_s: 6.0
     registration_submap_max_keyframes: 4
     registration_submap_max_travel_distance_m: 6.0
-    registration_voxel_size_m: 0.5
+    registration_voxel_size_m: 0.5                 # 体素大小
     registration_top_k: 3

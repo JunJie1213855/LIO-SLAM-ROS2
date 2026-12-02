@@ -1,0 +1,4 @@
+alignment: aligned/alignment.yaml
+output_dir: updated
+# params_file: removert.yaml
+# query: session-2

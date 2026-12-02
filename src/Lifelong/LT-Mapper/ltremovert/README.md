@@ -21,21 +21,16 @@ ALIGNMENT_FILE="/path/to/aligned/alignment.yaml"
 REMOVERT_CONFIG="/path/to/removert.yaml"
 UPDATE_DIR="/path/to/new/updated"
 
-python3 "$WS_DIR/tools/session_map.py" update \
-  --alignment "$ALIGNMENT_FILE" --params-file "$REMOVERT_CONFIG" --output "$UPDATE_DIR"
+RUN_DIR="$(mktemp -d)"
+cat > "$RUN_DIR/update.yaml" <<EOF
+alignment: "$ALIGNMENT_FILE"
+params_file: "$REMOVERT_CONFIG"
+output_dir: "$UPDATE_DIR"
+EOF
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 ```
 
-从安装包的 `config/params_ltmapper.yaml` 复制参数模板。检查雷达视场、参考会话帧范围和 `keyframe_gap`，脚本会根据清单自动填入扫描与位姿路径。
-
-## 查看变化点云
-
-安装了 Python Open3D 的桌面环境上，可以直接查看已有输出。给 `session_map.py update` 追加 `--view` 可在保存后自动打开窗口。
-
-```bash
-python3 "$WS_DIR/tools/view_removert.py" --update "$UPDATE_DIR"
-```
-
-右侧图层可单独显示 HD（紫色）、LD（蓝色）、Strong PD（绿色）、Strong ND（红色）、Weak PD（黄色）、Weak ND（橙色）和灰色的更新地图。空图层会禁用，未导出的 PCD 会标记为 `Not exported`。查看大地图时可通过 `--voxel` 调整显示降采样，`0` 显示全部有效点。
+统一入口需要已构建的 `session_align` 包。RViz 默认展示分类点云，追加 `rviz:=false` 可仅运行地图更新。参数模板位于 `removert/config/params_ltmapper.yaml`，请检查雷达视场、参考会话帧范围和 `keyframe_gap`。
 
 ## 原生 ROS 2 启动
 

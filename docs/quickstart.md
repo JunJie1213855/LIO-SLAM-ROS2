@@ -101,15 +101,9 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
 
 ### 对齐已有 Session
 
-在桌面环境可用窗口选择算法、添加会话和设置输出目录，运行时看日志，完成后打开双色点云。见 [SessionAlign 桌面界面](../src/Lifelong/SessionAlign/README.md#桌面界面)。
+三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。默认打开 RViz，在任一命令末尾加 `rviz:=false` 即可在无桌面环境运行。每次计算使用新的输出目录。
 
-```bash
-ros2 run session_align session_align_gui
-```
-
-在终端使用同一套对齐流程时，按下面的配置继续。
-
-如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `session-1/Scans` 和 `session-/Scans` 的目录。
+如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `session-1/Scans` 和 `session-2/Scans` 的目录。
 
 ```bash
 # 仅在复用已有 Session 时执行。先替换占位路径。
@@ -129,16 +123,12 @@ sessions:
 output_dir: "$RUN/aligned"
 EOF_ALIGN
 
-ros2 run session_align session_align --config "$RUN/align.yaml"
+ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 ```
 
 将 `method` 改为 `solid` 即使用 SOLiD 多会话算法。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受同一父目录的一对会话，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
 
-输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。查看重叠区域的墙面、柱子和地面是否重合：
-
-```bash
-/usr/bin/python3 tools/view_ltmapper.py --alignment "$RUN/aligned/alignment.yaml"
-```
+输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。RViz 显示参考与查询会话的点云及轨迹，可检查墙面、柱子和地面在重叠区是否重合。
 
 ### 用 Removert 更新地图，再运行 BA
 
@@ -162,48 +152,36 @@ config["/**"]["ros__parameters"].update(
 (run / "removert.yaml").write_text(yaml.safe_dump(config))
 PY
 
-/usr/bin/python3 tools/session_map.py update \
-  --alignment "$RUN/aligned/alignment.yaml" \
-  --params-file "$RUN/removert.yaml" --output "$RUN/updated"
+cat > "$RUN/update.yaml" <<'YAML'
+alignment: aligned/alignment.yaml
+params_file: removert.yaml
+output_dir: updated
+YAML
+
+ros2 launch session_align update.launch.py config:="$RUN/update.yaml"
 ```
 
-已有传感器参数可直接传给 `--params-file`，确认参考会话的 `start_idx` / `end_idx`。有多个查询会话时用 `--query` 选一个进行双会话更新。输出包括 `updated_map.pcd`、变化扫描、稳定局部观测及 `update.yaml`。做变化检测优先使用单扫描关键帧，旧版累积子图会把多个传感器观测位置合在一起。
+`update.yaml` 是本次任务的输入配置，`updated/update.yaml` 是成功后供 BA 使用的结果清单。多个查询会话时，在输入配置中加 `query: 会话名`。RViz 中可以单独开关更新地图、HD、LD 和四种 Strong/Weak PD/ND 图层。LD 总览默认关闭，以便观察细分类。
 
-已有输出时，直接打开点云查看器。也可以给上面的 `update` 命令追加 `--view`，保存后自动打开窗口。
+示例用 `keyframe_gap: 3` 降低投影内存。遇到 `SIGKILL: 9` 时，可用 `journalctl -k -n 100 --no-pager` 查看是否发生 OOM。增大采样间隔会降低扫描密度。
+
+更新成功后，选择 BA 方法并启动。下面的筛帧参数适用于本例 Unitree 稳定扫描，其他数据集请按每帧点数调整。
 
 ```bash
-/usr/bin/python3 tools/view_removert.py --update "$RUN/updated"
+cat > "$RUN/ba.yaml" <<'YAML'
+method: balm2
+update: updated/update.yaml
+output_dir: ba_balm2
+min_points: 1000
+stride: 1
+voxel: 2.0
+visualization: live
+YAML
+
+ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 ```
 
-在窗口右侧单独开关 HD、LD、Strong PD、Strong ND、Weak PD 和 Weak ND。PD 表示查询会话中新出现的点，ND 表示参考会话中后来消失的点。LD 是 PD 与 ND 的总览，默认关闭，避免与四种细分类重叠。灰色更新地图可作为底图。查看器需要 Open3D 和桌面环境。
-
-示例用 `keyframe_gap: 3` 降低投影阶段同时保留的扫描数量。遇到 `SIGKILL: 9` 时，可用 `journalctl -k -n 100 --no-pager` 检查内核是否有 `Out of memory` 记录。若已确认内存不足，可将 `keyframe_gap` 调到 5，代价是地图覆盖和可用于 BA 的帧可能减少。
-
-等更新命令打印 `Saved to .../updated`，确认存在 `updated/update.yaml` 后，再选一种 BA。要比较两者时，可对同一个 `update.yaml` 各运行一次。
-
-```bash
-/usr/bin/python3 tools/session_map.py ba \
-  --update "$RUN/updated/update.yaml" --method hba --output "$RUN/ba_hba"
-```
-
-```bash
-/usr/bin/python3 tools/session_map.py ba \
-  --update "$RUN/updated/update.yaml" --method balm2 --output "$RUN/ba_balm2"
-```
-
-HBA 默认两层，至少需要 51 个参与优化的稳定帧。BALM2 可用 `--stride` 控制规模，平面支持不足时用 `--min-points` 排除点数过少的帧，并调整 `--voxel`。在旧版 Unitree 累积子图上验证时，BALM2 使用了 `--stride 2 --min-points 6000 --voxel 1.0`，单扫描每帧的点数不同，需按实际数据设置。
-
-BA 后自动用更新位姿重跑 Removert。最终地图在 `ba_hba/final_map.pcd` 或 `ba_balm2/final_map.pcd`，优化后轨迹在对应的 `poses/` 下。
-
-BALM2 可选实时或完成后查看。给原 BA 命令加 `--view live`，窗口随求解器迭代刷新入选稳定帧的抽样点云和轨迹。给命令加 `--view after` 或 `--view`，会在最终地图保存后打开对比窗口。HBA 同样支持 `--view after`。
-
-有现成 BA 输出时可直接查看，不会重新求解：
-
-```bash
-/usr/bin/python3 tools/view_ba.py --ba "$RUN/ba_balm2"
-```
-
-在对比窗口右侧开关优化前后的地图和轨迹。位置变化统计按两次导出的逐帧轨迹计算。若移动了原 Removert 输出，追加 `--update "$RUN/updated/update.yaml"` 指定新位置。
+`visualization: live` 显示 BALM2 迭代位姿和抽样稳定点云，最终地图重建后切换为优化前后对比。用 `after` 只显示完成结果。选择 HBA 时设置 `method: hba`、`visualization: after` 和新的 `output_dir`。HBA 默认两层，至少需要 51 个参与优化的稳定帧。BA 输出包括 `final_map.pcd`、`poses/` 和 `ba.yaml`。
 
 ## 三、UrbanNav 在线回环与地图保存
 
@@ -323,9 +301,9 @@ Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs
 | 以前的入口 | 当前常用入口 |
 | --- | --- |
 | `solid_ros solid.launch.py`，在线回环或录制 Session | `rpgo rpgo.launch.py`，用 `descriptor:=solid` 和 `session_dir:=...` |
-| `solid_multi_session align.launch.py` 或 `ltslam run.launch.py` | `ros2 run session_align session_align --config ...`，YAML 中选 `solid` 或 `ltslam` |
-| 手动生成 Removert 参数里的扫描和位姿路径 | `tools/session_map.py update --alignment ...`，读取统一的 `alignment.yaml` |
-| 统一对齐结果转 BA 并导出 PCD | `tools/session_map.py ba --update ... --method hba` 或 `balm2` |
+| `solid_multi_session align.launch.py` 或 `ltslam run.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid` 或 `ltslam` |
+| 手动生成 Removert 参数里的扫描和位姿路径 | `ros2 launch session_align update.launch.py config:=...`，读取统一的 `alignment.yaml` |
+| 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
 | SuperLIO 旧 `slam.launch.py` 或前端参数 `enable_loop_backend` | 前端单独启动，回环用 `rpgo.launch.py` 或 SE(3)-LIO 组合入口 |
 
 模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [Removert 实现说明](3.lifelong_removert.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。

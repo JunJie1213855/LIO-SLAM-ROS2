@@ -1,0 +1,7 @@
+update: updated/update.yaml
+output_dir: ba_balm2
+method: balm2
+visualization: after  # live or after for BALM2, after for HBA
+min_points: 1
+stride: 1
+voxel: 2.0

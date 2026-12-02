@@ -54,7 +54,7 @@ Visualization Manager:
     Reference Frame: world
     Value: true
   # 后端发布完整优化地图；使用相同白色背景样式，每次替换以清除回环前的旧位置。
-  - Alpha: 0.2
+  - Alpha: 0.5
     Autocompute Intensity Bounds: true
     Autocompute Value Bounds:
       Max Value: 19.45318031311035
@@ -76,7 +76,7 @@ Visualization Manager:
     Position Transformer: XYZ
     Selectable: true
     Size (Pixels): 1
-    Size (m): 0.009999999776482582
+    Size (m): 0.10000000149011612
     Style: Flat Squares
     Topic:
       Depth: 5
