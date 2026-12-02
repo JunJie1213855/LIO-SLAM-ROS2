@@ -50,6 +50,14 @@ the package share directory, so launches do not depend on the working directory.
 
 ## 3. Run
 
+For a Removert result, use `ros2 launch session_align ba.launch.py config:=...`.
+Set `method: balm2` in the task YAML and point `update` to the saved
+Removert `update.yaml`. Use `visualization: live` for iteration previews or
+`visualization: after` for the final map comparison. Append `rviz:=false`
+for headless computation. See the [task YAML example](../../../docs/quickstart.md#用-removert-更新地图再运行-ba).
+
+To run the bundled BALM2 benchmarks directly, use the commands below.
+
 ```bash
 # Consistency experiment using the bundled simulator scans
 ros2 launch balm2 consistency.launch.py

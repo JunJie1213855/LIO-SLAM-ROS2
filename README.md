@@ -30,7 +30,9 @@
 4. [LiDAR 地图 BA](docs/4.lidar_mapba.md)
 5. [参考地图重定位](docs/5.relocation.md)
 
-离线对齐、地图更新和 BA 共用已有 `session_align` 包的三个 launch 入口，统一接受 `config` 和 `rviz` 参数，默认打开 RViz。各功能包 README 包含单包构建和通用启动方式。完整串联示例见 [Quickstart](docs/quickstart.md)。
+在线运行时，先启动一个 LIO 前端，再独立启动 RPGO。回放数据包时，两者使用同一个 `/clock`。UrbanNav 的 SE(3)-LIO 配置、RPGO 配置和回放命令见 [UrbanNav 示例](docs/quickstart.md#三urbannav-在线回环与地图保存)。
+
+离线对齐、地图更新和 BA 依次使用 `session_align` 包的 `align.launch.py`、`update.launch.py` 和 `ba.launch.py`。三个入口都用 `config:=...` 读取阶段 YAML，默认打开 RViz，追加 `rviz:=false` 可在无桌面环境运行。配置与产物的对应关系见 [SessionAlign README](src/Lifelong/SessionAlign/README.md)。
 
 ## 阶段之间的数据
 
@@ -59,7 +61,7 @@
     - HBA/
     - BALM/
 - config/solid/：独立 SOLiD 的传感器配置
-- tools/：数据转换、查看器、Removert 与 BA 交接
+- tools/：数据转换、诊断和兼容工具
 - docs/：Quickstart 和模块指南
 - colcon_defaults.yaml：工作区构建设置
 ```

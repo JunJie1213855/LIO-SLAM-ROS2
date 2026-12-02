@@ -92,7 +92,7 @@ colcon build --executor sequential --packages-select se3_lio
 source "$WS_DIR/install/setup.bash"
 ```
 
-节点终端按雷达、IMU 话题与外参选择配置。
+单独运行前端时，按雷达、IMU 话题与外参选择 `config`。UrbanNav 使用 [urbannav.yaml](ros/ros2/config/urbannav.yaml)。
 
 ```bash
 LIO_CONFIG="/path/to/se3_lio.yaml"
@@ -106,7 +106,7 @@ BAG_DIR="/path/to/rosbag2_directory"
 ros2 bag play "$BAG_DIR" --clock
 ```
 
-实时传感器运行时设 `use_sim_time:=false`。原生入口读取 `config`，RPGO 组合入口读取 `sensor_config` 和 `adapter_config`。前端实现见 [前端与回环流程](../../../docs/1.lio_loop_rpgo.md)。Velodyne 配置示例见 [UrbanNav 和 narrowwide 参数](ros/ros2/config)。
+联用 RPGO 时，在前端设置 `rviz:=false`，随后单独启动 `rpgo rpgo.launch.py`，用 `adapter_config` 指向 RPGO 的 [se3_lio.yaml](../../RPGO/config/se3_lio.yaml)，用 `rviz_config` 指向 [se3_lio.rviz](../../RPGO/ros2/rviz/se3_lio.rviz)。前端输出 `/local/odometry` 和 `/local/cloud_registered_body`，两者以扫描结束时间对齐。回放时前后端均设置 `use_sim_time:=true`，实时采集时均设置为 `false`。完整命令见 [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
 <details>
 <summary><b>Python bindings (pybind11)</b></summary>
@@ -234,15 +234,13 @@ This project is released under **GPL-2.0**, inherited from the bundled
 ### Filter diagnostics on narrowwide
 
 The optional `adaptive_voxelization` block controls scan downsampling before
-point covariance calculation and scan-to-map matching. The default is disabled;
-`ros/ros2/config/narrowwide.yaml` retains fixed 0.3 m sampling. Use the complete
-`ros/ros2/config/narrowwide_adaptive_controlled.yaml` for the sampling-only
-ablation (same initial 0.3 m resolution, map capacity 200 and other estimator
-settings as the fixed baseline). The separately tuned `narrowwide_adaptive.yaml`
-uses an initial 0.25 m resolution and map capacity 500, so it is a combined change:
+point covariance calculation and scan-to-map matching. The current
+[narrowwide.yaml](ros/ros2/config/narrowwide.yaml) enables it with an initial
+0.25 m leaf size, a 0.02–0.3 m range and a per-voxel map capacity of 1000 points.
+Replay the narrowwide bag using `/velodyne_points` and `/vectornav/IMU`.
 
 ```bash
-LIO_CONFIG="$(ros2 pkg prefix --share se3_lio)/config/narrowwide_adaptive_controlled.yaml"
+LIO_CONFIG="$(ros2 pkg prefix --share se3_lio)/config/narrowwide.yaml"
 ros2 launch se3_lio run.launch.py \
   config:="$LIO_CONFIG" \
   use_sim_time:=true rviz:=true
@@ -260,32 +258,12 @@ sampling, or finer map-insertion cloud. The ESKF noise settings are unchanged.
 With diagnostics enabled, a second CSV is derived from the filter CSV name:
 `/tmp/se3_adaptive_controlled_filter_sampling.csv` for this config. It records sensor stamp,
 raw/probe/sampled counts, the actual leaf size, median/smoothed range, target,
-count error and update status. Set `diagnostics.sampling_csv_path` to override
-the derived path. Plot both streams after replay:
+count error and update status. Set `diagnostics.csv_path` and
+`diagnostics.sampling_csv_path` to distinct paths for each run. Parallel planes
+can leave some directions weakly constrained even when observation counts rise.
 
-```bash
-python3 tools/lio_debug_examples/plot_sampling_diagnostics.py \
-  /tmp/se3_adaptive_controlled_filter_sampling.csv --filter /tmp/se3_adaptive_controlled_filter.csv \
-  --out /tmp/nw_se3_adaptive_sampling.png
-python3 tools/lio_debug_examples/plot_diagnostics.py \
-  /tmp/se3_adaptive_controlled_filter.csv --out /tmp/nw_se3_adaptive_filter.png
-```
-
-For a self-contained 145-second test without RViz or a separate bag player,
-source ROS/workspace as above and run from the workspace root:
-
-```bash
-python3 tools/lio_debug_examples/replay_filter_check.py se3 --duration 145 \
-  --config src/se3-lio/ros/ros2/config/narrowwide_adaptive_controlled.yaml \
-  --out /tmp/se3_adaptive_check
-```
-
-Each output directory must be new. The replay helper records odometry, filter
-and sampling CSVs, and generates the diagnostic plots. Increasing observation
-counts does not by itself establish observability: parallel planes can still
-leave translation/rotation directions weakly constrained.
-
-Local 145-second Handheld-A-02 replay (2026-12-01) retained 1436 diagnostic
+Earlier Handheld-A-02 trials on 2026-12-01 used separate fixed, controlled adaptive
+and combined settings. Each 145-second replay retained 1436 diagnostic
 rows in each run. In 128–137 s, valid observation counts had median 22 for
 fixed sampling, 667.5 for the controlled adaptive config, and 944.5 for the
 combined 0.25 m / 500-point-map config. At approximately 136 s, initial-pose
@@ -297,10 +275,9 @@ overlapping rows. The first trial with a 1.0 m maximum adaptive leaf size
 increased late observation counts but caused severe earlier drift; do not
 infer tracking quality from the point-count target alone.
 
-The ROS 2 narrowwide configuration enables `diagnostics.enabled` and writes
-`diagnostics.csv_path: /tmp/se3_filter.csv`. Rebuild the `se3_narrowwide` install
-and source its setup before replay. Each update flushes its CSV row, and startup
-prints the resolved filename. A new node starts a new file at that path.
+In the current narrowwide configuration, `diagnostics.enabled` writes filter
+rows to `/tmp/se3_adaptive_controlled_filter.csv`. Startup prints the resolved
+filename, each update flushes a row and a new node starts a new file at that path.
 
 The recorder captures the first valid LiDAR observation model, computes prior
 NIS with the six-dimensional right-local pose covariance, and re-evaluates the

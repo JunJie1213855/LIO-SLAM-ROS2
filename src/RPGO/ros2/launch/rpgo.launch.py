@@ -38,7 +38,7 @@ def generate_launch_description():
     share = FindPackageShare('rpgo')
     config = lambda name: PathJoinSubstitution([share, 'config', name])
     args = [DeclareLaunchArgument('backend_config', default_value=config('slam.yaml')),
-            DeclareLaunchArgument('registration_config', default_value=config('loop_gicp.yaml')),
+            DeclareLaunchArgument('registration_config', default_value=config('loop_indoor_gicp.yaml')),
             DeclareLaunchArgument('adapter_config', default_value=config('adapter.yaml')),
             DeclareLaunchArgument('log_level', default_value='info'),
             DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false'])]

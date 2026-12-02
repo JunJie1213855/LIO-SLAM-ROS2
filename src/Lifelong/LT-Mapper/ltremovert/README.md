@@ -30,7 +30,9 @@ EOF
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 ```
 
-统一入口需要已构建的 `session_align` 包。RViz 默认展示分类点云，追加 `rviz:=false` 可仅运行地图更新。参数模板位于 `removert/config/params_ltmapper.yaml`，请检查雷达视场、参考会话帧范围和 `keyframe_gap`。
+统一入口需要已构建的 `session_align` 包。RViz 默认展示更新地图和分类点云，追加 `rviz:=false` 可仅运行地图更新。请按实际数据配置雷达视场、参考会话帧范围和 `keyframe_gap`。对齐清单包含多个查询会话时，在任务 YAML 中用 `query` 指定会话名。 [Removert 参数模板](config/params_ltmapper.yaml)
+
+成功后将 `$UPDATE_DIR/update.yaml` 交给 BA。这个文件与传入 launch 的任务 YAML 同名，它记录保存的稳定扫描和逐帧位姿。 [BA 运行示例](../../../../docs/quickstart.md#用-removert-更新地图再运行-ba)
 
 ## 原生 ROS 2 启动
 

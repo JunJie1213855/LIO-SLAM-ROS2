@@ -10,6 +10,7 @@ import tempfile
 import time
 
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from nav_msgs.msg import Odometry, Path as RosPath
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import PointCloud2
@@ -62,8 +63,9 @@ def main():
     def spin_until(predicate, timeout):
         deadline = time.monotonic() + timeout
         while not predicate() and time.monotonic() < deadline:
-            if backend.poll() is not None:
-                raise RuntimeError(f'Launch exited; see {output / "launch.log"}')
+            for process, log in ((frontend, 'frontend.log'), (backend, 'backend.log')):
+                if process.poll() is not None:
+                    raise RuntimeError(f'Launch exited. See {output / log}')
             rclpy.spin_once(node, timeout_sec=0.05)
         assert predicate(), f'Timed out; logs: {output}'
 
@@ -80,8 +82,17 @@ def main():
                 raise RuntimeError('Process failed to stop gracefully')
 
     try:
-        backend = start(['ros2', 'launch', 'rpgo', 'se3_lio.launch.py', 'rviz:=false',
-            f'save_map_path:={output / "optimized_map.pcd"}'], 'launch.log')
+        frontend_config = Path(get_package_share_directory('se3_lio')) / 'config'
+        rpgo_config = Path(get_package_share_directory('rpgo')) / 'config'
+        frontend = start(['ros2', 'launch', 'se3_lio', 'run.launch.py',
+            f'config:={frontend_config / "urbannav.yaml"}', 'use_sim_time:=true', 'rviz:=false'],
+            'frontend.log')
+        backend = start(['ros2', 'launch', 'rpgo', 'rpgo.launch.py',
+            f'backend_config:={rpgo_config / "slam.yaml"}',
+            f'registration_config:={rpgo_config / "loop_outdoor_gicp.yaml"}',
+            f'adapter_config:={rpgo_config / "se3_lio.yaml"}',
+            'descriptor:=solid', 'use_sim_time:=true', 'rviz:=false',
+            f'save_map_path:={output / "optimized_map.pcd"}'], 'backend.log')
         spin_until(lambda: client.service_is_ready() and
             node.count_publishers('/local/odometry') > 0 and
             node.count_subscribers('/local/cloud_registered_body') >= 2, 30)
