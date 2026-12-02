@@ -2,17 +2,25 @@
 
 第一次使用先按[一、环境与构建](#一环境与构建)准备工作区。要录制、合并并更新地图，从[二、Unitree 四阶段流程](#二unitree-四阶段流程)开始。只想看在线回环并保存 PCD，可直接用[三、UrbanNav 在线回环与地图保存](#三urbannav-在线回环与地图保存)。
 
-下文以本机工作区和数据集路径为例。在其他机器上替换实际路径。同一棵 TF 树只启动一个在线回环后端。
+从仓库内启动 Bash，将数据集变量赋值为实际目录。每个终端各自加载工作区和所需变量。同一棵 TF 树只启动一个在线回环后端。
 
 ## 一、环境与构建
 
 在未加载旧工作区的新终端执行。
 
 ```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/livox_ros/install/setup.bash
+# 工作目录
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
 
+# ros 环境
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+
+# livox 雷达环境
+export LIVOX_INSTALL="/path/to/livox/install"
+source "$LIVOX_INSTALL/setup.bash"
+
+# 正式编译
 git submodule update --init --recursive
 /usr/bin/python3 tools/build_teaserpp.py --jobs 1
 MAKEFLAGS=-j2 colcon build --executor sequential
@@ -26,8 +34,12 @@ source install/setup.bash
 每个运行终端先加载本工作区。
 
 ```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+# 启动环境
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
 source install/setup.bash
+
+# 创建输出目录
 export OUT="$PWD/maps"
 mkdir -p "$OUT"
 ```
@@ -36,15 +48,16 @@ mkdir -p "$OUT"
 
 ## 二、Unitree 四阶段流程
 
-示例使用 `/home/ros/dataset/unitree/firstpart` 和 `secondpart`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
+示例的录制数据位于 `$UNITREE_DATA/session-1` 和 `$UNITREE_DATA/session-`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
 
 ### 启动 SuperLIO 前端
 
 在终端 1 启动前端。
 
 ```bash
+SENSOR_CONFIG="$WS_DIR/src/Location/SuperLIO/config/common/unitree_l1.yaml"
 ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/unitree_l1.yaml" \
+  sensor_config:="$SENSOR_CONFIG" \
   use_sim_time:=true rviz:=false
 ```
 
@@ -60,10 +73,10 @@ export SESSIONS="$RUN/sessions"
 echo "$RUN"
 ```
 
-终端 2 首次使用 `SESSION=firstpart`。第二次改为 `SESSION=secondpart`，再执行同一条启动命令：
+终端 2 首次使用 `SESSION=session-1`。第二次改为 `SESSION=session-2`，再执行同一条启动命令：
 
 ```bash
-SESSION=firstpart
+SESSION=session-1
 ros2 launch rpgo rpgo.launch.py \
   backend_config:="$PWD/src/RPGO/config/unitree_slam.yaml" \
   adapter_config:="$PWD/src/RPGO/config/unitree_l1.yaml" \
@@ -73,11 +86,12 @@ ros2 launch rpgo rpgo.launch.py \
 
 `descriptor:=sc` 选 Scan Context，也可编辑 RPGO YAML 的 `descriptor`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和 SOLiD 视场参数与前端配置对齐。
 
-终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `secondpart`：
+终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `session-`：
 
 ```bash
-SESSION=firstpart
-ros2 bag play "/home/ros/dataset/unitree/$SESSION" \
+SESSION=session-1
+UNITREE_DATA="/path/to/unitree_dataset"
+ros2 bag play "$UNITREE_DATA/$SESSION" \
   --clock --rate 0.5 --topics /unilidar/cloud /unilidar/imu
 ```
 
@@ -87,7 +101,15 @@ ros2 bag play "/home/ros/dataset/unitree/$SESSION" \
 
 ### 对齐已有 Session
 
-如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `firstpart/Scans` 和 `secondpart/Scans` 的目录。
+在桌面环境可用窗口选择算法、添加会话和设置输出目录，运行时看日志，完成后打开双色点云。见 [SessionAlign 桌面界面](../src/Lifelong/SessionAlign/README.md#桌面界面)。
+
+```bash
+ros2 run session_align session_align_gui
+```
+
+在终端使用同一套对齐流程时，按下面的配置继续。
+
+如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `session-1/Scans` 和 `session-/Scans` 的目录。
 
 ```bash
 # 仅在复用已有 Session 时执行。先替换占位路径。
@@ -102,8 +124,8 @@ mkdir -p "$RUN"
 cat > "$RUN/align.yaml" <<EOF_ALIGN
 method: ltslam
 sessions:
-  - "$SESSIONS/firstpart"
-  - "$SESSIONS/secondpart"
+  - "$SESSIONS/session-1"
+  - "$SESSIONS/session-2"
 output_dir: "$RUN/aligned"
 EOF_ALIGN
 
@@ -147,6 +169,14 @@ PY
 
 已有传感器参数可直接传给 `--params-file`，确认参考会话的 `start_idx` / `end_idx`。有多个查询会话时用 `--query` 选一个进行双会话更新。输出包括 `updated_map.pcd`、变化扫描、稳定局部观测及 `update.yaml`。做变化检测优先使用单扫描关键帧，旧版累积子图会把多个传感器观测位置合在一起。
 
+已有输出时，直接打开点云查看器。也可以给上面的 `update` 命令追加 `--view`，保存后自动打开窗口。
+
+```bash
+/usr/bin/python3 tools/view_removert.py --update "$RUN/updated"
+```
+
+在窗口右侧单独开关 HD、LD、Strong PD、Strong ND、Weak PD 和 Weak ND。PD 表示查询会话中新出现的点，ND 表示参考会话中后来消失的点。LD 是 PD 与 ND 的总览，默认关闭，避免与四种细分类重叠。灰色更新地图可作为底图。查看器需要 Open3D 和桌面环境。
+
 示例用 `keyframe_gap: 3` 降低投影阶段同时保留的扫描数量。遇到 `SIGKILL: 9` 时，可用 `journalctl -k -n 100 --no-pager` 检查内核是否有 `Out of memory` 记录。若已确认内存不足，可将 `keyframe_gap` 调到 5，代价是地图覆盖和可用于 BA 的帧可能减少。
 
 等更新命令打印 `Saved to .../updated`，确认存在 `updated/update.yaml` 后，再选一种 BA。要比较两者时，可对同一个 `update.yaml` 各运行一次。
@@ -165,9 +195,19 @@ HBA 默认两层，至少需要 51 个参与优化的稳定帧。BALM2 可用 `-
 
 BA 后自动用更新位姿重跑 Removert。最终地图在 `ba_hba/final_map.pcd` 或 `ba_balm2/final_map.pcd`，优化后轨迹在对应的 `poses/` 下。
 
+BALM2 可选实时或完成后查看。给原 BA 命令加 `--view live`，窗口随求解器迭代刷新入选稳定帧的抽样点云和轨迹。给命令加 `--view after` 或 `--view`，会在最终地图保存后打开对比窗口。HBA 同样支持 `--view after`。
+
+有现成 BA 输出时可直接查看，不会重新求解：
+
+```bash
+/usr/bin/python3 tools/view_ba.py --ba "$RUN/ba_balm2"
+```
+
+在对比窗口右侧开关优化前后的地图和轨迹。位置变化统计按两次导出的逐帧轨迹计算。若移动了原 Removert 输出，追加 `--update "$RUN/updated/update.yaml"` 指定新位置。
+
 ## 三、UrbanNav 在线回环与地图保存
 
-示例 bag 为 `/home/ros/dataset/urbannav/2020-03-14-16-45-35`，话题为 `/velodyne_points` 和 `/imu/data`。选择以下一种启动方式。
+将 `URBANNAV_BAG` 设为实际的 UrbanNav bag 目录，话题为 `/velodyne_points` 和 `/imu/data`。选择以下一种启动方式。
 
 ### 选用 SE(3)-LIO
 
@@ -209,7 +249,8 @@ ros2 launch rpgo rpgo.launch.py \
 另开终端，看到 `Loop backend ready` 后播放：
 
 ```bash
-ros2 bag play /home/ros/dataset/urbannav/2020-03-14-16-45-35 \
+URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
+ros2 bag play "$URBANNAV_BAG" \
   --clock --rate 0.5 --topics /velodyne_points /imu/data
 ```
 
@@ -222,7 +263,8 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 可用以下短段回放检查 SE(3)-LIO 的输入、帧同步、局部地图与 RPGO PCD 保存。
 
 ```bash
-/usr/bin/python3 src/RPGO/ros2/test/se3_lio_urbannav_smoke.py --seconds 20 --rate 0.5
+URBANNAV_BAG="/path/to/urbannav_rosbag2_directory"
+/usr/bin/python3 src/RPGO/ros2/test/se3_lio_urbannav_smoke.py --bag "$URBANNAV_BAG" --seconds 20 --rate 0.5
 ```
 
 ## 四、参考地图重定位
@@ -263,7 +305,7 @@ GLIM 位于 `src/Lifelong/glim`，默认由 `COLCON_IGNORE` 排除。已安装�
 mv src/Lifelong/glim/COLCON_IGNORE src/Lifelong/glim/COLCON_IGNORE.disabled
 colcon build --executor sequential --packages-select glim
 source install/setup.bash
-ros2 run glim offline_viewer "$OUT/firstpart_dump"
+ros2 run glim offline_viewer "$OUT/session-1_dump"
 ```
 
 Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs/mapping_merge_pipeline.md)。将合并结果保存到 `$OUT/merged_dump` 后，可导出点云：
@@ -286,7 +328,7 @@ Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs
 | 统一对齐结果转 BA 并导出 PCD | `tools/session_map.py ba --update ... --method hba` 或 `balm2` |
 | SuperLIO 旧 `slam.launch.py` 或前端参数 `enable_loop_backend` | 前端单独启动，回环用 `rpgo.launch.py` 或 SE(3)-LIO 组合入口 |
 
-模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [LT-Mapper 指南](lt_mapper_lifelong.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
+模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [Removert 实现说明](3.lifelong_removert.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
 
 ### 已有 SOLiD 结果直接运行 BA
 
@@ -296,7 +338,7 @@ Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs
 BA_INPUT="$OUT/legacy_ba_$(date +%Y%m%d_%H%M%S)"
 /usr/bin/python3 tools/solid2ba.py \
   --input "$OUT/unitree_solid" --aligned-dir "$OUT/unitree_solid/aligned" \
-  --output "$BA_INPUT" --sessions firstpart secondpart
+  --output "$BA_INPUT" --sessions session-1 session-
 ```
 
 ```bash

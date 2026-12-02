@@ -9,6 +9,7 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-tk</exec_depend>
   <exec_depend>ltslam</exec_depend>
   <exec_depend>solid_multi_session</exec_depend>
   <export><build_type>ament_cmake</build_type></export>

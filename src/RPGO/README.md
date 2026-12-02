@@ -45,14 +45,15 @@ RPGO/
 
 ## 构建
 
-工作区已安装 GTSAM、PCL 和 Livox 驱动的情况下，在工作区根目录执行：
+工作区已安装 GTSAM 和 PCL 的情况下，在工作区根目录执行：
 
 ```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/livox_ros/install/setup.bash
-colcon build --executor sequential
-source install/setup.sh
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+git submodule update --init --recursive -- src/Location/SuperLIO/third_party/fast_gicp
+colcon build --executor sequential --packages-select rpgo
+source "$WS_DIR/install/setup.bash"
 ```
 
 只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。只构建 RPGO 不需要 Livox 或 TEASER++。
@@ -135,13 +136,24 @@ SE(3)-LIO 使用 `ros2 launch rpgo se3_lio.launch.py`，默认配置为 UrbanNav
 `config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
 完整构建和播放命令见 [工作区 Quickstart](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
-接其他 LIO 时配置自己的话题和坐标系，例如：
+### 用自己的配置连接 LIO
+
+将三个 YAML 指向实际文件。可以从 `$(ros2 pkg prefix --share rpgo)/config` 复制 `adapter.yaml`、`slam.yaml` 和 `loop_gicp.yaml`。在 adapter 中填写话题、帧名和必要的外参。
 
 ```bash
+ADAPTER_CONFIG="/path/to/lio_adapter.yaml"
+LOOP_CONFIG="/path/to/slam.yaml"
+REGISTRATION_CONFIG="/path/to/registration.yaml"
+RUN_DIR="$(mktemp -d)"
+
 ros2 launch rpgo rpgo.launch.py \
-  cloud_topic:=/my_lio/cloud_registered odom_topic:=/my_lio/odom \
-  cloud_coordinates:=odom odom_frame_id:=odom body_frame_id:=base_link
+  adapter_config:="$ADAPTER_CONFIG" backend_config:="$LOOP_CONFIG" \
+  registration_config:="$REGISTRATION_CONFIG" \
+  session_dir:="$RUN_DIR/session" save_map_path:="$RUN_DIR/optimized_map.pcd" \
+  save_map_on_shutdown:=true use_sim_time:=true
 ```
+
+回放时在前端终端使用 `BAG_DIR` 变量，另一个终端执行 `ros2 bag play "$BAG_DIR" --clock`。实时运行时关闭仿真时间。处理顺序及录制格式见 [前端和回环实现](../../docs/1.lio_loop_rpgo.md)。
 
 输入契约：
 
@@ -200,7 +212,8 @@ backend.saveMap("optimized.pcd", 0.2);
 TF 为 `map_frame_id → odom_frame_id → body_frame_id`；前端负责后一段。PGO 校正仅通过第一段和优化输出体现，前端状态连续。TF 时间来自输入数据，不以墙钟推进。
 
 ```bash
-ros2 launch rpgo rpgo.launch.py save_map_path:=/tmp/reference_map.pcd save_map_on_shutdown:=true
+MAP_PATH="/path/to/reference_map.pcd"
+ros2 launch rpgo rpgo.launch.py save_map_path:="$MAP_PATH" save_map_on_shutdown:=true
 ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 ```
 

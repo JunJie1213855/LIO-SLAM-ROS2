@@ -2,7 +2,7 @@
 
 本工作区位置为 `src/Lifelong/LT-Mapper`，ROS 包名为 `ltslam`、`removert`。
 从 SOLiD session 录制到锚点对齐、Removert 配置与地图输出的中文操作步骤见
-[工作区 LT-Mapper 使用指南](../../../docs/lt_mapper_lifelong.md)。当前实现为离线双会话，尚未接入 SOLiD 检索或共识初始化。
+[工作区 LT-Mapper 使用指南](../../../docs/3.lifelong_removert.md)。当前实现为离线双会话，尚未接入 SOLiD 检索或共识初始化。
 
 <!-- ------------------------------------------ -->
 <!-- ## Overview -->
@@ -28,65 +28,28 @@ For more deatils, please refer to our [paper](doc/ltmapper.pdf) and [video](http
 <p align="center"><img src="./doc/pipeline.png" width=630></p>
 
 <!-- ------------------------------------------ -->
-## ROS 2 Humble build
-
-This checkout targets Ubuntu 22.04 and ROS 2 Humble. Both `ltslam` and
-`removert` use `ament_cmake`, `rclcpp`, ROS 2 parameter files and Python launch.
-The `ltremovert` directory contains the ROS package named **removert**.
-The processing remains offline and supports one central/query session pair.
+## ROS 2 构建与通用运行
 
 ```bash
-source /opt/ros/humble/setup.bash
-cd /path/to/SuperLIO_GLIM_ROS2
-rosdep install --from-paths src/Lifelong/LT-Mapper --ignore-src -r -y
-MAKEFLAGS=-j2 colcon build --packages-select ltslam removert --executor sequential
-source install/setup.bash
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+colcon build --executor sequential --packages-select ltslam removert
+source "$WS_DIR/install/setup.bash"
 ```
 
-GTSAM 4.x is required by LT-SLAM; the anchor factor uses GTSAM's own shared-pointer
-type for cloning. Use the shared GTSAM installation selected by the parent
-workspace's `colcon_defaults.yaml`. PCL, OpenCV and OpenMP are also required.
-For machines with limited memory, set `CMAKE_BUILD_PARALLEL_LEVEL=2` before building.
-
-Edit the input and output paths in `ltslam/config/params.yaml` and
-`ltremovert/config/params_ltmapper.yaml` before running. The paths are examples.
-Parameters are node-local under `/**: ros__parameters:`; omit the old
-`ltslam/` and `removert/` prefixes when overriding individual parameters.
-Keep floating-point parameters and arrays as YAML floating-point values.
+两个节点均离线处理。可从各自安装包的 `config/` 复制模板，填入输入会话、输出目录和算法参数。
 
 ```bash
-ros2 launch ltslam run.launch.py params_file:=/absolute/path/to/slam.yaml
-ros2 launch removert run_ltmapper.launch.py params_file:=/absolute/path/to/removert.yaml rviz:=true
+LTSLAM_CONFIG="/path/to/ltslam.yaml"
+REMOVERT_CONFIG="/path/to/removert.yaml"
+
+ros2 launch ltslam run.launch.py params_file:="$LTSLAM_CONFIG"
+# LT-SLAM 完成后，在 Removert YAML 里引用同一坐标系的对齐位姿。
+ros2 launch removert run_ltmapper.launch.py params_file:="$REMOVERT_CONFIG" rviz:=true
 ```
 
-`params_file` defaults to the package's installed configuration. `rviz` defaults
-to `false`, allowing headless processing. Both nodes finish processing and then
-stay alive for visualization until Ctrl-C. Input errors return a nonzero status.
-LT-SLAM creates the output directory without deleting existing contents;
-output files with matching names are overwritten. Use a new directory per run.
-
-LT-SLAM requires the following files per session (matching zero-based,
-contiguous keyframe IDs):
-
-```text
-sessions_dir/
-  01/
-    singlesession_posegraph.g2o
-    Scans/       # keyframe .pcd files, numeric filenames
-    SCDs/        # matching Scan Context matrices, 20 rows x 60 columns
-  02/
-    singlesession_posegraph.g2o
-    Scans/
-    SCDs/
-```
-
-LT-removert takes scan directories and aligned pose text files from LT-SLAM.
-Each pose line contains a row-major 3x4 transform (12 numbers); 4x4 transforms
-are also accepted. Scan filenames must sort in pose order (use zero padding).
-Set `isScanFileKITTIFormat: false` for PCD, `true` for KITTI binary scans.
-Choose `start_idx`/`end_idx` within the available scans. The principal outputs
-are aligned trajectory text files, `updated_map.pcd`, `updated_map_strong.pcd`,
-and updated/change keyframe PCDs. This port does not add an online sensor pipeline.
+参数格式和数据交接见 [LT-SLAM](ltslam/README.md) 和 [Removert](ltremovert/README.md)。如果要产出统一清单并接 BA，使用 [SessionAlign](../SessionAlign/README.md) 和 [Quickstart](../../../docs/quickstart.md#二unitree-四阶段流程)。
 
 ### Synthetic integration check
 
@@ -102,49 +65,10 @@ in the printed temporary directory. This checks the execution path, including
 empty change sets; it does not measure real-world map quality. Empty change
 clouds are saved as zero-point PCD files instead of aborting the update.
 
-### Docker
+## 独立模块与实现
 
-From the `docker` directory, run `bash build.sh`, then `bash run.sh`.
-The image builds the local checkout; it does not include ROS 1 front ends.
-The host's `data` directory is mounted at `/data` for session input/output.
-Docker execution requires a Docker installation; its build is separate from the
-local colcon build.
+详见[多会话对齐](../../../docs/2.map_merge.md)和[变化检测](../../../docs/3.lifelong_removert.md)。
 
-<!-- ------------------------------------------ -->
-## How to use it
-
-### 0. Single-session Data Generation
-To run the LT-mapper, you first need to generate a set of session data containing the following files:
-
-- **Keyframe Point Clouds**  
-- **Keyframe Scan Context Descriptors (SCDs)**  
-- **Pose Graph File**
-
-You can generate these session data files using the [saver tool](https://github.com/gisbi-kim/SC-LIO-SAM#applications) provided with [SC-LIO-SAM](https://github.com/gisbi-kim/SC-LIO-SAM). Alternatively, the saver is also available in [SC-A-LOAM](https://github.com/gisbi-kim/SC-A-LOAM) and [FAST_LIO_SLAM](https://github.com/gisbi-kim/FAST_LIO_SLAM).
-
-### 1. LT-SLAM
-**LT-SLAM** module aligns trajectories across multiple sessions. For a step-by-step guide, check out this [tutorial video](https://youtu.be/BXBTVurNToU).
-
-```shell
-# modify paths in ltslam/config/params.yaml before you run
-ros2 launch ltslam run.launch.py
-```
-
-### 2. LT-removert & LT-map
-**LT-removert & LT-map** module utilize [Removert](https://github.com/gisbi-kim/removert) to clean single-session data and detect changes between two sessions. 
-
-```shell
-# modify paths in ltremovert/config/params_ltmapper.yaml before you run
-ros2 launch removert run_ltmapper.launch.py
-```
-
-**Outputs**
-
-Once the process is complete, following outputs will be generated:
-  <p align="center"><img src="./doc/outputs.png" width=600></p>
-
-
-<!-- ------------------------------------------ -->
 ## Example: LT-mapper on ParkingLot dataset
 
 You can download the ParkingLot dataset from this [link](https://bit.ly/ltmapper_parkinglot_data). To replay the data, you may need a [file player](https://github.com/RPM-Robotics-Lab/file_player_mulran).

@@ -3,6 +3,7 @@
 
 #include "tools.hpp"
 #include <Eigen/Eigenvalues>
+#include <functional>
 #include <thread>
 
 int layer_limit = 2;
@@ -1054,7 +1055,8 @@ public:
     return (residual1 + residual2);
   }
 
-  void damping_iter(vector<IMUST> &x_stats, VOX_HESS &voxhess)
+  void damping_iter(vector<IMUST> &x_stats, VOX_HESS &voxhess,
+                    const std::function<void(int, bool, const vector<IMUST>&)> &preview = {})
   {
     vector<int> planes(x_stats.size(), 0);
     for(int i=0; i<voxhess.plvec_voxels.size(); i++)
@@ -1119,7 +1121,8 @@ public:
       q = (residual1-residual2);
       printf("iter%d: (%lf %lf) u: %lf v: %.1lf q: %.3lf %lf %lf\n", i, residual1, residual2, u, v, q/q1, q1, q);
 
-      if(q > 0)
+      const bool accepted = q > 0;
+      if(accepted)
       {
         x_stats = x_stats_temp;
 
@@ -1135,6 +1138,8 @@ public:
         v = 2 * v;
         is_calc_hess = false;
       }
+      if (preview)
+        preview(i + 1, accepted, x_stats);
 
       // if(iter_stop(dxi2, 1e-4))
       // if(iter_stop(dxi, 1e-6))

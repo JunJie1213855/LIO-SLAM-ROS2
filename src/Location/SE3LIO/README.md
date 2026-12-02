@@ -65,7 +65,8 @@ needed; `ouster`/`hesai` use `PointCloud2`, `livox` uses Livox `CustomMsg`.
 ```bash
 roslaunch se3_lio run_se3lio_ntu.launch use_sim_time:=true   # NTU VIRAL
 roslaunch se3_lio run_se3lio_ncd.launch use_sim_time:=true   # Newer College (Multi-Cam)
-rosbag play --clock <data.bag>
+BAG_FILE="/path/to/data.bag"
+rosbag play --clock "$BAG_FILE"
 ```
 
 `use_sim_time:=true` makes the node follow the bag clock (`rosbag play --clock`
@@ -78,144 +79,34 @@ The launch opens RViz automatically — it needs a display: launch via
 
 </details>
 
-<details>
-<summary><b>ROS 2 (Humble)</b></summary>
+## ROS 2 构建与通用运行
 
-### Build
-
-```bash
-# host
-bash docker/ros2/build_docker.sh     # builds se3_lio:ros2
-bash docker/ros2/run_docker.sh       # drops into /ws inside the container
-
-# inside the container
-cd /ws
-colcon build --symlink-install --packages-select se3_lio   # workspace default velodyne
-source install/setup.bash
-```
-
-The LiDAR input type is a **build option** — pass
-`--cmake-args -DLIDAR_TYPE=velodyne|ouster|livox` (workspace default `velodyne`).
-`velodyne` and `ouster` use `PointCloud2`, `livox` uses Livox `CustomMsg`.
-In this workspace, preserve the GTSAM/RPATH options in `colcon_defaults.yaml`
-when overriding CMake arguments. The ROS package builds the C++ core internally;
-the core and optional Python project have `COLCON_IGNORE` to avoid duplicate builds.
-
-For UrbanNav with RPGO, build `se3_lio rpgo`, then run
-`ros2 launch rpgo se3_lio.launch.py`; see the workspace
-[Quickstart](../../../docs/quickstart.md#三urbannav-在线回环与地图保存) for bag playback and map saving.
-
-### Run
+先将 `LIVOX_INSTALL` 设为本机 Livox 驱动的 install 目录。工作区默认构建 Velodyne 版本。切换 `LIDAR_TYPE` 时可用 `velodyne`、`ouster` 或 `livox`，并保留 `colcon_defaults.yaml` 中的共享构建参数。已有其他雷达类型的构建缓存时重新配置。
 
 ```bash
-ros2 launch se3_lio run.launch.py    # add rviz:=true for visualization
-ros2 bag play <rosbag2_dir>
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+source "${LIVOX_INSTALL:?请先设置 Livox 驱动的 install 目录}/setup.bash"
+colcon build --executor sequential --packages-select se3_lio
+source "$WS_DIR/install/setup.bash"
 ```
 
-Config lives in [ros/ros2/config/params.yaml](ros/ros2/config/params.yaml)
-(edit `imu_topic` / `lidar_topic` / extrinsics for your sensor rig).
-
-`rviz:=true` opens RViz (registered cloud + trajectory). RViz needs a display:
-launch via `run_docker.sh` and run `xhost +local:root` on the host.
-
-</details>
-
-### narrowwide VLP16 / ROS 2 (native Humble)
-
-The C++ ROS 2 node supports Velodyne `PointCloud2` with float32 `x`, `y`, `z`,
-`intensity`, `time` (seconds), and uint16 `ring`. narrowwide stores negative
-point offsets relative to a near-end-of-scan header stamp. The converter moves
-the header to the earliest retained point and sorts nonnegative point offsets,
-preserving each point's absolute acquisition time before IMU synchronization.
-Invalid coordinates/times and offsets outside +/-0.11 seconds are discarded
-(the adapter is intended for 10 Hz scans). Empty scans are skipped.
-
-Build only the ROS wrapper; it builds the C++ core automatically. On this host:
+节点终端按雷达、IMU 话题与外参选择配置。
 
 ```bash
-cd /home/ros/ros_ws/Degeneracy-Aware-LIO
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/livox_ros/install/setup.bash
-CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 nice -n 10 colcon build \
-  --packages-select se3_lio --executor sequential \
-  --build-base build/se3_narrowwide --install-base install/se3_narrowwide \
-  --cmake-args -DLIDAR_TYPE=velodyne -DUSE_SYSTEM_SOPHUS=ON -DBUILD_TESTING=ON
-source install/se3_narrowwide/setup.bash
-colcon test --build-base build/se3_narrowwide --packages-select se3_lio --event-handlers console_direct+
-colcon test-result --test-result-base build/se3_narrowwide --verbose
+LIO_CONFIG="/path/to/se3_lio.yaml"
+ros2 launch se3_lio run.launch.py config:="$LIO_CONFIG" use_sim_time:=true rviz:=true
 ```
 
-Start the estimator:
+使用另一个已加载同一工作区的终端回放。
 
 ```bash
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/Degeneracy-Aware-LIO/install/se3_narrowwide/setup.bash
-export ROS_DOMAIN_ID=74 ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-export SE3_LIO_OMP_THREADS=2 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
-nice -n 10 ros2 launch se3_lio run.launch.py \
-  config:=/home/ros/ros_ws/Degeneracy-Aware-LIO/src/se3-lio/ros/ros2/config/narrowwide.yaml \
-  use_sim_time:=true rviz:=true
+BAG_DIR="/path/to/rosbag2_directory"
+ros2 bag play "$BAG_DIR" --clock
 ```
 
-In another terminal:
-
-```bash
-source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=74 ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-nice -n 10 ros2 bag play /home/ros/dataset/narrowwide/vlp16_handheld_a_01 \
-  --clock --rate 1.0 --read-ahead-queue-size 200 \
-  --topics /vectornav/IMU /velodyne_points
-```
-
-`config` accepts an absolute YAML path; omitting it retains `params.yaml`.
-The narrowwide configuration uses the existing ALIVE-LIO LiDAR-to-IMU
-calibration (translation `[-0.018, -0.12, -0.09]` m, identity rotation),
-IMU in m/s² and rad/s, and a sliding local map to limit memory growth.
-This reuses the supplied calibration; it does not estimate a new calibration.
-Outputs are `/local/odometry`, `/local/path`, `/local/cloud_registered_body`,
-and TF `map -> base_link`. Switch `LIDAR_TYPE` back when using Livox or Ouster.
-Python CLI/node Velodyne support is outside this ROS 2 C++ adapter.
-
-### UrbanNav 2020-03-14-16-45-35 / ROS 2
-
-This bag has 32 Velodyne rings at approximately 10 Hz, `/imu/data` at 200 Hz,
-and no per-point `time` field. Build the same `LIDAR_TYPE=velodyne` target above.
-The converter estimates time from unwrapped per-ring azimuth, detecting rotation
-direction from acquisition order; this is approximate and cannot recover the
-missing ring firing delays. Points must remain in acquisition order per ring.
-`sensors.lidar.scan_period` defaults to 0.1 seconds. The supplied `urbannav.yaml`
-assumes the header is scan start (`stamp_at_end: false`); set this true if the
-source driver timestamps scan end. This setting affects only clouds without
-point time; narrowwide's supplied offsets are preserved as before.
-
-The config uses `/velodyne_points` and `/imu/data` and reuses the UrbanNav
-LiDAR-to-IMU calibration from ALIVE-LIO's `config/urban_nav/velodyne_alive.yaml`.
-The default minimum range is 2 m, point stride 2, with a sliding local map.
-Run in two sourced terminals (same ROS domain and middleware):
-
-```bash
-# Terminal 1
-source /opt/ros/humble/setup.bash
-source /home/ros/ros_ws/Degeneracy-Aware-LIO/install/se3_narrowwide/setup.bash
-export ROS_DOMAIN_ID=75 ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-export SE3_LIO_OMP_THREADS=2 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
-nice -n 10 ros2 launch se3_lio run.launch.py \
-  config:=/home/ros/ros_ws/Degeneracy-Aware-LIO/src/se3-lio/ros/ros2/config/urbannav.yaml \
-  use_sim_time:=true rviz:=true
-```
-
-```bash
-# Terminal 2
-source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=75 ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-nice -n 10 ros2 bag play /home/ros/dataset/urbannav/2020-03-14-16-45-35 \
-  --clock --rate 1.0 --read-ahead-queue-size 200 \
-  --topics /imu/data /velodyne_points
-```
-
-Only IMU and LiDAR are replayed, so camera data and custom NovAtel messages are
-not needed. The bag lasts approximately 301 seconds. This performs online local
-mapping and visualization; it does not automatically export a global PCD map.
+实时传感器运行时设 `use_sim_time:=false`。原生入口读取 `config`，RPGO 组合入口读取 `sensor_config` 和 `adapter_config`。前端实现见 [前端与回环流程](../../../docs/1.lio_loop_rpgo.md)。Velodyne 配置示例见 [UrbanNav 和 narrowwide 参数](ros/ros2/config)。
 
 <details>
 <summary><b>Python bindings (pybind11)</b></summary>
@@ -263,7 +154,9 @@ directory → ROS2/Livox, a `*.bag` file → ROS1/Ouster.
 
 ```bash
 # ROS2 / Livox
-se3_lio_pipeline <rosbag_dir> --config my_rig.yaml --imu-topic /livox/imu --lidar-topic /livox/lidar --max-frames 300
+BAG_DIR="/path/to/rosbag2_directory"
+LIO_CONFIG="/path/to/my_rig.yaml"
+se3_lio_pipeline "$BAG_DIR" --config "$LIO_CONFIG" --imu-topic /livox/imu --lidar-topic /livox/lidar --max-frames 300
 # ROS1 / Ouster (e.g. NTU VIRAL)
 se3_lio_pipeline eee_01.bag --config config/ntu.yaml --max-frames 1500
 # ROS1 / Ouster (e.g. Newer College Multi-Cam)
@@ -349,8 +242,9 @@ settings as the fixed baseline). The separately tuned `narrowwide_adaptive.yaml`
 uses an initial 0.25 m resolution and map capacity 500, so it is a combined change:
 
 ```bash
+LIO_CONFIG="$(ros2 pkg prefix --share se3_lio)/config/narrowwide_adaptive_controlled.yaml"
 ros2 launch se3_lio run.launch.py \
-  config:=/home/ros/ros_ws/Degeneracy-Aware-LIO/src/se3-lio/ros/ros2/config/narrowwide_adaptive_controlled.yaml \
+  config:="$LIO_CONFIG" \
   use_sim_time:=true rviz:=true
 ```
 
@@ -419,8 +313,10 @@ update path monitors LiDAR residuals at its combined corrected state.
 Use the shared plotting script in the parent workspace:
 
 ```bash
-python3 /home/ros/ros_ws/Degeneracy-Aware-LIO/tools/lio_debug_examples/plot_diagnostics.py \
-  /tmp/se3_filter.csv --out /tmp/nw_se3_filter.png
+DIAGNOSTIC_PLOT="/path/to/plot_diagnostics.py"
+FILTER_CSV="/path/to/filter.csv"
+PLOT_FILE="/path/to/filter.png"
+python3 "$DIAGNOSTIC_PLOT" "$FILTER_CSV" --out "$PLOT_FILE"
 ```
 
 These metrics require a fresh estimator replay; they cannot be recovered from

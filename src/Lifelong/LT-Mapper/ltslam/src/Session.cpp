@@ -26,7 +26,6 @@ Session::Session(int _idx, std::string _name, std::string _session_dir_path, boo
 void Session::allocateMemory()
 {
     cloudKeyPoses6D.reset(new pcl::PointCloud<PointTypePose>());
-    originPoses6D.reset(new pcl::PointCloud<PointTypePose>());
 }
 
 
@@ -41,8 +40,8 @@ void Session::initKeyPoses(void)
         gtsam::Pose3 pose = node.initial;
 
         thisPose6D.x = pose.translation().x();
-        thisPose6D.y = pose.translation().x();
-        thisPose6D.z = pose.translation().x();
+        thisPose6D.y = pose.translation().y();
+        thisPose6D.z = pose.translation().z();
         thisPose6D.intensity = node_idx; // TODO
         thisPose6D.roll  = pose.rotation().roll();
         thisPose6D.pitch = pose.rotation().pitch();
@@ -52,16 +51,6 @@ void Session::initKeyPoses(void)
         cloudKeyPoses6D->push_back(thisPose6D);    
     }
 
-    PointTypePose thisPose6D;
-    thisPose6D.x = 0.0;
-    thisPose6D.y = 0.0;
-    thisPose6D.z = 0.0;
-    thisPose6D.intensity = 0.0;
-    thisPose6D.roll = 0.0;
-    thisPose6D.pitch = 0.0;
-    thisPose6D.yaw = 0.0;
-    thisPose6D.time = 0.0;
-    originPoses6D->push_back( thisPose6D );
 } // initKeyPoses
 
 
@@ -121,15 +110,17 @@ void Session::loopFindNearKeyframesLocalCoord(
     pcl::PointCloud<PointType>::Ptr& nearKeyframes, 
     const int& key, const int& searchNum)
 {
-    // extract near keyframes
     nearKeyframes->clear();
-    int cloudSize = cloudKeyPoses6D->size();
-    for (int i = -searchNum; i <= searchNum; ++i)
-    {
-        int keyNear = key + i;
-        if (keyNear < 0 || keyNear >= cloudSize )
-            continue;
-        *nearKeyframes += *transformPointCloud(cloudKeyFrames[keyNear], &originPoses6D->points[0]);
+    const int cloudSize = static_cast<int>(cloudKeyPoses6D->size());
+    const Eigen::Affine3f centerFromMap = pclPointToAffine3f(cloudKeyPoses6D->points[key]).inverse();
+    const int first = key - std::min(key, searchNum);
+    const int last = key + std::min(cloudSize - key - 1, searchNum);
+    for (int neighbor = first; neighbor <= last; ++neighbor) {
+        const Eigen::Affine3f centerFromNeighbor =
+            centerFromMap * pclPointToAffine3f(cloudKeyPoses6D->points[neighbor]);
+        pcl::PointCloud<PointType> scan;
+        pcl::transformPointCloud(*cloudKeyFrames[neighbor], scan, centerFromNeighbor);
+        *nearKeyframes += scan;
     }
 
     if (nearKeyframes->empty())

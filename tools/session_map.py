@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
@@ -13,6 +14,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 import yaml
 
+from pcd_io import pcd_points
 from solid2ba import export_frames
 
 
@@ -46,6 +48,46 @@ def run_node(package, executable, config_file, parameters):
     subprocess.run([str(binary), '--ros-args', '--params-file', str(config_file)], check=True)
 
 
+def open_viewer(script, option, output):
+    viewer = Path(__file__).resolve().with_name(script)
+    result = subprocess.run([sys.executable, str(viewer), option, str(output)])
+    if result.returncode:
+        raise RuntimeError(f'Result saved to {output}; viewer exited with status {result.returncode}')
+
+
+def write_preview_status(directory, message):
+    staging = directory / 'status.tmp'
+    staging.write_text(message)
+    staging.replace(directory / 'status.txt')
+
+
+@contextmanager
+def ba_preview(mode, frames, output):
+    if mode != 'live':
+        yield None
+        return
+    with tempfile.TemporaryDirectory(prefix='ba-preview-') as temporary:
+        directory = Path(temporary)
+        initial = np.tile(np.eye(4), (len(frames), 1, 1))
+        for matrix, frame in zip(initial, frames):
+            matrix[:3, :3], matrix[:3, 3] = frame[5].as_matrix(), frame[4]
+        write_poses(directory / 'initial.txt', initial)
+        write_yaml(directory / 'preview.yaml', dict(frames=[
+            dict(session=frame[1], scan=str(frame[3])) for frame in frames]))
+        write_preview_status(directory, 'Starting BALM2')
+        viewer = Path(__file__).resolve().with_name('view_ba.py')
+        process = subprocess.Popen([sys.executable, str(viewer), '--live', str(directory)])
+        try:
+            yield directory
+            write_preview_status(directory, 'Complete. Final map saved.')
+            if process.wait():
+                raise RuntimeError(f'Result saved to {output}; live viewer failed')
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait()
+
+
 def load_poses(path, count):
     rows = np.loadtxt(path, ndmin=2)
     if rows.shape != (count, 12) or not np.isfinite(rows).all():
@@ -62,16 +104,6 @@ def load_poses(path, count):
 
 def write_poses(path, poses):
     np.savetxt(path, poses[:, :3].reshape(-1, 12), fmt='%.17g')
-
-
-def pcd_points(path):
-    with path.open('rb') as stream:
-        for line in stream:
-            if line.startswith(b'POINTS '):
-                return int(line.split()[1])
-            if line.startswith(b'DATA '):
-                break
-    raise ValueError(f'Invalid PCD header: {path}')
 
 
 def run_removert(parameters, pair, poses, output, config_file, export_stable):
@@ -138,6 +170,8 @@ def update(args):
             print(f'{entry["name"]}: {entry["stable_count"]} stable frames', flush=True)
         write_yaml(stage / 'update.yaml', dict(version=1, alignment=str(source), sessions=pair,
                                                removert_parameters=parameters))
+    if args.view:
+        open_viewer('view_removert.py', '--update', output)
 
 
 def frames_for_ba(update_dir, pair, initial, stride, min_points):
@@ -160,7 +194,7 @@ def frames_for_ba(update_dir, pair, initial, stride, min_points):
     return frames
 
 
-def run_ba(args, work, frames, config_file):
+def run_ba(args, work, frames, config_file, preview=None):
     export_frames(frames, work, args.method)
     if args.method == 'hba':
         required = 10
@@ -186,9 +220,12 @@ def run_ba(args, work, frames, config_file):
         return anchor @ result
 
     output = work / 'optimized.txt'
-    run_node('balm2', 'benchmark_realworld', config_file, dict(
+    parameters = dict(
         file_path=str(work / 'balm'), output_poses=str(output), voxel_size=args.voxel,
-        interactive=False, keep_alive=False))
+        interactive=False, keep_alive=False)
+    if preview is not None:
+        parameters['preview_poses'] = str(preview / 'current.txt')
+    run_node('balm2', 'benchmark_realworld', config_file, parameters)
     return load_poses(output, len(frames))
 
 
@@ -214,9 +251,12 @@ def refine(args):
     initial = [load_poses(source.parent / entry['poses'], entry['keyframes']) for entry in pair]
     frames = frames_for_ba(source.parent, pair, initial, args.stride, args.min_points)
     output = args.output.resolve()
-    with new_result(output, [source.parent, *(Path(row['session_dir']) for row in pair)]) as stage:
+    with ba_preview(args.view, frames, output) as preview, new_result(
+            output, [source.parent, *(Path(row['session_dir']) for row in pair)]) as stage:
         work = stage.parent / 'ba_input'
-        optimized = run_ba(args, work, frames, stage.parent / 'ba.yaml')
+        optimized = run_ba(args, work, frames, stage.parent / 'ba.yaml', preview)
+        if preview is not None:
+            write_preview_status(preview, 'Rebuilding final map')
         (stage / 'poses').mkdir()
         trajectories = []
         for entry, original in zip(pair, initial):
@@ -237,6 +277,8 @@ def refine(args):
         write_yaml(stage / 'ba.yaml', dict(version=1, method=args.method, update=str(source),
                                           optimized_frames=len(frames), stride=args.stride,
                                           min_points=args.min_points))
+    if args.view == 'after':
+        open_viewer('view_ba.py', '--ba', output)
 
 
 def main():
@@ -247,6 +289,7 @@ def main():
     u.add_argument('--query', help='Query session name; required when the alignment has several')
     u.add_argument('--params-file', type=Path, help='Override the installed Removert ROS YAML')
     u.add_argument('--output', type=Path, required=True)
+    u.add_argument('--view', action='store_true', help='Open the layer viewer after saving the update')
     b = subcommands.add_parser('ba', help='Run BA using update.yaml and rebuild the updated map')
     b.add_argument('--update', type=Path, required=True)
     b.add_argument('--method', choices=['hba', 'balm2'], required=True)
@@ -257,11 +300,15 @@ def main():
     b.add_argument('--hba-layers', type=int, default=2)
     b.add_argument('--threads', type=int, default=4)
     b.add_argument('--voxel', type=float, default=2.0, help='BALM2 association voxel size')
+    b.add_argument('--view', nargs='?', const='after', choices=('live', 'after'),
+                   help='View BALM2 iterations live, or compare results after saving (default when passed alone)')
     args = parser.parse_args()
     if args.command == 'ba' and (args.stride < 1 or args.min_points < 1 or
                                 args.threads < 1 or args.hba_layers < 2 or
                                 not np.isfinite(args.voxel) or args.voxel <= 0):
         parser.error('Invalid BA stride, layer count, thread count or voxel size')
+    if args.command == 'ba' and args.view == 'live' and args.method != 'balm2':
+        parser.error('--view live currently requires --method balm2; use --view after for HBA')
     try:
         (update if args.command == 'update' else refine)(args)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError,

@@ -147,6 +147,21 @@ void data_show(vector<IMUST> x_buf, vector<pcl::PointCloud<PointType>::Ptr> &pl_
   pub_pl_func(pl_path, pub_path);
 }
 
+void write_world_poses(std::ostream& poses, const vector<IMUST>& states,
+                       const Eigen::Matrix3d& map_rotation, const Eigen::Vector3d& map_position)
+{
+  poses << std::setprecision(17);
+  for (const auto& state : states)
+  {
+    Eigen::Matrix<double, 3, 4> matrix;
+    matrix.leftCols<3>() = map_rotation * state.R;
+    matrix.col(3) = map_rotation * state.p + map_position;
+    for (int row = 0; row < 3; ++row)
+      for (int col = 0; col < 4; ++col)
+        poses << matrix(row, col) << (row == 2 && col == 3 ? '\n' : ' ');
+  }
+}
+
 int main(int argc, char **argv)
 {
   auto n = balm_ros::initialize(argc, argv, "benchmark_realworld");
@@ -165,6 +180,7 @@ int main(int argc, char **argv)
   string file_path;
   file_path = n->declare_parameter<std::string>("file_path", balm_ros::package_path());
   const auto output_poses = n->declare_parameter<std::string>("output_poses", "");
+  const auto preview_path = n->declare_parameter<std::string>("preview_poses", "");
   if (!output_poses.empty() && std::filesystem::exists(output_poses))
     throw std::runtime_error("Choose a new output_poses path");
 
@@ -176,6 +192,33 @@ int main(int argc, char **argv)
   {
     x_buf[i].p = es0.R.transpose() * (x_buf[i].p - es0.p);
     x_buf[i].R = es0.R.transpose() * x_buf[i].R;
+  }
+  std::function<void(int, bool, const vector<IMUST>&)> preview;
+  bool preview_enabled = !preview_path.empty();
+  if (preview_enabled)
+  {
+    preview = [&](int iteration, bool accepted, const vector<IMUST>& states) {
+      if (!preview_enabled)
+        return;
+      try
+      {
+        const auto staging = preview_path + ".tmp";
+        std::ofstream snapshot;
+        snapshot.exceptions(std::ios::badbit | std::ios::failbit);
+        snapshot.open(staging);
+        snapshot << "# Iteration " << iteration << (accepted ? " (accepted)" : " (rejected)") << '\n';
+        // Anchor every preview the same way as the final exported trajectory.
+        const Eigen::Matrix3d rotation = es0.R * states.front().R.transpose();
+        write_world_poses(snapshot, states, rotation, es0.p - rotation * states.front().p);
+        snapshot.close();
+        std::filesystem::rename(staging, preview_path);
+      }
+      catch (const std::exception& error)
+      {
+        preview_enabled = false;
+        RCLCPP_WARN(n->get_logger(), "Disabling BA preview: %s", error.what());
+      }
+    };
   }
 
   win_size = x_buf.size();
@@ -226,7 +269,7 @@ int main(int argc, char **argv)
     }
 
     BALM2 opt_lsv;
-    opt_lsv.damping_iter(x_buf, voxhess);
+    opt_lsv.damping_iter(x_buf, voxhess, preview);
 
     for(auto iter=surf_map.begin(); iter!=surf_map.end();)
     {
@@ -243,16 +286,7 @@ int main(int argc, char **argv)
     std::ofstream poses;
     poses.exceptions(std::ios::badbit | std::ios::failbit);
     poses.open(output_poses);
-    poses << std::setprecision(17);
-    for (const auto& state : x_buf)
-    {
-      Eigen::Matrix<double, 3, 4> matrix;
-      matrix.leftCols<3>() = es0.R * state.R;
-      matrix.col(3) = es0.R * state.p + es0.p;
-      for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 4; ++c)
-          poses << matrix(r, c) << (r == 2 && c == 3 ? '\n' : ' ');
-    }
+    write_world_poses(poses, x_buf, es0.R, es0.p);
     poses.close();
   }
 

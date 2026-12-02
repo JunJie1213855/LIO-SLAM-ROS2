@@ -24,6 +24,8 @@
 
 ![GLIM](docs/assets/logo2.png "GLIM Logo")
 
+[工作区 ROS 2 构建与通用运行](ros2/README.md)
+
 ## Introduction
 
 **GLIM** is a versatile and extensible range-based 3D mapping framework.

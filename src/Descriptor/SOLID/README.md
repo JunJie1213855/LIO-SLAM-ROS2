@@ -5,7 +5,7 @@
 工作区位置为 `src/Descriptor/SOLID`，ROS 包仍为 `solid_ros`、`solid_multi_session`。这个目录提供 SOLiD 描述子核心及独立 ROS 2 节点。主流程由 RPGO 做在线 SOLiD 检索和录制，由 SessionAlign 调用 SOLiD 多会话算法。
 
 - [Unitree 双 Session 录制与统一对齐](../../../docs/quickstart.md#二unitree-四阶段流程)
-- [将同一批 session 交给 LT-SLAM / Removert](../../../docs/lt_mapper_lifelong.md)
+- [将同一批 session 交给 LT-SLAM / Removert](../../../docs/3.lifelong_removert.md)
 - [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有-solid-结果直接运行-ba)
 
 ## 目录
@@ -21,10 +21,38 @@
 从 SuperLIO_GLIM_ROS2 工作区根目录执行，依赖安装后：
 
 ```bash
-colcon build --executor sequential
-source install/setup.sh
-ros2 launch solid_ros solid.launch.py --show-args
-ros2 launch solid_multi_session align.launch.py --show-args
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+colcon build --executor sequential --packages-select solid_ros solid_multi_session
+source "$WS_DIR/install/setup.bash"
+```
+
+### 独立录制与对齐
+
+在录制时选择匹配外参的 SOLiD YAML 与前端话题。实时输入用 `use_sim_time:=false`。使用 bag 时在另一个已加载工作区的终端设置 `BAG_DIR` 并执行 `ros2 bag play "$BAG_DIR" --clock`。
+
+```bash
+SOLID_CONFIG="/path/to/solid.yaml"
+CLOUD_TOPIC="/lio/cloud_world_dense"
+ODOM_TOPIC="/lio/odom"
+SESSION_DIR="/path/to/new/reference_session"
+
+ros2 launch solid_ros solid.launch.py \
+  config:="$SOLID_CONFIG" cloud_topic:="$CLOUD_TOPIC" odom_topic:="$ODOM_TOPIC" \
+  save_dir:="$SESSION_DIR" use_sim_time:=true rviz:=true
+```
+
+分别录制参考、查询会话，每段正常退出后保存位姿图。已有会话可直接对齐。旧版 launch 通过空格拆分输入列表，因此下列会话路径不能含空格。需要统一清单或含空格路径时，用 [SessionAlign](../../Lifelong/SessionAlign/README.md)。
+
+```bash
+REFERENCE="/path/to/reference_session"
+QUERY="/path/to/query_session"
+ALIGN_CONFIG="$(ros2 pkg prefix --share solid_multi_session)/config/lidar.yaml"
+ALIGN_OUTPUT="/path/to/new/aligned"
+
+ros2 launch solid_multi_session align.launch.py \
+  sessions:="$REFERENCE $QUERY" config:="$ALIGN_CONFIG" save_dir:="$ALIGN_OUTPUT" rviz:=true
 ```
 
 无需构建根目录 Python 扩展，也无需指定嵌套的 SOLiD 包路径。工作区统一 GTSAM 编译和运行路径。

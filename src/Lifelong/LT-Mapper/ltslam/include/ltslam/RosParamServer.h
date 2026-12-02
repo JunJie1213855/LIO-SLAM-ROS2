@@ -20,6 +20,8 @@ public:
     int numberOfCores;
 
     float loopFitnessScoreThreshold;
+    int scSubmapKeyframes;
+    double scIcpMaxCorrespondenceDistance;
 
 public:
 

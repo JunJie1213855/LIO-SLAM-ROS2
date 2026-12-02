@@ -1,5 +1,6 @@
 #include "ltslam/RosParamServer.h"
 
+#include <cmath>
 
 RosParamServer::RosParamServer(const rclcpp::Node::SharedPtr & node)
 : nh(node)
@@ -23,9 +24,13 @@ RosParamServer::RosParamServer(const rclcpp::Node::SharedPtr & node)
     kNumRSLoopsUpperBound = parameter<int>("kNumRSLoopsUpperBound", 10);
 
     loopFitnessScoreThreshold = static_cast<float>(parameter<double>("loopFitnessScoreThreshold", 0.5));
+    scSubmapKeyframes = parameter<int>("scSubmapKeyframes", 5);
+    scIcpMaxCorrespondenceDistance = parameter<double>("scIcpMaxCorrespondenceDistance", 2.0);
 
     if (numberOfCores <= 0 || kNumSCLoopsUpperBound < 0 || kNumRSLoopsUpperBound < 0)
         throw std::invalid_argument("Thread count must be positive and loop limits nonnegative");
+    if (scSubmapKeyframes < 0 || !std::isfinite(scIcpMaxCorrespondenceDistance) || scIcpMaxCorrespondenceDistance <= 0.0)
+        throw std::invalid_argument("SC submap window must be nonnegative and ICP correspondence distance positive and finite");
     if (central_sess_name_ == query_sess_name_)
         throw std::invalid_argument("Central and query sessions must be different");
 } // ctor RosParamServer
