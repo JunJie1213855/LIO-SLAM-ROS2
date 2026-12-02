@@ -1,6 +1,17 @@
 # SuperLIO ROS 2
 
-面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建、启动参数和数据集示例见 [Quickstart](docs/quickstart.md)。
+面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建、启动参数和数据集示例见 [Quickstart](docs/quickstart.md)。编译十分简单，只需要满足livox 的驱动和 ros wrapper 即可：
+```bash
+git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
+cd LIO-SLAM-ROS2
+source /opt/ros/humble/setup.bash
+source ${LIVOX_WS}/livox_ros/install/setup.bash
+
+git submodule update --init --recursive
+python3 tools/build_teaserpp.py --jobs 12
+colcon build
+source install/setup.bash
+```
 
 ## 四阶段流程
 
