@@ -2,12 +2,13 @@
 
 本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
-`session_map.py` 通过统一清单接入 SOLiD 和 LT-SLAM 的对齐结果。`solid2ba.py` 用于直接转换旧版 SOLiD 对齐的 TUM 轨迹。LT-Mapper 参数生成和 Removert 使用见 [长期建图指南](../docs/lt_mapper_lifelong.md)。统一对齐后的 Removert 与 BA 用法见 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
+`session_map.py` 通过统一清单接入 SOLiD 和 LT-SLAM 的对齐结果。`solid2ba.py` 用于直接转换旧版 SOLiD 对齐的 TUM 轨迹。Removert 用法见 [功能包 README](../src/Lifelong/LT-Mapper/ltremovert/README.md)。统一对齐后的 Removert 与 BA 用法见 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)。GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
 
 以下命令均在工作区根目录执行：
 
 ```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
 ```
 
 ## 文件索引
@@ -18,6 +19,8 @@ cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
 | [view_ltmapper.py](view_ltmapper.py) | 离线查看统一对齐或旧 LT-SLAM 结果 | 对齐清单或 LT-SLAM YAML、原扫描 → 点云与轨迹窗口 |
+| [view_removert.py](view_removert.py) | 查看 HD、LD、四种变化分类和更新地图 | Removert 输出目录或 `update.yaml` → Open3D 图层窗口 |
+| [view_ba.py](view_ba.py) | 切换对比 BA 前后的地图和轨迹 | BA 输出目录或 `ba.yaml` → Open3D 对比窗口 |
 | [session_map.py](session_map.py) | 用 Removert 更新地图并用 HBA/BALM2 优化 | 对齐清单 → 更新地图、稳定观测、BA 位姿和最终 PCD |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
 | [lio2glim.py](lio2glim.py) | 将外部 LIO 结果组织为 GLIM 子地图 | 世界系 PCD 序列 + TUM 位姿 → GLIM dump |
@@ -79,9 +82,10 @@ solid_results/
 ```
 
 ```bash
+SOLID_ROOT="/path/to/solid_results"
 python3 tools/solid2ba.py \
-  --input /home/ros/dataset/unitree/solid_results \
-  --output /home/ros/dataset/unitree/solid_results/ba_input_new \
+  --input "$SOLID_ROOT" \
+  --output "$SOLID_ROOT/ba_input_new" \
   --sessions firstpart secondpart \
   --order timestamp
 ```
@@ -89,10 +93,11 @@ python3 tools/solid2ba.py \
 如果原 session 和对齐轨迹位于其他位置，例如关闭单会话回环后的结果：
 
 ```bash
+SOLID_ROOT="/path/to/solid_results"
 python3 tools/solid2ba.py \
-  --input /home/ros/dataset/unitree/solid_results/recorded_no_loop \
-  --aligned-dir /home/ros/dataset/unitree/solid_results/aligned_no_single_loop \
-  --output /home/ros/dataset/unitree/solid_results/ba_input_no_loop_new \
+  --input "$SOLID_ROOT/recorded_no_loop" \
+  --aligned-dir "$SOLID_ROOT/aligned_no_single_loop" \
+  --output "$SOLID_ROOT/ba_input_no_loop_new" \
   --sessions firstpart secondpart \
   --order timestamp
 ```

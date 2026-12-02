@@ -11,6 +11,8 @@
     is_display_debug_msgs: false
 
     loopFitnessScoreThreshold: 0.7
+    scSubmapKeyframes: 5 # Neighboring scans on each side of the reference keyframe
+    scIcpMaxCorrespondenceDistance: 2.0 # Meters, after applying the Scan Context yaw
 
     kNumSCLoopsUpperBound: 1000 # if you use an enough number, use all the detected loops
     kNumRSLoopsUpperBound: 0 # if you use an enough number, use all the detected loops

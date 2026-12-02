@@ -41,6 +41,7 @@ public:
     const int source_sess_idx = 2; // TODO: generalize this function, change this sess_idx pair for arbitary pair (e.g., [2,7], [1,5])
 
     std::vector<std::pair<int, int>> SCLoopIdxPairs_;
+    std::vector<float> scYawBySourceKey_;
     std::vector<std::pair<int, int>> RSLoopIdxPairs_;
 
     NonlinearFactorGraph gtSAMgraph;
@@ -97,7 +98,8 @@ public:
     void updateSessionsPoses();
 
     std::optional<gtsam::Pose3> doICPVirtualRelative(Session& target_sess, Session& source_sess, 
-                        const int& loop_idx_target_session, const int& loop_idx_source_session);
+                        const int& loop_idx_target_session, const int& loop_idx_source_session,
+                        float targetFromSourceYaw);
     std::optional<gtsam::Pose3> doICPGlobalRelative(Session& target_sess, Session& source_sess, 
                         const int& loop_idx_target_session, const int& loop_idx_source_session);
 

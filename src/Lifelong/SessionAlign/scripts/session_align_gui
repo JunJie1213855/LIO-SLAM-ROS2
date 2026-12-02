@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Configure and run SessionAlign from a desktop window."""
+
+import argparse
+from datetime import datetime
+from importlib.util import find_spec
+from pathlib import Path
+from queue import Empty, Queue
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from ament_index_python.packages import get_package_prefix
+import yaml
+
+
+ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def load_yaml(path):
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} 需要包含一份 YAML 配置")
+    return data
+
+
+def resolve_path(value, base=None):
+    path = Path(value).expanduser()
+    return ((base or Path.cwd()) / path).resolve()
+
+
+class AlignmentWindow:
+    def __init__(self, root, programs):
+        self.root = root
+        self.programs = programs
+        self.method = tk.StringVar(value="ltslam")
+        self.algorithm_config = tk.StringVar()
+        self.output = tk.StringVar()
+        self.status = tk.StringVar(value="添加参考会话和查询会话，或打开已有的对齐结果。")
+        self.sessions = []
+        self.manifest = None
+        self.job = None
+        self.config_directory = None
+        self.log_lines = None
+        self.stop_requested = False
+        self.closing = False
+
+        root.title("SessionAlign · 多会话地图对齐")
+        root.geometry("900x720")
+        root.minsize(740, 600)
+        root.configure(bg="#f3f6fa")
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TFrame", background="#f3f6fa")
+        style.configure("TLabel", background="#f3f6fa", foreground="#1d2e44")
+        style.configure("Title.TLabel", font=("TkDefaultFont", 18, "bold"))
+        style.configure("Accent.TButton", background="#1a61a5", foreground="white",
+                        padding=(15, 6))
+        style.map("Accent.TButton",
+                  background=[("disabled", "#d5e1ef"), ("active", "#164e87")],
+                  foreground=[("disabled", "#536477")])
+
+        body = ttk.Frame(root, padding=(20, 16, 20, 14))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(4, weight=1)
+        header = ttk.Frame(body)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        ttk.Label(header, text="多会话地图对齐", style="Title.TLabel").pack(side="left")
+        open_result = ttk.Button(header, text="打开已有结果", command=self.open_result)
+        open_result.pack(side="right")
+        open_config = ttk.Button(header, text="加载 align.yaml", command=self.open_config)
+        open_config.pack(side="right", padx=(0, 7))
+
+        inputs = ttk.Frame(body)
+        inputs.grid(row=1, column=0, sticky="ew")
+        inputs.columnconfigure(1, weight=1)
+        ttk.Label(inputs, text="对齐算法").grid(row=0, column=0, sticky="w", pady=3)
+        method_row = ttk.Frame(inputs)
+        method_row.grid(row=0, column=1, columnspan=2, sticky="w")
+        self.methods = ttk.Combobox(method_row, textvariable=self.method,
+                                    values=("ltslam", "solid"), state="readonly", width=16)
+        self.methods.pack(side="left")
+        self.methods.bind("<<ComboboxSelected>>", lambda event: self.refresh_sessions())
+        self.hint = ttk.Label(method_row)
+        self.hint.pack(side="left", padx=(12, 0))
+        self.editors = [open_config, open_result, self.methods]
+        self.add_path_field(inputs, 1, "算法 YAML（可选）", self.algorithm_config, self.choose_algorithm)
+        self.add_path_field(inputs, 2, "新输出目录", self.output, self.choose_output)
+
+        session_panel = ttk.Frame(body)
+        session_panel.grid(row=2, column=0, sticky="ew", pady=(12, 10))
+        ttk.Label(session_panel, text="会话 · 第一项为参考").pack(anchor="w", pady=(0, 5))
+        listing = ttk.Frame(session_panel)
+        listing.pack(fill="x")
+        self.session_list = tk.Listbox(listing, height=4, exportselection=False,
+                                       bg="white", fg="#1d2e44", selectbackground="#2464a5",
+                                       highlightthickness=1, highlightbackground="#c6d1de")
+        self.session_list.pack(side="left", fill="both", expand=True)
+        scroll_sessions = ttk.Scrollbar(listing, command=self.session_list.yview)
+        scroll_sessions.pack(side="left", fill="y")
+        self.session_list.configure(yscrollcommand=scroll_sessions.set)
+        actions = ttk.Frame(listing)
+        actions.pack(side="left", padx=(8, 0))
+        for label, action in (("添加会话", self.add_session),
+                              ("设为参考", self.set_reference), ("移除", self.remove_session)):
+            button = ttk.Button(actions, text=label, command=action)
+            button.pack(fill="x", pady=(0, 3))
+            self.editors.append(button)
+
+        toolbar = ttk.Frame(body)
+        toolbar.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.run_button = ttk.Button(toolbar, text="开始对齐", command=self.start_alignment,
+                                     style="Accent.TButton")
+        self.run_button.pack(side="left")
+        self.stop_button = ttk.Button(toolbar, text="停止", command=self.stop, state="disabled")
+        self.stop_button.pack(side="left", padx=(7, 0))
+        self.view_button = ttk.Button(toolbar, text="查看点云", command=self.view, state="disabled")
+        self.view_button.pack(side="right")
+
+        log_panel = ttk.Frame(body)
+        log_panel.grid(row=4, column=0, sticky="nsew")
+        ttk.Label(log_panel, text="运行日志").pack(anchor="w", pady=(0, 5))
+        log_content = ttk.Frame(log_panel)
+        log_content.pack(fill="both", expand=True)
+        self.log = tk.Text(log_content, height=7, wrap="word", state="disabled",
+                           font="TkFixedFont", padx=10, pady=8, bg="#152336", fg="#e2eaf5",
+                           highlightthickness=0)
+        self.log.pack(side="left", fill="both", expand=True)
+        scroll_log = ttk.Scrollbar(log_content, command=self.log.yview)
+        scroll_log.pack(side="left", fill="y")
+        self.log.configure(yscrollcommand=scroll_log.set)
+        ttk.Label(body, textvariable=self.status, wraplength=710).grid(
+            row=5, column=0, sticky="w", pady=(10, 0))
+        self.refresh_sessions()
+
+    def add_path_field(self, frame, row, label, variable, callback):
+        ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+        entry = ttk.Entry(frame, textvariable=variable)
+        entry.grid(row=row, column=1, sticky="ew", padx=(0, 8))
+        button = ttk.Button(frame, text="浏览…", command=callback)
+        button.grid(row=row, column=2)
+        self.editors.extend([entry, button])
+
+    def refresh_sessions(self, select=None):
+        ltslam = self.method.get() == "ltslam"
+        self.hint.configure(text="两段会话必须位于同一父目录" if ltslam else "支持一个或多个查询会话")
+        self.session_list.delete(0, "end")
+        for index, path in enumerate(self.sessions):
+            role = "参考" if index == 0 else "查询"
+            self.session_list.insert("end", f"{role}  {path}")
+        if select is not None:
+            self.session_list.selection_set(select)
+
+    def add_session(self):
+        path = filedialog.askdirectory(parent=self.root, title="选择包含 Scans/ 的会话目录")
+        if path:
+            session = resolve_path(path)
+            if session not in self.sessions:
+                self.sessions.append(session)
+            self.refresh_sessions(self.sessions.index(session))
+
+    def set_reference(self):
+        selection = self.session_list.curselection()
+        if selection:
+            self.sessions.insert(0, self.sessions.pop(selection[0]))
+            self.refresh_sessions(0)
+
+    def remove_session(self):
+        selection = self.session_list.curselection()
+        if selection:
+            self.sessions.pop(selection[0])
+            self.refresh_sessions()
+
+    def choose_algorithm(self):
+        path = filedialog.askopenfilename(parent=self.root, title="选择算法参数 YAML",
+                                          filetypes=[("YAML", ("*.yaml", "*.yml")), ("所有文件", "*")])
+        if path:
+            self.algorithm_config.set(path)
+
+    def choose_output(self):
+        folder = filedialog.askdirectory(parent=self.root, title="选择新输出目录的父目录")
+        if folder:
+            name = datetime.now().strftime("aligned_%Y%m%d_%H%M%S_%f")
+            self.output.set(str(Path(folder) / name))
+
+    def open_config(self):
+        path = filedialog.askopenfilename(parent=self.root, title="加载 align.yaml",
+                                          filetypes=[("YAML", ("*.yaml", "*.yml"))])
+        if path:
+            try:
+                self.load_config(resolve_path(path))
+            except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError) as error:
+                self.show_error(error)
+
+    def load_config(self, path):
+        data = load_yaml(path)
+        method, sessions = data["method"], data["sessions"]
+        if method not in ("solid", "ltslam") or not isinstance(sessions, list):
+            raise ValueError("配置需要 solid / ltslam 算法和 sessions 列表")
+        paths = [resolve_path(session, path.parent) for session in sessions]
+        output = resolve_path(data["output_dir"], path.parent)
+        algorithm = data.get("algorithm_config")
+        custom = str(resolve_path(algorithm, path.parent)) if algorithm else ""
+        self.method.set(method)
+        self.sessions[:] = paths
+        self.output.set(str(output))
+        self.algorithm_config.set(custom)
+        self.refresh_sessions()
+        self.status.set(f"已加载 {path.name}")
+
+    def open_result(self):
+        path = filedialog.askopenfilename(parent=self.root, title="选择 alignment.yaml",
+                                          filetypes=[("YAML", ("*.yaml", "*.yml"))])
+        if path:
+            try:
+                self.load_result(resolve_path(path))
+            except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError) as error:
+                self.show_error(error)
+
+    def load_result(self, path):
+        data = load_yaml(path)
+        sessions = data.get("sessions")
+        if data.get("version") != 1 or not isinstance(sessions, dict) or not sessions:
+            raise ValueError(f"无效的对齐清单：{path}")
+        lines = [f"\n对齐结果 · {path}\n"]
+        aligned_count = 0
+        for name, entry in sessions.items():
+            aligned = entry["aligned"]
+            aligned_count += bool(aligned)
+            state = "已对齐" if aligned else "未对齐"
+            lines.append(f"{name}：{state} · {entry['keyframes']} 帧 · {entry['constraints']} 条约束\n")
+        self.manifest = path if aligned_count else None
+        self.append_log("".join(lines))
+        self.status.set(f"{data['method']} · {aligned_count}/{len(sessions)} 个会话已对齐")
+        self.set_busy(False)
+
+    def show_error(self, error):
+        self.status.set(str(error))
+        messagebox.showerror("SessionAlign", str(error), parent=self.root)
+
+    def start_alignment(self):
+        if self.job:
+            return
+        try:
+            if len(self.sessions) < 2:
+                raise ValueError("请添加至少一个参考会话和一个查询会话")
+            if not self.output.get().strip():
+                raise ValueError("请选择一个新输出目录")
+            output = resolve_path(self.output.get().strip())
+            if output.exists():
+                raise ValueError("输出目录已存在，请另选新目录")
+            config = dict(method=self.method.get(), sessions=[str(p) for p in self.sessions],
+                          output_dir=str(output))
+            if self.algorithm_config.get().strip():
+                config["algorithm_config"] = str(resolve_path(self.algorithm_config.get().strip()))
+            directory = tempfile.TemporaryDirectory(prefix="session-align-gui-")
+            try:
+                path = Path(directory.name) / "align.yaml"
+                path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+                self.start_process("alignment", "session_align", "--config", path)
+            except OSError:
+                directory.cleanup()
+                raise
+            self.config_directory = directory
+            self.manifest = None
+            self.pending_result = output / "alignment.yaml"
+            self.status.set("正在对齐，进度见运行日志。")
+        except (OSError, ValueError) as error:
+            self.show_error(error)
+
+    def view(self):
+        if self.job or not self.manifest:
+            return
+        if find_spec("open3d") is None:
+            self.show_error("当前 Python 环境缺少 Open3D。安装后可查看点云。")
+            return
+        try:
+            self.start_process("preview", "session_align_viewer", "--alignment", self.manifest)
+            self.status.set("正在加载点云，预览将在独立窗口打开。")
+        except OSError as error:
+            self.show_error(error)
+
+    def start_process(self, task, executable, option, path):
+        child = subprocess.Popen(
+            [sys.executable, "-u", str(self.programs / executable), option, str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace", start_new_session=True,
+        )
+        lines = Queue()
+        self.job = child
+        self.task = task
+        self.log_lines = lines
+        self.stop_requested = False
+        self.set_busy(True)
+        self.append_log(f"\n运行 {executable} {option} {path}\n")
+
+        def read_log():
+            try:
+                with child.stdout as stream:
+                    for line in stream:
+                        lines.put(ANSI_COLOR.sub("", line))
+            finally:
+                lines.put(None)
+
+        Thread(target=read_log, daemon=True).start()
+        self.root.after(50, self.poll)
+
+    def poll(self):
+        received = []
+        finished = False
+        for _ in range(250):
+            try:
+                line = self.log_lines.get_nowait()
+            except Empty:
+                break
+            if line is None:
+                finished = True
+                break
+            received.append(line)
+        if received:
+            self.append_log("".join(received))
+        if not finished or self.job.poll() is None:
+            if finished:
+                self.log_lines.put(None)
+            self.root.after(50, self.poll)
+            return
+
+        code = self.job.returncode
+        self.job = None
+        if self.config_directory:
+            self.config_directory.cleanup()
+            self.config_directory = None
+        if self.closing:
+            self.root.destroy()
+            return
+        self.set_busy(False)
+        if self.stop_requested:
+            self.status.set("已停止。")
+        elif code:
+            self.status.set(f"运行失败（退出码 {code}），详见日志。")
+        elif self.task == "alignment":
+            try:
+                self.load_result(self.pending_result)
+            except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError) as error:
+                self.show_error(error)
+        else:
+            self.status.set("点云预览已关闭。")
+
+    def append_log(self, text):
+        self.log.configure(state="normal")
+        self.log.insert("end", text)
+        line_count = int(self.log.index("end-1c").split(".")[0])
+        if line_count > 1200:
+            self.log.delete("1.0", f"{line_count - 1200}.0")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def set_busy(self, busy):
+        state = "disabled" if busy else "normal"
+        for editor in self.editors:
+            editor.configure(state=state)
+        if not busy:
+            self.methods.configure(state="readonly")
+        self.run_button.configure(state=state)
+        self.view_button.configure(state="normal" if not busy and self.manifest else "disabled")
+        self.stop_button.configure(state="normal" if busy else "disabled")
+
+    def stop(self):
+        if not self.job or self.stop_requested:
+            return
+        self.stop_requested = True
+        self.stop_button.configure(state="disabled")
+        self.status.set("正在停止…")
+        child = self.job
+        self.signal_job(child, signal.SIGINT)
+        self.root.after(4000, lambda: self.signal_job(child, signal.SIGTERM))
+        self.root.after(7000, lambda: self.signal_job(child, signal.SIGKILL))
+
+    def signal_job(self, child, sig):
+        if self.job is child:
+            try:
+                os.killpg(child.pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def close(self):
+        if not self.job:
+            self.root.destroy()
+        elif messagebox.askyesno("停止任务", "停止当前任务并关闭窗口？", parent=self.root):
+            self.closing = True
+            self.stop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--config", type=Path, help="Load an existing align.yaml")
+    inputs.add_argument("--alignment", type=Path, help="Open a completed alignment.yaml")
+    args = parser.parse_args()
+    programs = Path(get_package_prefix("session_align")) / "lib" / "session_align"
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        parser.exit(1, f"无法打开 SessionAlign 窗口，请在桌面环境运行：{error}\n")
+    window = AlignmentWindow(root, programs)
+    try:
+        if args.config:
+            window.load_config(args.config.expanduser().resolve())
+        if args.alignment:
+            window.load_result(args.alignment.expanduser().resolve())
+    except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError) as error:
+        window.show_error(error)
+
+    interrupted = False
+
+    def request_shutdown(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    def check_shutdown():
+        if not interrupted:
+            root.after(100, check_shutdown)
+        elif window.job:
+            window.closing = True
+            window.stop()
+        else:
+            root.destroy()
+
+    signal.signal(signal.SIGINT, request_shutdown)
+    signal.signal(signal.SIGTERM, request_shutdown)
+    root.after(100, check_shutdown)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

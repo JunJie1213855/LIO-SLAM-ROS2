@@ -31,60 +31,33 @@ This package targets **Ubuntu 22.04 / ROS 2 Humble**, C++17, PCL, Eigen3 and GTS
 It uses `ament_cmake` and `rclcpp`.
 
 ```bash
-source /opt/ros/humble/setup.bash
-sudo apt install ros-humble-rclcpp ros-humble-pcl-conversions \
-  ros-humble-geometry-msgs ros-humble-sensor-msgs \
-  ros-humble-visualization-msgs ros-humble-rviz2 \
-  libpcl-dev libeigen3-dev ros-humble-gtsam
-colcon build --packages-select hba --cmake-args -DCMAKE_BUILD_TYPE=Release
-source install/setup.bash
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+colcon build --executor sequential --packages-select hba
+source "$WS_DIR/install/setup.bash"
 ```
 
-GTSAM must provide a CMake package (`GTSAMConfig.cmake`). If it was installed
-from source in a custom prefix, pass `-DGTSAM_DIR=/path/to/lib/cmake/GTSAM`.
+Build against the PCL, Eigen and GTSAM versions selected for the workspace. Set the location of GTSAM consistently in the workspace build defaults.
 
-If both a source installation in `/usr/local` and `ros-humble-gtsam` are present,
-select the Humble installation explicitly:
+Use a working copy of the dataset. HBA replaces `pose.json` in the data directory. Adjust the filename padding and the number of layers to match the dataset.
 
 ```bash
-colcon build --packages-select hba --cmake-args \
-  -DGTSAM_DIR=/opt/ros/humble/lib/cmake/GTSAM
+HBA_DATA="/path/to/hba_input"
+ros2 launch hba hba.launch.py data_path:="$HBA_DATA" \
+  total_layer_num:=2 thread_num:=4 pcd_name_fill_num:=6
+ros2 launch hba visualize.launch.py file_path:="$HBA_DATA" \
+  pcd_name_fill_num:=6 rviz:=true
 ```
 
-The imported `gtsam` target supplies matching headers and libraries. The build
-clears the legacy `GTSAM_INCLUDE_DIR` cache to prevent stale include paths when
-switching installations. Do not mix headers from GTSAM 4.2 with a 4.3 library.
-
-Run optimization (each invocation updates `pose.json` in place; keep an original copy):
+Evaluate an existing PCD with the standalone metric node.
 
 ```bash
-ros2 launch hba hba.launch.py data_path:=/absolute/path/to/dataset \
-  total_layer_num:=3 thread_num:=16 pcd_name_fill_num:=5
+MAP_PCD="/path/to/map.pcd"
+ros2 launch hba MME_evaluate.launch.py file_path:="$MAP_PCD" THR_NUM:=8
 ```
 
-View the current poses and point clouds:
-
-```bash
-ros2 launch hba visualize.launch.py file_path:=/absolute/path/to/dataset \
-  pcd_name_fill_num:=5 rviz:=true
-```
-
-Evaluate an already merged PCD map:
-
-```bash
-ros2 launch hba MME_evaluate.launch.py file_path:=/absolute/path/map.pcd THR_NUM:=8
-```
-
-All launch parameters can be overridden on the command line. Paths need no
-trailing slash. Dataset paths are required; there are no machine-specific defaults.
-The visualization starts automatically and retains the complete map, poses and
-markers with reliable, transient-local QoS for RViz instances that connect later.
-The `/trajectory_marker` topic now uses `visualization_msgs/msg/MarkerArray`.
-The fixed frame is `camera_init`; the ROS 2 RViz configuration is `rviz_cfg/hba.rviz`.
-
-Optional BA debug publishers (`/residual`, `/direct`) can be enabled with
-`--cmake-args -DHBA_ENABLE_RVIZ=ON`. Optimization timing uses a monotonic clock
-and does not depend on `/clock` or simulated time.
+See the [LiDAR BA implementation guide](../../../docs/4.lidar_mapba.md) for the shared workflow.
 
 ### 3.2 File Structure
 To test on your own data, please prepare the file structure as follows: a folder named `pcd` containing point clouds and a `pose.json` file containing the initial poses of each LiDAR scan. Despite its name, `pose.json` is whitespace-separated text, one pose per line, in the format `tx ty tz qw qx qy qz`. PCD scans must be expressed in their local LiDAR frames and indexed from zero. Each hierarchy layer needs at least `WIN_SIZE` poses; reduce `total_layer_num` for small datasets.

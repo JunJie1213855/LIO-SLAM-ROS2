@@ -195,7 +195,8 @@ void LTslam::optimizeMultisesseionGraph(bool _toOpt)
 
 std::optional<gtsam::Pose3> LTslam::doICPVirtualRelative( // for SC loop
     Session& target_sess, Session& source_sess, 
-    const int& loop_idx_target_session, const int& loop_idx_source_session)
+    const int& loop_idx_target_session, const int& loop_idx_source_session,
+    float targetFromSourceYaw)
 {
     // 20201228: get relative virtual measurements using ICP (refer LIO-SAM's code)
 
@@ -204,16 +205,13 @@ std::optional<gtsam::Pose3> LTslam::doICPVirtualRelative( // for SC loop
     pcl::PointCloud<PointType>::Ptr cureKeyframeCloud(new pcl::PointCloud<PointType>());
     pcl::PointCloud<PointType>::Ptr targetKeyframeCloud(new pcl::PointCloud<PointType>());
 
-    int base_key = 0; // its okay. (using the origin for sc loops' co-base) 
-    int historyKeyframeSearchNum = 25; // TODO move to yaml 
-
     source_sess.loopFindNearKeyframesLocalCoord(cureKeyframeCloud, loop_idx_source_session, 0);
-    target_sess.loopFindNearKeyframesLocalCoord(targetKeyframeCloud, loop_idx_target_session, historyKeyframeSearchNum); 
+    target_sess.loopFindNearKeyframesLocalCoord(targetKeyframeCloud, loop_idx_target_session, scSubmapKeyframes);
     mtx.unlock(); // unlock after loopFindNearKeyframesWithRespectTo because many new in the loopFindNearKeyframesWithRespectTo
 
     // ICP Settings
     pcl::IterativeClosestPoint<PointType, PointType> icp;
-    icp.setMaxCorrespondenceDistance(150); // giseop , use a value can cover 2*historyKeyframeSearchNum range in meter 
+    icp.setMaxCorrespondenceDistance(scIcpMaxCorrespondenceDistance);
     icp.setMaximumIterations(100);
     icp.setTransformationEpsilon(1e-6);
     icp.setEuclideanFitnessEpsilon(1e-6);
@@ -223,10 +221,8 @@ std::optional<gtsam::Pose3> LTslam::doICPVirtualRelative( // for SC loop
     icp.setInputSource(cureKeyframeCloud);
     icp.setInputTarget(targetKeyframeCloud);
     pcl::PointCloud<PointType>::Ptr unused_result(new pcl::PointCloud<PointType>());
-    icp.align(*unused_result);
- 
-    // giseop 
-    // TODO icp align with initial 
+    const Eigen::Affine3f guess(Eigen::AngleAxisf(targetFromSourceYaw, Eigen::Vector3f::UnitZ()));
+    icp.align(*unused_result, guess.matrix());
 
     if (icp.hasConverged() == false || icp.getFitnessScore() > loopFitnessScoreThreshold) {
         mtx.lock();
@@ -239,15 +235,8 @@ std::optional<gtsam::Pose3> LTslam::doICPVirtualRelative( // for SC loop
         mtx.unlock();
     }
 
-    // Get pose transformation
-    float x, y, z, roll, pitch, yaw;
-    Eigen::Affine3f correctionLidarFrame;
-    correctionLidarFrame = icp.getFinalTransformation();
-    pcl::getTranslationAndEulerAngles (correctionLidarFrame, x, y, z, roll, pitch, yaw);
-    gtsam::Pose3 poseFrom = Pose3(Rot3::RzRyRx(roll, pitch, yaw), Point3(x, y, z));
-    gtsam::Pose3 poseTo = Pose3(Rot3::RzRyRx(0.0, 0.0, 0.0), Point3(0.0, 0.0, 0.0));
-
-    return poseFrom.between(poseTo);
+    // ICP maps source points into the target frame, matching target.between(source).
+    return gtsam::Pose3(icp.getFinalTransformation().cast<double>());
 } // doICPVirtualRelative
 
 
@@ -306,7 +295,7 @@ std::optional<gtsam::Pose3> LTslam::doICPGlobalRelative( // For RS loop
     gtsam::Pose3 poseFrom = Pose3(Rot3::RzRyRx(roll, pitch, yaw), Point3(x, y, z));
     gtsam::Pose3 poseTo = pclPointTogtsamPose3(target_sess.cloudKeyPoses6D->points[loop_idx_target_session]);
 
-    return poseFrom.between(poseTo);
+    return poseTo.between(poseFrom);
 } // doICPGlobalRelative
 
 
@@ -320,6 +309,7 @@ void LTslam::detectInterSessionSCloops() // using ScanContext
     RSLoopIdxPairs_.clear();
     auto& target_scManager = target_sess.scManager;
     auto& source_scManager = source_sess.scManager;
+    scYawBySourceKey_.assign(source_scManager.polarcontexts_.size(), 0.0f);
     for (int source_node_idx=0; source_node_idx < int(source_scManager.polarcontexts_.size()); source_node_idx++)
     {
         std::vector<float> source_node_key = source_scManager.polarcontext_invkeys_mat_.at(source_node_idx);
@@ -336,6 +326,8 @@ void LTslam::detectInterSessionSCloops() // using ScanContext
         }
 
         SCLoopIdxPairs_.emplace_back(std::pair(loop_idx_target_session, loop_idx_source_session));
+        // Scan Context shifts the target descriptor to match the source descriptor.
+        scYawBySourceKey_[loop_idx_source_session] = -detectResult.second;
     }
 
     RCLCPP_INFO_STREAM(rclcpp::get_logger("ltslam"), "\033[1;32m Total " << SCLoopIdxPairs_.size() << " inter-session loops are found. \033[0m");
@@ -403,7 +395,8 @@ void LTslam::addSCloops()
         int loop_idx_target_session = _loop_idx_pair.first;
         int loop_idx_source_session = _loop_idx_pair.second;
 
-        auto relative_pose_optional = doICPVirtualRelative(target_sess, source_sess, loop_idx_target_session, loop_idx_source_session); 
+        auto relative_pose_optional = doICPVirtualRelative(target_sess, source_sess,
+            loop_idx_target_session, loop_idx_source_session, scYawBySourceKey_[loop_idx_source_session]);
 
         if(relative_pose_optional) {
             mtx.lock();

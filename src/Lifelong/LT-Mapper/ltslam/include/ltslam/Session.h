@@ -38,7 +38,6 @@ public:
     int anchor_node_idx_;
 
     pcl::PointCloud<PointTypePose>::Ptr cloudKeyPoses6D; // used for parsing submap represented in central coord
-    pcl::PointCloud<PointTypePose>::Ptr originPoses6D;
 
     std::vector<pcl::PointCloud<PointType>::Ptr> cloudKeyFrames;
     pcl::VoxelGrid<PointType> downSizeFilterICP;

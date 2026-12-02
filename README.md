@@ -1,17 +1,6 @@
 # LIO-SLAM-ROS2
 
-面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建、启动参数和数据集示例见 [Quickstart](docs/quickstart.md)。编译十分简单，只需要满足livox 的驱动和 ros wrapper 即可：
-```bash
-git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
-cd LIO-SLAM-ROS2
-source /opt/ros/humble/setup.bash
-source ${LIVOX_WS}/livox_ros/install/setup.bash
-
-git submodule update --init --recursive
-python3 tools/build_teaserpp.py --jobs 12
-colcon build
-source install/setup.bash
-```
+面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建、启动参数和数据集示例见 [Quickstart](docs/quickstart.md)。
 
 ## 四阶段流程
 
@@ -28,10 +17,20 @@ source install/setup.bash
 | [RPGO](src/RPGO/README.md) | 共用关键帧选择、GICP、TF 和位姿图，求解可选 PCM3D + LM 或 iSAM2 | `rpgo` |
 | [Scan Context](src/Descriptor/SC/README.md) | 点云地点识别、航向估计及独立描述子提取 | `scancontext_ros2` |
 | [SOLiD](src/Descriptor/SOLID/README.md) | R-SOLiD 地点检索、A-SOLiD 航向估计，以及独立录制和对齐兼容入口 | `solid_ros`、`solid_multi_session` |
-| [SessionAlign](src/Lifelong/SessionAlign/config/align.yaml) | 共用入口和输出格式，分派给 SOLiD Multi-session 或 LT-SLAM | `session_align` |
-| [LT-Mapper](docs/lt_mapper_lifelong.md) | LT-SLAM 以 SC、ICP 和锚点图对齐双会话，Removert 做动态清理和变化检测 | `ltslam`、`removert` |
+| [SessionAlign](src/Lifelong/SessionAlign/README.md) | 共用入口和输出格式，分派给 SOLiD Multi-session 或 LT-SLAM | `session_align` |
+| [LT-Mapper](src/Lifelong/LT-Mapper/README.md) | LT-SLAM 以 SC、ICP 和锚点图对齐双会话，Removert 做动态清理和变化检测 | `ltslam`、`removert` |
 | [HBA](src/BA/HBA/README.md) / [BALM2](src/BA/BALM/README.md) | 分层 BA / 基于平面约束的 BA | `hba`、`balm2` |
 | [GLIM](src/Lifelong/glim/README.md) | 独立可选的子地图和因子图建图、合并工具 | `glim`，默认排除 |
+
+## 实现文档
+
+1. [LIO 前端、在线回环与 RPGO 录制](docs/1.lio_loop_rpgo.md)
+2. [多会话地图对齐](docs/2.map_merge.md)
+3. [LT-Removert 变化检测与地图更新](docs/3.lifelong_removert.md)
+4. [LiDAR 地图 BA](docs/4.lidar_mapba.md)
+5. [参考地图重定位](docs/5.relocation.md)
+
+各功能包 README 包含单包构建和通用启动方式。完整串联示例见 [Quickstart](docs/quickstart.md)。
 
 ## 阶段之间的数据
 
@@ -66,6 +65,5 @@ source install/setup.bash
 ```
 
 - [Quickstart](docs/quickstart.md)
-- [LT-Mapper 使用与数据格式](docs/lt_mapper_lifelong.md)
 - [工具说明](tools/README.md)
-- [回环与位姿图原理](docs/loop_pgo_path.md)、[重定位数学说明](docs/relocation_math.md)
+- [重定位数学说明](docs/relocation_math.md)

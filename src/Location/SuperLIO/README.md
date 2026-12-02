@@ -16,21 +16,35 @@ ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环�
 
 ## 构建与运行
 
-先加载 ROS 与 Livox 驱动，再从工作区构建依赖：
+在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备 TEASER++ 和 fast_gicp 子模块。
 
 ```bash
-colcon build --symlink-install --executor sequential --packages-up-to super_lio_slam \
-  --cmake-args -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM -DRPGO_WITH_CUDA=AUTO \
-  -DSUPERLIO_WITH_TEASER=ON -DBUILD_TESTING=ON
-source install/setup.bash
-ros2 launch super_lio_slam vlp32.launch.py rviz:=true
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+source "${LIVOX_INSTALL:?请先设置 Livox 驱动的 install 目录}/setup.bash"
+git submodule update --init --recursive
+python3 tools/build_teaserpp.py --jobs 2
+colcon build --executor sequential --packages-select super_lio_slam
+source "$WS_DIR/install/setup.bash"
 ```
 
-各传感器入口只启动 SuperLIO 前端。需要回环时另启 `ros2 launch rpgo rpgo.launch.py`，或使用 RPGO 的 `superlio.launch.py` 组合入口。旧的 `enable_loop_backend`、`publish_keyframes`、`slam_config` 参数已移除；回环参数归 RPGO 管理。
+选择与雷达、IMU 和外参匹配的 YAML。在节点终端启动前端。
 
-`downsample_mode:=fixed`（默认）和 `downsample_mode:=adaptive` 均支持。自适应采用场景尺度与 PD 控制，观测和入图使用不同分辨率。LIO 和重定位均只使用点到面观测。
+```bash
+SENSOR_CONFIG="/path/to/sensor.yaml"
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$SENSOR_CONFIG" use_sim_time:=true rviz:=true
+```
 
-配置保留 `config/common/`（传感器、前端）和 `config/relocation/`（重定位）；回环配置位于RPGO 的 `../../RPGO/config/`。
+在另一个已加载同一工作区的终端回放 ROS 2 bag。
+
+```bash
+BAG_DIR="/path/to/rosbag2_directory"
+ros2 bag play "$BAG_DIR" --clock
+```
+
+接实时传感器时设 `use_sim_time:=false`。回环配置和运行见 [RPGO](../../RPGO/README.md)。算法与数据流见 [前端和回环实现](../../../docs/1.lio_loop_rpgo.md)。 `downsample_mode` 可用 `fixed` 或 `adaptive`。
 
 ## 输入输出
 
@@ -50,7 +64,8 @@ ros2 launch super_lio_slam vlp32.launch.py rviz:=true
 正常启动 SuperLIO 后，另开终端运行：
 
 ```bash
-cd /home/ros/ros_ws/SuperLIO_GLIM_ROS2
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
 source install/setup.sh
 ros2 run super_lio_slam plot_observation_count.py --history 2000 --refresh-ms 100
 # 查看原始消息：
@@ -66,9 +81,11 @@ ros2 topic echo /lio/observation/count
 ## 已有地图重定位
 
 ```bash
+SENSOR_CONFIG="/path/to/sensor.yaml"
+REFERENCE_MAP="/path/to/reference_map.pcd"
 ros2 launch super_lio_slam relocation.launch.py \
-  sensor_config:=/home/ros/rosws/SuperLIO_GLIM_ROS2/src/Location/SuperLIO/config/common/vlp32.yaml \
-  map_path:=/absolute/path/reference_map.pcd rviz:=true
+  sensor_config:="$SENSOR_CONFIG" \
+  map_path:="$REFERENCE_MAP" use_sim_time:=true rviz:=true
 ```
 
 需要 `SUPERLIO_WITH_TEASER=ON`。固定局部 S 系累积地图快照经 FPFH/TEASER++/fast_gicp 对齐参考地图；验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认仅跟踪参考地图。
@@ -77,4 +94,4 @@ ros2 launch super_lio_slam relocation.launch.py \
 
 状态话题 `/lio/relocation/status`：`WAITING_FOR_STATIONARY_IMU → LOCAL_TRACKING → WORLD_MAP_TRACKING`。可通过配置或 `/initialpose` 提供先验；无先验时尝试全局配准，但不保证找到唯一正确位置。
 
-[重定位坐标与协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。
+[重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。

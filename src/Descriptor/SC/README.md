@@ -7,19 +7,24 @@
 在工作区根目录、已加载 ROS 2 环境的终端执行：
 
 ```bash
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 colcon build --executor sequential --packages-select scancontext_ros2
-source install/setup.bash
+source "$WS_DIR/install/setup.bash"
 ```
 
 ## 提取与查看
 
 ```bash
+CLOUD_TOPIC="/points_raw"
+SC_OUTPUT="$(mktemp -d)"
 ros2 launch scancontext_ros2 scancontext_extract.launch.py \
-  input_topic:=/unilidar/cloud \
-  output_dir:="$PWD/maps/sc_$(date +%Y%m%d_%H%M%S)"
+  input_topic:="$CLOUD_TOPIC" \
+  output_dir:="$SC_OUTPUT"
 ```
 
-另一个已加载环境的终端发布点云或播放包含该话题的 bag。节点保存 `scancontext_0.csv` 等逐帧矩阵，并发布 `/scancontext/image`。需要 RViz 时，将 launch 文件改为 `visualize_descriptors.launch.py`，参数相同。
+另一个已加载环境的终端设置 `BAG_DIR="/path/to/rosbag2_directory"`，运行 `ros2 bag play "$BAG_DIR"`，或发布同一话题的实时点云。节点保存 `scancontext_0.csv` 等逐帧矩阵，并发布 `/scancontext/image`。需要 RViz 时，将 launch 文件改为 `visualize_descriptors.launch.py`，参数相同。
 
 只提取描述子不会产生局部关键帧、连续 ID 与位姿图。需要用于 SOLiD / LT-SLAM 合并的完整数据，使用 [Quickstart 的 session 录制流程](../../../docs/quickstart.md#录制两段-session)。RPGO 与旧版 SOLiD 录制器均会保存兼容的 `SCDs/`。
 
@@ -27,4 +32,4 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 
 - RPGO 使用这里的 SC 核心；LT-SLAM 当前仍使用其源码树中的 SC 实现。
 - RPGO 通过 `descriptor` 选择 SC 或 SOLiD。LT-SLAM 的检索仍使用 SC。
-- 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/lt_mapper_lifelong.md)。
+- 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/3.lifelong_removert.md)。

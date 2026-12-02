@@ -36,9 +36,11 @@ comparison methods; the separate legacy online odometry stack is not migrated.
 Run from the workspace root:
 
 ```bash
-source /opt/ros/humble/setup.bash
-colcon build --packages-select balm2 --executor sequential
-source install/setup.bash
+WS_DIR="$(git rev-parse --show-toplevel)"
+cd "$WS_DIR"
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+colcon build --executor sequential --packages-select balm2
+source "$WS_DIR/install/setup.bash"
 ```
 
 All seven original executables are installed: `consistency`, `benchmark_virtual`,
@@ -56,7 +58,10 @@ ros2 launch balm2 consistency.launch.py
 ros2 launch balm2 benchmark_virtual.launch.py tseed:=2
 
 # Real-world point-cloud BA benchmark
-ros2 launch balm2 benchmark_realworld.launch.py voxel_size:=2.0
+BALM_DATA="/path/to/input_containing_datas"
+BALM_POSES="/path/to/new/optimized_poses.txt"
+ros2 launch balm2 benchmark_realworld.launch.py \
+  file_path:="$BALM_DATA" output_poses:="$BALM_POSES" voxel_size:=2.0
 
 # Algorithm comparisons: PA_test, BAREG_test, BALM1_test, or EF_test
 ros2 launch balm2 compare.launch.py method:=PA_test tseed:=2
@@ -122,6 +127,8 @@ Validated locally with ROS 2 Humble, PCL 1.12, Eigen 3.4 and Ceres 2.0:
 
 These checks validate migration and execution; they do not establish equivalent
 accuracy across all datasets or constitute a new scientific benchmark.
+
+For stable observations from a unified alignment, see the [LiDAR BA implementation guide](../../../docs/4.lidar_mapba.md).
 
 ## 4. Applications
 
