@@ -217,7 +217,7 @@ inline LiDAR convertVelodyneMessage(const sensor_msgs::msg::PointCloud2::SharedP
                                    [](const auto &f) { return f.name == "time"; });
     if (time_field == msg->fields.end()) {
         if (std::any_of(msg->fields.begin(), msg->fields.end(), [](const auto &f) { return f.name == "t"; }))
-            throw std::invalid_argument("Ouster t field requires LIDAR_TYPE=ouster");
+            throw std::invalid_argument("Ouster t field requires lidar_type=ouster");
         return convertUntimedVelodyneMessage(msg, min_range, point_filter_num, scan_period, stamp_at_end);
     }
     if (time_field->datatype != sensor_msgs::msg::PointField::FLOAT32)

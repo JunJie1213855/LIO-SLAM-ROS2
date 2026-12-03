@@ -1,6 +1,6 @@
 # Scan Context 描述子与 ROS 2 提取器
 
-工作区位置为 `src/Descriptor/SC`，ROS 包名为 `scancontext_ros2`。`cpp/module/Scancontext` 提供 SC 描述子生成、检索与 yaw 估计；RPGO 编译引用这里的核心源码。独立 ROS 节点只做描述子提取，不执行回环配准、图优化或 session 录制。
+工作区位置为 `src/Descriptor/SC`，ROS 包名为 `scancontext_ros2`。`cpp/module/Scancontext` 提供 SC 描述子生成、检索与 yaw 估计；RPGO 和 OpenLMM 编译引用这里的核心源码。独立 ROS 节点只做描述子提取，不执行回环配准、图优化或 session 录制。
 
 ## 构建
 
@@ -30,6 +30,7 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 
 ## 当前集成边界
 
-- RPGO 使用这里的 SC 核心；LT-SLAM 当前仍使用其源码树中的 SC 实现。
+- RPGO 和 OpenLMM 使用这里的 SC 核心；LT-SLAM 当前仍使用其源码树中的 SC 实现。
+- `SCManager()` 保持 20 环、60 扇区、80 m 半径和 2 m 高度偏移；`SCManager(rings, sectors, radius, height=2.0)` 支持运行时几何参数。OpenLMM 的参数转换、动态插件入口与构建保留在其项目内，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
 - RPGO 通过 `descriptor` 选择 SC 或 SOLiD。LT-SLAM 的检索仍使用 SC。
 - 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/3.lifelong_removert.md)。

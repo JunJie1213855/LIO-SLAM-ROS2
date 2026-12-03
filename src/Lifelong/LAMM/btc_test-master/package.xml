@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>btc_loop</name>
+  <version>1.0.0</version>
+  <description>The btc_loop package</description>
+  <maintainer email="ycj1@hku.hk">ycj</maintainer>
+  <license>TODO</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>pcl_conversions</depend>
+  <depend>eigen</depend>
+  <depend>libpcl-all-dev</depend>
+  <depend>libopencv-dev</depend>
+  <depend>libtbb-dev</depend>
+  <depend>libomp-dev</depend>
+  <depend>cv_bridge</depend>
+  <depend>ceres-solver</depend>
+  <depend>gtsam</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

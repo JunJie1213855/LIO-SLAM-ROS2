@@ -71,7 +71,7 @@ ros2 launch se3_lio run.launch.py \
   use_sim_time:=true rviz:=false
 ```
 
-SE(3)-LIO 使用工作区默认的 `LIDAR_TYPE=velodyne` 构建。Unitree 点云自带以秒为单位的 `float32 time`，这条输入路径直接读取逐点时间。
+SE(3)-LIO 的 Unitree 配置使用运行时参数 `lidar_type: velodyne`。Unitree 点云自带以秒为单位的 `float32 time`，这条输入路径直接读取逐点时间。
 
 ### 录制两段 Session
 
@@ -203,7 +203,7 @@ ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 
 ### 选择 UrbanNav 前端
 
-在终端 1 任选一种启动方式。SE(3)-LIO 需要工作区默认的 `LIDAR_TYPE=velodyne` 构建，两份配置使用相同的 UrbanNav 雷达外参。
+在终端 1 任选一种启动方式。SE(3)-LIO 的 UrbanNav 配置使用运行时参数 `lidar_type: velodyne`，两份配置使用相同的 UrbanNav 雷达外参。
 
 **Super-LIO**
 

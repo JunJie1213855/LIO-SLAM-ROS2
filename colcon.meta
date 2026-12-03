@@ -1,0 +1,19 @@
+{
+  "names": {
+    "open_lmm": {
+      "cmake-args": [
+        "-DBUILD_TESTING=OFF",
+        "-DOPEN_LMM_BUILD_DESCRIPTOR_SCAN_CONTEXT=ON",
+        "-DOPEN_LMM_BUILD_DESCRIPTOR_SOLID=ON",
+        "-DOPEN_LMM_BUILD_DYNAMIC_REMOVER_HMM_MOS=ON",
+        "-DOPEN_LMM_BUILD_DYNAMIC_REMOVER_ERASOR=ON",
+        "-DOPEN_LMM_BUILD_DYNAMIC_REMOVER_DUFOMAP=OFF",
+        "-DOPEN_LMM_BUILD_DYNAMIC_REMOVER_OTD=OFF",
+        "-DOPEN_LMM_BUILD_DYNAMIC_REMOVER_FREE_DOM=OFF"
+      ]
+    },
+    "open_lmm_ros": {
+      "cmake-args": ["-DBUILD_TESTING=OFF"]
+    }
+  }
+}

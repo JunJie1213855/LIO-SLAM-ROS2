@@ -5,6 +5,8 @@
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <type_traits>
+#include <variant>
 
 // ROS
 #include <livox_ros_driver2/msg/custom_msg.hpp>
@@ -29,12 +31,8 @@ namespace se3_lio::ros2_node {
 
 using IMU_MSG_TYPE = sensor_msgs::msg::Imu;
 
-// LiDAR input type is selected at build time via CMake (-DLIDAR_TYPE=ouster|livox|velodyne).
-#if defined(LIDAR_LIVOX)
-using LIDAR_MSG_TYPE = livox_ros_driver2::msg::CustomMsg;
-#else  // LIDAR_OUSTER or LIDAR_VELODYNE
-using LIDAR_MSG_TYPE = sensor_msgs::msg::PointCloud2;
-#endif
+using LIDAR_MSG_TYPE = std::variant<sensor_msgs::msg::PointCloud2::SharedPtr,
+                                    livox_ros_driver2::msg::CustomMsg::SharedPtr>;
 
 class LioNode : public rclcpp::Node {
 public:
@@ -54,12 +52,13 @@ private:
     double last_map_stamp_ = -1.0;
 
     rclcpp::Subscription<IMU_MSG_TYPE>::SharedPtr sub_imu_;
-    rclcpp::Subscription<LIDAR_MSG_TYPE>::SharedPtr sub_lidar_;
+    rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_lidar_points_;
+    rclcpp::Subscription<livox_ros_driver2::msg::CustomMsg>::SharedPtr sub_lidar_livox_;
 
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
     std::queue<IMU_MSG_TYPE::SharedPtr> imu_queue_;
-    std::queue<LIDAR_MSG_TYPE::SharedPtr> lidar_queue_;
+    std::queue<LIDAR_MSG_TYPE> lidar_queue_;
 
     se3_lio::synchronizer::MeasurementSynchronizer synchronizer_;
 
@@ -72,6 +71,7 @@ private:
 
     std::string odom_frame_id_;
     std::string body_frame_id_;
+    std::string lidar_type_;
 
     double lidar_min_range_ = 0.1;
     double lidar_scan_period_ = 0.1;
@@ -81,7 +81,7 @@ private:
     bool keep_process_ = false;
 
     void imuCallback(const IMU_MSG_TYPE::SharedPtr _msg);
-    void lidarCallback(const LIDAR_MSG_TYPE::SharedPtr _msg);
+    void lidarCallback(LIDAR_MSG_TYPE msg);
 
     void pubOdometry(rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom,
                      const se3_lio::State &_state,

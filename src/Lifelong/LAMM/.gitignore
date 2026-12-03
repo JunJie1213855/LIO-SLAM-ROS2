@@ -1,0 +1,10 @@
+**.DS_Store
+**/build
+**/devel
+**/cmake-build-debug
+**/.idea
+**.bag
+**/.catkin_workspace
+**.pcd
+**.csv
+/data/

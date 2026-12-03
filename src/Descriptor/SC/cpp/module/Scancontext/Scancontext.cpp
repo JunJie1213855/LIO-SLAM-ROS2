@@ -1,4 +1,16 @@
 #include "Scancontext.h"
+#include <stdexcept>
+
+SCManager::SCManager(int num_rings, int num_sectors, double max_radius,
+                     double lidar_height)
+    : LIDAR_HEIGHT(lidar_height), PC_NUM_RING(num_rings),
+      PC_NUM_SECTOR(num_sectors), PC_MAX_RADIUS(max_radius)
+{
+    if (num_rings <= 0 || num_sectors <= 0 ||
+        !std::isfinite(max_radius) || max_radius <= 0 ||
+        !std::isfinite(lidar_height))
+        throw std::invalid_argument("Invalid Scan Context geometry");
+}
 
 // namespace SC2
 // {

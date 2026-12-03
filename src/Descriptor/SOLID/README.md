@@ -4,6 +4,8 @@
 
 工作区位置为 `src/Descriptor/SOLID`，ROS 包仍为 `solid_ros`、`solid_multi_session`。这个目录提供 SOLiD 描述子核心及独立 ROS 2 节点。主流程由 RPGO 做在线 SOLiD 检索和录制，由 SessionAlign 调用 SOLiD 多会话算法。
 
+OpenLMM 的 SOLiD 插件也编译复用 `cpp/src/extractor.cpp`，由本目录统一提供提取、相似度和 yaw 匹配算法。OpenLMM 自己保留 JSON 参数转换、yaw 约定转换和插件动态库构建，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
+
 - [Unitree 双 Session 录制与统一对齐](../../../docs/quickstart.md#二unitree-四阶段流程)
 - [将同一批 session 交给 LT-SLAM / Removert](../../../docs/3.lifelong_removert.md)
 - [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有-solid-结果直接运行-ba)

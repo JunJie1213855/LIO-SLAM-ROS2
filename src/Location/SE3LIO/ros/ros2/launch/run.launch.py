@@ -1,11 +1,22 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.utilities.to_parameters_list import is_node_name_matched
 from launch.conditions import IfCondition
 from ament_index_python.packages import get_package_share_directory
 import os
+from pathlib import Path
+import yaml
+
+
+def parameter_blocks(document, scope=""):
+    for name, value in document.items():
+        if name == "ros__parameters":
+            yield scope, value
+        elif isinstance(value, dict):
+            yield from parameter_blocks(value, f"{scope}/{name.strip('/')}")
 
 
 def generate_launch_description():
@@ -26,13 +37,21 @@ def generate_launch_description():
     rviz = LaunchConfiguration("rviz", default="false")
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
 
-    rviz_node = Node(
-        package="rviz2",
-        executable="rviz2",
-        arguments=["-d", rviz_file_path],
-        condition=IfCondition(rviz),
-        parameters=[{"use_sim_time": ParameterValue(use_sim_time, value_type=bool)}],
-    )
+    def start_rviz(context):
+        config = Path(LaunchConfiguration("config").perform(context))
+        namespace = context.launch_configurations.get("ros_namespace", "").strip("/")
+        node_name = f"/{namespace}/lio_node" if namespace else "/lio_node"
+        odom_frame = "map"
+        # ROS applies matching parameter sections in file order.
+        for scope, parameters in parameter_blocks(yaml.safe_load(config.read_text()) or {}):
+            if is_node_name_matched(scope, node_name):
+                odom_frame = parameters.get("odom_frame_id", odom_frame)
+        return [Node(
+            package="rviz2",
+            executable="rviz2",
+            arguments=["-d", rviz_file_path, "-f", odom_frame],
+            parameters=[{"use_sim_time": ParameterValue(use_sim_time, value_type=bool)}],
+        )]
 
     # Create Node
     node = Node(
@@ -54,6 +73,6 @@ def generate_launch_description():
                 description="Use /clock time (set true when replaying a rosbag with --clock)",
             ),
             node,
-            rviz_node,
+            OpaqueFunction(function=start_rviz, condition=IfCondition(rviz)),
         ]
     )

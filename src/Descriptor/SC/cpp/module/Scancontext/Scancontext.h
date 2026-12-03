@@ -54,6 +54,9 @@ class SCManager
 {
 public: 
     SCManager( ) = default; // reserving data space (of std::vector) could be considered. but the descriptor is lightweight so don't care.
+    // Runtime geometry for consumers such as OpenLMM. Defaults are unchanged.
+    SCManager(int num_rings, int num_sectors, double max_radius,
+              double lidar_height = 2.0);
 
     Eigen::MatrixXd makeScancontext( pcl::PointCloud<SCPointType> & _scan_down );
     Eigen::MatrixXd makeRingkeyFromScancontext( Eigen::MatrixXd &_desc );

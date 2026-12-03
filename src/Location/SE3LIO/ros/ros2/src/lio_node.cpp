@@ -13,6 +13,9 @@ LioNode::LioNode() : Node("se3_lio_node") {
 
     this->get_parameter("imu_topic", imu_topic);
     this->get_parameter("lidar_topic", lidar_topic);
+    lidar_type_ = declare_parameter<std::string>("lidar_type", "velodyne");
+    if (lidar_type_ != "livox" && lidar_type_ != "velodyne" && lidar_type_ != "ouster")
+        throw std::invalid_argument("lidar_type must be livox, velodyne or ouster");
 
     // Sensor streams (IMU/LiDAR) are typically published best_effort — and so is
     // `ros2 bag play` for such topics. A reliable subscriber would not match a
@@ -25,8 +28,15 @@ LioNode::LioNode() : Node("se3_lio_node") {
     sub_imu_ = this->create_subscription<IMU_MSG_TYPE>(
         imu_topic, qos_imu, std::bind(&LioNode::imuCallback, this, std::placeholders::_1));
 
-    sub_lidar_ = this->create_subscription<LIDAR_MSG_TYPE>(
-        lidar_topic, qos_best_effort, std::bind(&LioNode::lidarCallback, this, std::placeholders::_1));
+    if (lidar_type_ == "livox") {
+        sub_lidar_livox_ = create_subscription<livox_ros_driver2::msg::CustomMsg>(
+            lidar_topic, qos_best_effort,
+            [this](livox_ros_driver2::msg::CustomMsg::SharedPtr msg) { lidarCallback(msg); });
+    } else {
+        sub_lidar_points_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+            lidar_topic, qos_best_effort,
+            [this](sensor_msgs::msg::PointCloud2::SharedPtr msg) { lidarCallback(msg); });
+    }
 
     this->declare_parameter<double>("sensors.imu.acc_cov", 0.1);
     this->declare_parameter<double>("sensors.imu.gyr_cov", 0.1);
@@ -53,12 +63,29 @@ LioNode::LioNode() : Node("se3_lio_node") {
     this->get_parameter("sensors.lidar.point_filter_num", lidar_point_filter_num_);
     if (lidar_point_filter_num_ < 1) lidar_point_filter_num_ = 1;
 
-    std::vector<double> lidar_extrinsic_t, lidar_extrinsic_q;
+    std::vector<double> lidar_extrinsic_t, lidar_extrinsic_R;
     this->declare_parameter<std::vector<double>>("sensors.t_exts", {0.0, 0.0, 0.0});
-    this->declare_parameter<std::vector<double>>("sensors.q_exts", {1.0, 0.0, 0.0, 0.0});
+    // Row-major T_imu_lidar: p_imu = R_exts * p_lidar + t_exts (meters).
+    this->declare_parameter<std::vector<double>>("sensors.R_exts",
+        {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
+
+    if (get_node_parameters_interface()->get_parameter_overrides().count("sensors.q_exts"))
+        throw std::invalid_argument("sensors.q_exts was replaced by sensors.R_exts; "
+                                    "convert the quaternion to a row-major 3x3 rotation matrix");
 
     this->get_parameter("sensors.t_exts", lidar_extrinsic_t);
-    this->get_parameter("sensors.q_exts", lidar_extrinsic_q);
+    this->get_parameter("sensors.R_exts", lidar_extrinsic_R);
+    if (lidar_extrinsic_t.size() != 3 || lidar_extrinsic_R.size() != 9)
+        throw std::invalid_argument("sensors.t_exts requires 3 values; sensors.R_exts requires "
+                                    "9 row-major values [r11,r12,r13,r21,r22,r23,r31,r32,r33]");
+    const Eigen::Map<const Eigen::Vector3d> extrinsic_t(lidar_extrinsic_t.data());
+    const Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>
+        extrinsic_R(lidar_extrinsic_R.data());
+    if (!extrinsic_t.allFinite() || !extrinsic_R.allFinite())
+        throw std::invalid_argument("sensors.t_exts and sensors.R_exts must contain only finite values");
+    if ((extrinsic_R.transpose() * extrinsic_R - Eigen::Matrix3d::Identity()).norm() > 1e-5 ||
+        std::abs(extrinsic_R.determinant() - 1.0) > 1e-5)
+        throw std::invalid_argument("sensors.R_exts must be a rotation matrix: R^T R = I, det(R) = +1");
 
     this->declare_parameter<double>("downsample.resolution", 0.5);
     this->declare_parameter<int>("max_iter", 4);
@@ -113,11 +140,8 @@ LioNode::LioNode() : Node("se3_lio_node") {
         se3_lio_config_.voxel_map_layer_size.push_back(static_cast<int>(size));
     }
 
-    lidar_extrinsic_.block<3, 1>(0, 3) =
-        Eigen::Vector3d(lidar_extrinsic_t[0], lidar_extrinsic_t[1], lidar_extrinsic_t[2]);
-    Eigen::Quaterniond q_lidar_extrinsic(lidar_extrinsic_q[0], lidar_extrinsic_q[1],
-                                         lidar_extrinsic_q[2], lidar_extrinsic_q[3]);
-    lidar_extrinsic_.block<3, 3>(0, 0) = q_lidar_extrinsic.toRotationMatrix();
+    lidar_extrinsic_.block<3, 1>(0, 3) = extrinsic_t;
+    lidar_extrinsic_.block<3, 3>(0, 0) = extrinsic_R;
     std::cout << "LiDAR extrinsic: \n" << lidar_extrinsic_ << std::endl;
 
     se3_lio_pipeline_ = se3_lio::pipeline::SE3_LIO(se3_lio_config_);
@@ -129,6 +153,10 @@ LioNode::LioNode() : Node("se3_lio_node") {
     pub_map_ = create_publisher<sensor_msgs::msg::PointCloud2>("/local/map", 1);
 
     tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(this);
+    RCLCPP_INFO(get_logger(), "SE3-LIO ready: lidar_type=%s topic=%s message=%s; imu=%s; TF=%s -> %s",
+        lidar_type_.c_str(), lidar_topic.c_str(),
+        lidar_type_ == "livox" ? "livox_ros_driver2/msg/CustomMsg" : "sensor_msgs/msg/PointCloud2",
+        imu_topic.c_str(), odom_frame_id_.c_str(), body_frame_id_.c_str());
 }
 
 LioNode::~LioNode() {
@@ -144,9 +172,9 @@ void LioNode::imuCallback(const IMU_MSG_TYPE::SharedPtr _msg) {
     mutex_.unlock();
 }
 
-void LioNode::lidarCallback(const LIDAR_MSG_TYPE::SharedPtr _msg) {
+void LioNode::lidarCallback(LIDAR_MSG_TYPE msg) {
     mutex_.lock();
-    lidar_queue_.push(_msg);
+    lidar_queue_.push(std::move(msg));
     mutex_.unlock();
 }
 
@@ -246,13 +274,17 @@ void LioNode::pushAllROSMessages() {
     while (!lidar_queue_.empty()) {
         LiDAR lidar;
         try {
-#if defined(LIDAR_LIVOX)
-        lidar = convertLivoxMessage(lidar_queue_.front(), lidar_min_range_, lidar_point_filter_num_);
-#elif defined(LIDAR_VELODYNE)
-        lidar = convertVelodyneMessage(lidar_queue_.front(), lidar_min_range_, lidar_point_filter_num_, lidar_scan_period_, lidar_stamp_at_end_);
-#else  // LIDAR_OUSTER
-        lidar = convertOusterMessage(lidar_queue_.front(), lidar_min_range_, lidar_point_filter_num_);
-#endif
+        lidar = std::visit([this](const auto &msg) -> LiDAR {
+            if constexpr (std::is_same_v<std::decay_t<decltype(msg)>,
+                                         livox_ros_driver2::msg::CustomMsg::SharedPtr>) {
+                return convertLivoxMessage(msg, lidar_min_range_, lidar_point_filter_num_);
+            } else {
+                if (lidar_type_ == "ouster")
+                    return convertOusterMessage(msg, lidar_min_range_, lidar_point_filter_num_);
+                return convertVelodyneMessage(msg, lidar_min_range_, lidar_point_filter_num_,
+                                               lidar_scan_period_, lidar_stamp_at_end_);
+            }
+        }, lidar_queue_.front());
         } catch (const std::invalid_argument &error) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
             lidar_queue_.pop();

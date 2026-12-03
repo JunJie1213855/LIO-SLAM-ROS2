@@ -99,11 +99,27 @@ def load_node_params(params_path):
         verbose=bool(_get(params, "verbose", False)),
     )
 
-    t = _get(params, "sensors.t_exts", [0.0, 0.0, 0.0])
-    q = _get(params, "sensors.q_exts", [1.0, 0.0, 0.0, 0.0])  # [w, x, y, z]
+    t = np.asarray(_get(params, "sensors.t_exts", [0.0, 0.0, 0.0]), dtype=float)
+    rotation = _get(params, "sensors.R_exts", None)
+    quaternion = _get(params, "sensors.q_exts", None)
+    if rotation is not None and quaternion is not None:
+        raise ValueError("Specify sensors.R_exts only; remove sensors.q_exts")
+    if rotation is None:
+        # Keep support for the standalone/ROS1 dataset YAMLs.
+        rotation = _quat_wxyz_to_rot(quaternion if quaternion is not None else [1.0, 0.0, 0.0, 0.0])
+    else:
+        rotation = np.asarray(rotation, dtype=float)
+        if rotation.shape != (9,):
+            raise ValueError("sensors.R_exts requires 9 row-major values")
+        rotation = rotation.reshape(3, 3)
+    if t.shape != (3,) or not np.isfinite(t).all() or not np.isfinite(rotation).all():
+        raise ValueError("sensors.t_exts requires 3 finite values; sensors.R_exts must be finite")
+    if (np.linalg.norm(rotation.T @ rotation - np.eye(3)) > 1e-5 or
+            abs(np.linalg.det(rotation) - 1.0) > 1e-5):
+        raise ValueError("sensors.R_exts must be a rotation matrix: R^T R = I, det(R) = +1")
     extrinsic = np.eye(4)
     extrinsic[:3, 3] = t
-    extrinsic[:3, :3] = _quat_wxyz_to_rot(q)
+    extrinsic[:3, :3] = rotation
 
     return {
         "config": config,

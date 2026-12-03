@@ -16,19 +16,8 @@ find_package(PCL REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 
-# LiDAR input type — selected at build time, no source edits:
-#   colcon build --packages-select se3_lio --cmake-args -DLIDAR_TYPE=ouster
-set(LIDAR_TYPE "velodyne" CACHE STRING "LiDAR input type: ouster | livox | velodyne")
-if(LIDAR_TYPE STREQUAL "livox")
-    add_compile_definitions(LIDAR_LIVOX)
-elseif(LIDAR_TYPE STREQUAL "ouster")
-    add_compile_definitions(LIDAR_OUSTER)
-elseif(LIDAR_TYPE STREQUAL "velodyne")
-    add_compile_definitions(LIDAR_VELODYNE)
-else()
-    message(FATAL_ERROR "Unknown LIDAR_TYPE '${LIDAR_TYPE}' (expected: ouster | livox | velodyne)")
-endif()
-message(STATUS "SE3-LIO LiDAR input type: ${LIDAR_TYPE}")
+# All readers are compiled together; YAML lidar_type selects the ROS message
+# type and converter at runtime (livox / velodyne / ouster).
 
 set(SE3_LIO_CPP_INSTALL_DIR ${PROJECT_SOURCE_DIR}/../cpp/se3_lio/install)
 set(SE3_LIO_CPP_DIR ${PROJECT_SOURCE_DIR}/../cpp/se3_lio)

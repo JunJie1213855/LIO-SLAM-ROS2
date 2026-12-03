@@ -1,5 +1,6 @@
 # Run colcon from the workspace root. colcon-defaults reads this file
 # automatically; no shell aliases or per-terminal environment scripts are used.
+# Package-specific OpenLMM plugin selection lives in colcon.meta.
 build:
   base-paths: &workspace_paths
     - src
