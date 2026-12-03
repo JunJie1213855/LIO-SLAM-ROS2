@@ -31,6 +31,80 @@ source install/setup.bash
 
 Build commands select only the two LAMM packages, leaving other workspace packages unaffected. For machines with limited RAM, set `MAKEFLAGS='-j1 -l1'` before building. Both package manifests declare their ROS and system dependencies for `rosdep`.
 
+## 合并配置文件与参数说明
+
+推荐配置是 [`btc_test-master/config/merge_outdoor.yaml`](btc_test-master/config/merge_outdoor.yaml)。
+它采用本工作区 ELite 实验的稠密室外起始参数，并在文件内分组注释。
+LAMM 使用 BTC / 三角形几何描述子，不通过这里切换 SC 或 SOLiD。
+
+这是 **OpenCV FileStorage YAML**，保留首行 `%YAML:1.0` 和矩阵标签。
+通过 `setting_path:=` 传入；现有 launch 没有 `config:=` 参数，也不能用
+`--params-file` 直接加载这个算法文件。数据目录、会话数量、坐标系、RViz
+以及回环接受门槛通过 launch 参数设置。
+
+复制一份配置到本次实验目录，然后合并、查看：
+
+```bash
+export WS=/absolute/path/to/LIO-SLAM-ROS2
+export DATASET=/absolute/path/to/prepared_lamm_sessions
+export RUN="$WS/maps/lamm_run"
+export LAMM_CONFIG="$RUN/merge_outdoor.yaml"
+export SESSION_COUNT=2
+export IS_BODY=true
+mkdir -p "$RUN"
+# 首次准备时复制；后续修改并复用 LAMM_CONFIG 即可。
+cp "$WS/src/Lifelong/LAMM/btc_test-master/config/merge_outdoor.yaml" "$LAMM_CONFIG"
+source /opt/ros/humble/setup.bash
+source "$WS/install/setup.bash"
+
+ros2 launch btc_loop rgb_multi_mapping.launch.py \
+  root_dir:="$DATASET" data_num:="$SESSION_COUNT" is_body:="$IS_BODY" \
+  setting_path:="$LAMM_CONFIG" icp_threshold:=0.3 rviz:=false
+
+ros2 launch btc_loop load_cloud.launch.py \
+  root_dir:="$DATASET" load_dir:="$DATASET" data_num:="$SESSION_COUNT" \
+  is_body:="$IS_BODY" is_rgb:=false setting_path:="$LAMM_CONFIG" \
+  display_voxel_size:=0.4 rviz:=true
+```
+
+`DATASET` 必须是下一节所述的 LAMM 输入结构；修改 `SESSION_COUNT` 可选择
+两段或更多会话。`IS_BODY=true` 适用于 ELite 这类局部扫描与对应位姿；
+已经变换到各会话地图坐标的扫描使用 `false`。合并和查看必须保持一致。
+
+`RUN` 在上例中只保存实验配置。当前算法把 `pose_correct/`、日志和查看器的
+`result.pcd` 写到 `DATASET`，不是写到 `RUN`；重跑同一输入目录会更新这些结果。
+外参默认为单位矩阵，前提是输入扫描与位姿已经使用一致的坐标约定。
+
+| YAML 参数 | 默认值 | 作用与调整方向 |
+| --- | --- | --- |
+| `ds_size` | `0.4` m | 扫描降采样；增大减少点数，过大会损失结构 |
+| `sub_frame_num` | `3` | 每个描述子关键帧累积的扫描数；稀疏扫描可适当增大 |
+| `useful_corner_num` | `150` | 每个关键帧的角点预算；增大会提高后续计算量 |
+| `voxel_size` / `voxel_init_num` | `1.0` m / `10` | 平面提取网格与点数门槛；与输入密度一起调整 |
+| `summary_min_thre` | `6` | 二进制角点提取门槛；降低通常增加特征，也可能增加噪声 |
+| `line_filter_enable` | `1` | 是否过滤线状特征；室内或稀疏点云可比较关闭后的效果 |
+| `descriptor_near_num` | `10` | 构造三角形的角点近邻数量，**不是搜索半径** |
+| `descriptor_min_len` / `descriptor_max_len` | `2` / `50` m | 三角形边长范围 |
+| `max_constrait_dis` | `2` m | 角点非极大值抑制半径；字段保留源码拼写 |
+| `candidate_num` | `50` | 候选检索预算；增大增加验证开销 |
+| `skip_near_num` | `0` | 描述子帧编号的近邻排除窗口；影响跨会话候选，不是秒数 |
+| `similarity_threshold` | `0.7` | 二进制相似度门槛；增大更严格 |
+| `rough_dis_threshold` | `0.01` | 三角形匹配的相对边长误差系数 |
+| `normal_threshold` / `dis_threshold` | `0.2` / `0.5` m | 几何验证的法向量差与距离门槛；法向量差不是度数 |
+| `proj_dis_min` / `proj_dis_max` | `0` / `5` m | 点到投影平面的距离范围，**不是 LiDAR 量程过滤** |
+| `T_lidar_to_vehicle` | 单位矩阵 | 点云坐标变换，须与位姿约定配套；合并和查看共用 |
+
+**`icp_threshold:=0.3` 是 launch 参数，值越大越严格。** 当前 LAMM 使用
+`best_icp_score > icp_threshold` 接受候选，这里的分数是几何匹配得分，
+不能照搬“ICP 残差越小越好”的调参方向。YAML 中同名字段只是旧读取接口
+的兼容项，不覆盖 launch 参数。`point_skip`、`std_add_skip_frame`、`is_kitti`
+和 `gt_file_style` 也保留为兼容字段，当前入口不会据此切换位姿文件格式。
+
+出现特征为零时先检查点云坐标、密度、平面与投影参数；有特征但没有候选时
+再检查描述子和检索门槛；存在误对齐时检查几何验证与回环一致性。不要只靠
+降低接受门槛增加回环数量。每次新实验检查 `pose_correct/debug.txt` 和
+`multi_graph.txt`，再观察公共结构是否重合。此配置不是对所有传感器的精度保证。
+
 ## Map merging
 
 Prepare numbered sessions, with scan numbering starting at **1**:

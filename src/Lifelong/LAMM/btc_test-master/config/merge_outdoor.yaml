@@ -1,0 +1,66 @@
+%YAML:1.0
+# LAMM 离线多会话合并：稠密室外 PCD 的起始配置。
+# 基于本工作区 ELite 实验使用的参数；不是所有传感器的通用最优值。
+# 这是 OpenCV FileStorage YAML，通过 setting_path:= 加载，不是 ROS 参数 YAML。
+
+# 一、输入扫描降采样与角点预算
+ds_size: 0.4                 # 扫描体素边长，米；增大可减少点数
+useful_corner_num: 150       # 每个累积关键帧最多保留的二进制角点数
+stop_skip_enable: 0          # 是否跳过静止片段
+
+# 二、平面与投影特征
+plane_detection_thre: 0.01   # 平面检测最小特征值阈值
+plane_merge_normal_thre: 0.1 # 相邻平面法向量差阈值，不是角度（度）
+plane_merge_dis_thre: 0.3    # 平面合并距离阈值，米
+voxel_size: 1.0             # 特征提取的空间体素边长，米
+voxel_init_num: 10          # 平面体素的点数门槛
+proj_plane_num: 1           # 用于提取投影描述子的平面数
+proj_image_resolution: 0.5  # 平面投影网格分辨率，米
+proj_image_high_inc: 0.1    # 投影高度分层间隔，米
+proj_dis_min: 0.0           # 点到投影平面的最小距离，米；不是 LiDAR 最小量程
+proj_dis_max: 5.0           # 点到投影平面的最大距离，米
+summary_min_thre: 6         # 二进制占据特征的提取门槛
+line_filter_enable: 1       # 过滤近似线状特征；稀疏/室内数据可实验性关闭
+touch_filter_enable: 0
+
+# 三、BTC / 三角形描述子
+descriptor_near_num: 10     # 构造三角形时查询的角点近邻数量，不是半径
+descriptor_min_len: 2.0     # 三角形最短允许边长，米
+descriptor_max_len: 50.0    # 三角形最长允许边长，米
+max_constrait_dis: 2.0      # 角点非极大值抑制半径，米；保留源码的字段拼写
+triangle_resolution: 0.2   # 三角形边长量化分辨率，米
+
+# 四、关键帧累积、候选检索和几何验证
+sub_frame_num: 3            # 每个描述子关键帧累积的输入扫描数
+skip_near_num: 0            # 描述子帧编号的近邻排除窗口；跨会话起始配置为 0
+candidate_num: 50           # 检索候选预算
+similarity_threshold: 0.7   # 二进制相似度门槛；增大更严格
+rough_dis_threshold: 0.01   # 三角形匹配的相对边长误差系数
+normal_threshold: 0.2       # 几何验证的法向量差阈值
+dis_threshold: 0.5          # 几何验证的距离阈值，米
+
+# 五、外参：输入坐标与位姿坐标一致时使用单位矩阵
+T_lidar_to_vehicle: !!opencv-matrix
+  rows: 4
+  cols: 4
+  dt: d
+  data: [1., 0., 0., 0.,
+         0., 1., 0., 0.,
+         0., 0., 1., 0.,
+         0., 0., 0., 1.]
+T_lidar_to_camera: !!opencv-matrix
+  rows: 4
+  cols: 4
+  dt: d
+  data: [1., 0., 0., 0.,
+         0., 1., 0., 0.,
+         0., 0., 1., 0.,
+         0., 0., 0., 1.]
+
+# 六、旧读取接口的兼容字段，当前合并流程不据此切换位姿文件格式
+point_skip: 1
+std_add_skip_frame: 1
+is_kitti: 1
+gt_file_style: 1
+# 当前回环接受门槛来自 launch 参数 icp_threshold:=0.3；此兼容字段不覆盖它。
+icp_threshold: 0.3
