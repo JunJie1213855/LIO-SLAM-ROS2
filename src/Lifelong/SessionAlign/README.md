@@ -47,3 +47,12 @@ ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 地图更新的 `alignment` 指向对齐清单，BA 的 `update` 指向地图更新产出的清单。任务 YAML 用于传入参数，结果目录中的同名清单用于阶段交接。 [地图更新模板](config/update.yaml) · [BA 模板](config/ba.yaml)
 
 默认开启 RViz。结果显示后可关闭 RViz 结束 launch。关闭 RViz 时若仍在计算，任务会继续到完成。三个入口均接受 `rviz:=false`。BALM2 任务可设置 `visualization: live` 查看迭代，HBA 使用 `after`。 [完整串联示例](../../../docs/quickstart.md#用-removert-更新地图再运行-ba)
+
+## 查看已有 Session 或对齐结果
+
+下面两个命令任选其一。单段查看使用 Session 的 `Scans/` 和 `optimized_poses.txt`，叠加查看使用 `alignment.yaml` 中记录的对齐位姿。
+
+```bash
+ros2 launch session_align view.launch.py session:="$SESSIONS/session-1"
+ros2 launch session_align view.launch.py alignment:="$RUN/aligned/alignment.yaml"
+```

@@ -76,7 +76,7 @@ cover our datasets — for your own rig, write just the extrinsic and pass the
 topics on the CLI:
 
 ```bash
-# my_rig.yaml -> sensors: { t_exts: [x,y,z], q_exts: [w,x,y,z] }
+# my_rig.yaml -> sensors: {t_exts: [x,y,z], R_exts: [r11,r12,r13,r21,r22,r23,r31,r32,r33]}
 se3_lio_pipeline my.bag --config my_rig.yaml \
     --imu-topic /my/imu --lidar-topic /my/points
 ```

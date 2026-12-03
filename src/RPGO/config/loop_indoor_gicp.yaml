@@ -13,8 +13,8 @@ loop_backend_node:
 
     # gicp 质量
     quality_max_inlier_mse_m2: 0.10            # 内点阈值
-    quality_max_refinement_rotation_deg: 180.0 # 细化后的旋转角度阈值
-    quality_max_refinement_translation_m: 5.0  # 细化后的平移距离阈值
+    quality_max_refinement_rotation_deg: 90.0 # 细化后的旋转角度阈值
+    quality_max_refinement_translation_m: 3.0  # 细化后的平移距离阈值
     quality_min_current_frame_overlap: 0.90    # 重叠百分比阈值
     quality_min_information_ratio: 1.0e-05
     quality_min_inlier_count: 100

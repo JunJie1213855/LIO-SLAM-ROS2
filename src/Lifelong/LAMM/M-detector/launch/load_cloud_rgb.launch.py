@@ -1,0 +1,48 @@
+from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import yaml
+
+
+def generate_launch_description():
+    share = Path(get_package_share_directory("m_detector"))
+    def start(context):
+        def arg(name):
+            return LaunchConfiguration(name).perform(context)
+        def directory(name):
+            return str(Path(arg(name)).expanduser().resolve()) + "/"
+        parameters = {}
+        with open(arg("params_file"), encoding="utf-8") as stream:
+            config = yaml.safe_load(stream)
+        def flatten(values, prefix=""):
+            for name, value in values.items():
+                key = prefix + name
+                if isinstance(value, dict):
+                    yield from flatten(value, key + ".")
+                elif value is not None:
+                    yield key, value
+        parameters.update(dict(flatten(config)))
+        data = Path(directory("load_dir"))
+        parameters.update({
+            "load_dir": str(data) + "/", "dir_back": str(data / "once_saved") + "/",
+            "dyn_obj.save_file": str(data / "once_saved") + "/",
+            "steady_save": str(data / "twice_saved") + "/", "data_num": 1, "m_num": 2,
+            "setting_path": arg("setting_path"), "is_rgb": arg("is_rgb").lower() == "true",
+        })
+        return [Node(package="m_detector", executable="load_cloud_rgb", name="load_cloud_rgb",
+                     output="screen", parameters=[parameters]),
+                Node(package="rviz2", executable="rviz2", name="rviz2",
+                     arguments=["-d", str(share / "rviz_cfg" / "ros2.rviz")],
+                     condition=IfCondition(LaunchConfiguration("rviz")))]
+    return LaunchDescription([
+        DeclareLaunchArgument("rviz", default_value="true"),
+        DeclareLaunchArgument("setting_path", default_value=str(share / "config" / "config_multi_mapping.yaml")),
+        DeclareLaunchArgument("load_dir"),
+        DeclareLaunchArgument("is_rgb", default_value='false'),
+        DeclareLaunchArgument("params_file", default_value=str(share / "config" / "load_config_avia.yaml")),
+        OpaqueFunction(function=start),
+    ])

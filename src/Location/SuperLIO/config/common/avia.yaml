@@ -15,7 +15,6 @@
     lio.sensor.maxrange: 60.0
     lio.sensor.filter_rate: 3
     lio.sensor.enable_downsample: true
-    lio.downsample.mode: fixed  # fixed / adaptive (GenZ-LIO)
     lio.sensor.voxel_fliter_size: 0.5
     lio.sensor.gravity_norm: 9.7946
     lio.sensor.imu_type: 1
@@ -23,11 +22,33 @@
     lio.sensor.imu_ng: 0.1
     lio.sensor.imu_nba: 0.0001
     lio.sensor.imu_nbg: 0.0001
+    
+    # down sample
+    lio.downsample.mode: adaptive  # fixed / adaptive (GenZ-LIO)
+    lio.downsample.adaptive.window_size: 5
+    lio.downsample.adaptive.scale_threshold_m: 30.0
+    lio.downsample.adaptive.setpoint_exponent: 2
+    lio.downsample.adaptive.min_points: 1000
+    lio.downsample.adaptive.max_points: 4000
+    lio.downsample.adaptive.min_leaf_size_m: 0.02
+    lio.downsample.adaptive.max_leaf_size_m: 0.3
+    lio.downsample.adaptive.error_sensitivity: 0.1
+    lio.downsample.adaptive.error_rate_sensitivity: 0.2
+    lio.downsample.adaptive.p_gain_min: 5.0e-06
+    lio.downsample.adaptive.p_gain_max: 5.0e-05
+    lio.downsample.adaptive.d_gain_min: 5.0e-08
+    lio.downsample.adaptive.d_gain_max: 5.0e-07
 
-    lio.extrinsic.lidar_imu: [0.04165, 0.02326, -0.0284, 
+    # for multi-level dataset
+    lio.extrinsic.lidar_imu: [-0.5165, 0.02326, -0.0284, 
                               1.0, 0.0, 0.0, 
                               0.0, 1.0, 0.0, 
                               0.0, 0.0, 1.0]
+
+    # lio.extrinsic.lidar_imu: [0.04165, 0.02326, -0.0284, 
+    #                           1.0, 0.0, 0.0, 
+    #                           0.0, 1.0, 0.0, 
+    #                           0.0, 0.0, 1.0]
     lio.extrinsic.odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
     lio.hash_map.hash_capacity: 2000000
@@ -44,7 +65,7 @@
     lio.output.ml_map: false
     lio.output.planner: false
     lio.output.map: true
-    lio.output.dense: true
+    lio.output.dense: false
     lio.output.pub_step: 1
 
     lio.eva.timer: true

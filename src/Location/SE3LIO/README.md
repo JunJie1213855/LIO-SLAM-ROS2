@@ -81,7 +81,7 @@ The launch opens RViz automatically — it needs a display: launch via
 
 ## ROS 2 构建与通用运行
 
-先将 `LIVOX_INSTALL` 设为本机 Livox 驱动的 install 目录。工作区默认构建 Velodyne 版本。切换 `LIDAR_TYPE` 时可用 `velodyne`、`ouster` 或 `livox`，并保留 `colcon_defaults.yaml` 中的共享构建参数。已有其他雷达类型的构建缓存时重新配置。
+先将 `LIVOX_INSTALL` 设为本机 Livox 驱动的 install 目录。ROS 2 同时构建三种雷达读取器，通过 YAML 中的 `lidar_type: livox / velodyne / ouster` 在运行时选择。切换数据集时修改配置即可，无需按雷达类型重新编译。
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
@@ -92,12 +92,45 @@ colcon build --executor sequential --packages-select se3_lio
 source "$WS_DIR/install/setup.bash"
 ```
 
-单独运行前端时，按雷达、IMU 话题与外参选择 `config`。Unitree L1 和 UrbanNav 都使用 `LIDAR_TYPE=velodyne` 构建。Unitree L1 读取点云里的逐点时间，UrbanNav 示例根据 Velodyne 方位角估计逐点时间。 [Unitree L1 配置](ros/ros2/config/unitree_l1.yaml) · [UrbanNav 配置](ros/ros2/config/urbannav.yaml)
+单独运行前端时，按雷达、IMU 话题与外参选择 `config`。Unitree L1 和 UrbanNav 使用 `lidar_type: velodyne`，Avia 使用 `lidar_type: livox`。Unitree L1 读取点云里的逐点时间，UrbanNav 示例根据 Velodyne 方位角估计逐点时间。 [Unitree L1 配置](ros/ros2/config/unitree_l1.yaml) · [UrbanNav 配置](ros/ros2/config/urbannav.yaml) · [Avia 配置](ros/ros2/config/avia.yaml)
+
+`lidar_type: livox` 订阅 `livox_ros_driver2/msg/CustomMsg`；`velodyne` 和 `ouster` 订阅
+`sensor_msgs/msg/PointCloud2`，分别采用对应的逐点时间读取方式。节点启动日志会显示实际的类型和话题。
+话题名称相同但消息类型不同也无法连接，表现为只有 IMU 输入、没有里程计/点云，RViz 为空。
+
+LTAOM Multilevel 的 Avia 示例（两个终端均先加载本工作区）：
+
+```bash
+ros2 launch se3_lio run.launch.py \
+  config:="$WS_DIR/src/Location/SE3LIO/ros/ros2/config/avia.yaml" \
+  rviz:=true use_sim_time:=true
+# 另一个终端
+ros2 bag play /home/ros/dataset/LTAOM/Multilevel --clock --rate 0.5
+```
+
+Avia 联用 RPGO 时，前端配置使用 `world → base_link`，后端发布 `map → world`。
+在播放 bag 前，另一个终端启动室内回环；此时前端的 `rviz` 设为 `false`，使用后端的联合视图：
+
+```bash
+ros2 launch rpgo rpgo.launch.py \
+  adapter_config:="$WS_DIR/src/RPGO/config/se3_lio_avia.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/loop_indoor_gicp.yaml" \
+  descriptor:=sc enable_loop_closing:=true use_sim_time:=true \
+  rviz:=true rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/se3_lio.rviz" \
+  save_map_path:="$WS_DIR/maps/se3_avia_rpgo_$(date +%Y%m%d_%H%M%S)/optimized_map.pcd" \
+  save_map_on_shutdown:=true
+```
+
+该入口直接加载现有 `loop_indoor_gicp.yaml`：CPU GICP、4 线程、0.3 m 配准降采样；
+地点检索使用 Scan Context，位姿图采用默认 Kimera PCM3D + LM。`se3_lio_avia.yaml`
+与 Avia 外参一致，输入点云已在 body 系，接入时不会重复应用外参。
 
 ```bash
 LIO_CONFIG="/path/to/se3_lio.yaml"
 ros2 launch se3_lio run.launch.py config:="$LIO_CONFIG" use_sim_time:=true rviz:=true
 ```
+
+单独启动 SE(3)-LIO 时，RViz 的 Fixed Frame 随配置中的 `odom_frame_id` 设置。UrbanNav、Unitree L1 和 Avia 都使用 `world`。通过 RPGO 打开联合视图时，RViz 使用 `map`，由 RPGO 发布 `map → world`。
 
 使用另一个已加载同一工作区的终端回放。
 
@@ -173,19 +206,34 @@ ______________________________________________________________________
 
 ## :gear: Configuration
 
-The same parameter groups apply to both ROS1 and ROS2 (in their respective
-`config/` yaml):
+The parameter groups below apply to the ROS2 `config/` YAMLs.
 
 | Group | Key | Meaning |
 |-------|-----|---------|
 | topics | `imu_topic`, `lidar_topic` | input topic names |
+| input | `lidar_type` | ROS 2 runtime reader: `livox`, `velodyne` (default), or `ouster` |
 | `sensors/imu` | `acc_cov`, `gyr_cov`, `b_acc_cov`, `b_gyr_cov` | IMU noise / bias covariances |
 | `sensors/lidar` | `min_range`, `range_cov`, `angle_cov` | LiDAR range gate and measurement noise |
 | `sensors/lidar` | `point_filter_num` | keep every Nth raw point (1 = keep all) |
-| `sensors` | `t_exts`, `q_exts` | LiDAR→IMU extrinsic (translation, quaternion `w,x,y,z`) |
+| `sensors` | `t_exts`, `R_exts` | LiDAR→IMU extrinsic: 3 translation values (m) and 9 rotation values in row-major order |
 | `downsample` | `resolution` | input downsample voxel size (m) |
 | | `max_iter` | max iterations per update |
 | `voxel_map` | `resolution`, `max_layer`, `layer_size`, `max_point_size`, `plane_threshold` | voxel map structure and plane fitting |
+
+ROS 2 外参采用平移向量和旋转矩阵，满足 `p_imu = R_exts * p_lidar + t_exts`：
+
+```yaml
+sensors:
+  t_exts: [-0.5165, 0.02326, -0.0284]
+  R_exts: [1.0, 0.0, 0.0,
+           0.0, 1.0, 0.0,
+           0.0, 0.0, 1.0]
+```
+
+`R_exts` 按行展开为 `[r11,r12,r13,r21,r22,r23,r31,r32,r33]`，需要满足
+`R^T R = I`、`det(R) = +1`（校验容差 `1e-5`）。节点会拒绝长度错误、非有限值、
+非法旋转和旧 `sensors.q_exts` 配置，避免使用错误外参启动。现有 ROS 2 配置已等价转换；
+ROS 1/独立 Python 数据集 YAML 仍可用 `q_exts: [w,x,y,z]`，Python 加载器兼容这两种格式。
 
 ______________________________________________________________________
 

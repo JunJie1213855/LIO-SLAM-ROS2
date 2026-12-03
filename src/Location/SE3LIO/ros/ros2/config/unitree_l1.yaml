@@ -1,9 +1,10 @@
 # Unitree L1 PointCloud2 uses float32 per-point time offsets in seconds.
-# Use the timed PointCloud2 reader in the LIDAR_TYPE=velodyne build.
+# Use the timed PointCloud2 reader with lidar_type: velodyne.
 /**:
   ros__parameters:
     imu_topic: /unilidar/imu
     lidar_topic: /unilidar/cloud
+    lidar_type: velodyne
     odom_frame_id: world
     body_frame_id: base_link
 
@@ -19,8 +20,12 @@
         angle_cov: 0.15
         point_filter_num: 1
       # LiDAR pose in the IMU frame. Same L1 calibration as SuperLIO.
+      # T_imu_lidar: p_imu = R_exts * p_lidar + t_exts (meters).
       t_exts: [0.007698, 0.014655, -0.00667]
-      q_exts: [1.0, 0.0, 0.0, 0.0]
+      # Rotation matrix in row-major order.
+      R_exts: [1.0, 0.0, 0.0,
+               0.0, 1.0, 0.0,
+               0.0, 0.0, 1.0]
 
     downsample:
       resolution: 0.3

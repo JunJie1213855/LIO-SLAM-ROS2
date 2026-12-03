@@ -2,6 +2,7 @@
   ros__parameters:
     imu_topic: "/livox/imu"
     lidar_topic: "/livox/lidar"
+    lidar_type: livox
 
     sensors:
       imu:
@@ -18,9 +19,12 @@
         # outruns the pipeline -- a 128-beam scanner is ~4x the points of a 32-beam one.
         point_filter_num: 1
 
-      # LiDAR->IMU extrinsic — set for your sensor rig. [quat : w, x, y, z]
+      # T_imu_lidar: p_imu = R_exts * p_lidar + t_exts (meters).
       t_exts: [0.0, 0.0, 0.0]
-      q_exts: [1.0, 0.0, 0.0, 0.0]
+      # Rotation matrix in row-major order.
+      R_exts: [1.0, 0.0, 0.0,
+               0.0, 1.0, 0.0,
+               0.0, 0.0, 1.0]
 
     downsample:
       resolution: 0.5

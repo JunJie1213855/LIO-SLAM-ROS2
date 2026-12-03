@@ -5,6 +5,7 @@
   ros__parameters:
     imu_topic: /imu/data
     lidar_topic: /velodyne_points
+    lidar_type: velodyne
     # Must match RPGO's adapter (config/se3_lio.yaml): odom frame "world",
     # body frame "base_link". The node defaults are map/base_link, which makes
     # RPGO reject every odometry message ("odometry frame IDs differ").
@@ -23,15 +24,12 @@
         point_filter_num: 2
         scan_period: 0.1
         stamp_at_end: false
-      t_exts:
-      - -0.03598
-      - 0.017385
-      - -0.033028
-      q_exts:
-      - 0.9999894302691726
-      - 0.0006589994637763325
-      - -0.0018550021060477445
-      - 0.004155001423458093
+      # T_imu_lidar: p_imu = R_exts * p_lidar + t_exts (meters).
+      t_exts: [-0.03598, 0.017385, -0.033028]
+      # Rotation matrix in row-major order.
+      R_exts: [0.9999585898607153, -0.008312359903209299, -0.003704488710929501,
+               0.00830747012163654, 0.9999646033657557, -0.0013334000694410623,
+               0.0037154412857696964, 0.0013025699238764777, 0.9999922493737866]
     downsample:
       resolution: 0.5
     max_iter: 4

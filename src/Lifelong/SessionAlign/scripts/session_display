@@ -35,11 +35,13 @@ def poses(path):
 
 
 class Display(Node):
-    def __init__(self, stage, config, directory):
+    def __init__(self, stage, config, directory, session=None, alignment_file=None):
         super().__init__(f'{stage}_display')
         self.stage = stage
-        self.output = stage_config(stage, config).output
+        self.output = stage_config(stage, config).output if config else None
         self.directory = directory
+        self.session = session
+        self.alignment_file = alignment_file
         self.qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.cloud_publishers = {}
         self.paths = self.create_publisher(MarkerArray, f'/offline/{stage}/paths', self.qos)
@@ -75,18 +77,27 @@ class Display(Node):
         self.paths.publish(MarkerArray(markers=markers))
 
     def alignment(self):
-        data = yaml.safe_load((self.output / 'alignment.yaml').read_text())
+        if self.session is not None:
+            name = self.session.name
+            data = {'reference_session': name, 'sessions': {
+                name: {'aligned': True, 'session_dir': self.session, 'poses': 'optimized_poses.txt'},
+            }}
+            poses_dir = self.session
+        else:
+            alignment_file = self.alignment_file or self.output / 'alignment.yaml'
+            data = yaml.safe_load(alignment_file.read_text())
+            poses_dir = alignment_file.parent
         groups = {}
         tracks = []
         for name, entry in data['sessions'].items():
             if not entry['aligned']:
                 continue
-            matrices = poses(self.output / entry['poses'])
+            matrices = poses(poses_dir / entry['poses'])
             role = 'reference' if name == data['reference_session'] else 'queries'
             merged = o3d.geometry.PointCloud()
             files = sorted((Path(entry['session_dir']) / 'Scans').glob('*.pcd'), key=lambda p: int(p.stem))
-            if len(files) != len(matrices):
-                raise ValueError(f'{name}: scan and pose counts differ')
+            if [int(file.stem) for file in files] != list(range(len(matrices))):
+                raise ValueError(f'{name}: expected one numbered scan per pose, starting at zero')
             for i, (file, matrix) in enumerate(zip(files, matrices)):
                 transform = np.eye(4)
                 transform[:3] = matrix
@@ -150,7 +161,7 @@ class Display(Node):
         self.stamp = stamp
 
     def refresh(self):
-        if (self.directory / 'complete').exists():
+        if self.directory is None or (self.directory / 'complete').exists():
             self.timer.cancel()
             {'align': self.alignment, 'update': self.update_maps, 'ba': self.ba_result}[self.stage]()
             self.get_logger().info('Result published in map frame. Close RViz to exit.')
@@ -161,11 +172,19 @@ class Display(Node):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('stage', choices=('align', 'update', 'ba'))
-    parser.add_argument('config')
-    parser.add_argument('directory', type=Path)
+    parser.add_argument('config', nargs='?')
+    parser.add_argument('directory', type=Path, nargs='?')
+    preview = parser.add_mutually_exclusive_group()
+    preview.add_argument('--session', type=Path)
+    preview.add_argument('--alignment', type=Path)
     args = parser.parse_args()
+    if args.session or args.alignment:
+        if args.stage != 'align' or args.config or args.directory:
+            parser.error('Saved-result viewing requires the align stage without a task config')
+    elif not args.config or not args.directory:
+        parser.error('A task config and completion directory are required')
     rclpy.init(args=[])
-    node = Display(args.stage, args.config, args.directory)
+    node = Display(args.stage, args.config, args.directory, args.session, args.alignment)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
