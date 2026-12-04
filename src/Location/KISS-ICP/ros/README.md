@@ -90,3 +90,47 @@ the latest stable release for you.
 I believe you could use the python API instead, to avoid converting all the data to a format that is
 not the original one. If you still insist in doing it, I've created a separate repository for this,
 just clone and build [this package](https://github.com/nachovizzo/kiss_icp_kitti)
+
+<a id="parameters"></a>
+## 本工作区 ROS 2 执行与参数
+
+KISS-ICP 是纯 LiDAR 里程计，不订阅 IMU，也不执行 RPGO 闭环。工作区根目录中执行：
+
+```bash
+source install/setup.bash
+ros2 launch kiss_icp odometry.launch.py \
+  topic:=/velodyne_points base_frame:=velodyne invert_odom_tf:=false \
+  use_sim_time:=true visualize:=true
+# 另一个已加载环境的终端
+ros2 bag play /absolute/path/to/rosbag2 --clock --topics /velodyne_points
+```
+
+| Launch 配置项 | 默认值 | 含义 |
+| --- | --- | --- |
+| `topic` | 必填 | PointCloud2 输入话题 |
+| `config_file` | 包内 `config/config.yaml` | 算法 ROS 参数 YAML |
+| `use_sim_time` | `true` | 使用 `/clock`，实机设 `false` |
+| `visualize` | `true` | 启动 RViz，同时控制调试点云发布 |
+| `bagfile` | 空 | 非空时由 launch 播放该 bag；此时不要再手动重复播放 |
+| `base_frame` | 空 | 机体系；非空时需要与点云系之间的有效外参 TF |
+| `lidar_odom_frame` | `odom_lidar` | 连续里程计坐标系 |
+| `publish_odom_tf` | `true` | 是否发布里程计 TF |
+| `invert_odom_tf` | `true` | 是否反向发布 TF；上例用 `false` 发布正向里程计链 |
+| `position_covariance` / `orientation_covariance` | `0.1` / `0.1` | 发布里程计的协方差设置 |
+
+该 launch 使用 `LaunchConfiguration` 读取参数；同名 ROS 参数写在 `config_file` 中时，
+YAML 后加载，会覆盖 launch 传给节点的同名值。
+
+| YAML 参数 | 模板值 | 含义 |
+| --- | --- | --- |
+| `data.deskew` | `true` | 使用点时间执行运动补偿 |
+| `data.min_range` / `data.max_range` | `0` / `100` | 有效量程，米 |
+| `mapping.voxel_size` | 未显式设置 | ICP 局部地图体素尺寸，缺省按最大量程推导 |
+| `mapping.max_points_per_voxel` | `20` | 每体素点数预算 |
+| `adaptive_threshold.initial_threshold` / `adaptive_threshold.min_motion_th` | `2.0` / `0.1` | 自适应配准门槛初值与最小运动阈值 |
+| `registration.max_num_iterations` / `registration.convergence_criterion` | `500` / `0.0001` | 配准迭代上限及停止阈值 |
+| `registration.max_num_threads` | `0` | 配准线程数，`0` 自动 |
+| `global_map.enabled` / `global_map.voxel_size` / `global_map.publish_period` | `true` / `0.5` / `1.0` | 里程计累积显示地图开关、体素尺寸（米）、发布周期（墙钟秒） |
+
+`kiss/global_map` 是里程计累积地图，没有回环校正。完整 PCD 的查看方式见
+[可视化指南](../../../../docs/6.visualization.md)。

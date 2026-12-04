@@ -1,10 +1,15 @@
 # 工具说明
 
-本目录提供依赖编译、SuperLIO 观测数量实时可视化、SOLiD 到 BA 的输入转换，以及外部 LIO 与 GLIM dump 之间的格式转换。完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
+本目录保存依赖构建、数据发布和转换、HBA 输入导出及地图查看工具。
+已保存的大地图默认使用 Open3D 的 `view_global_map.py`。
+完整建图、会话录制和优化启动命令见 [Quickstart](../docs/quickstart.md)。
 
-标准离线流程通过 `ros2 launch session_align` 启动对齐、Removert 和 BA。`session_map.py` 和下表中的离线查看器是兼容工具。`solid2ba.py` 可转换旧版 SOLiD 对齐的 TUM 轨迹。 [Quickstart 四阶段流程](../docs/quickstart.md#二unitree-四阶段流程)
+标准离线流程通过 `ros2 launch session_align` 启动对齐、Removert 和 BA。
+`solid2ba.py` 可转换旧版 SOLiD 对齐的 TUM 轨迹。
+回归测试统一放在 [tests/](../tests/README.md)，测试报告与截图放在 `test_results/`。
+已由 SessionAlign 替代的旧 `session_map.py` 命令入口及其专用查看器已移除。
 
-GLIM 已移至 `src/Lifelong/glim`，但 `lio2glim.py` 的源码定位仍使用旧 `src/glim`，相关转换示例需先适配此定位逻辑后再执行。
+工作区已不包含 GLIM 源码；保留 `glim2lio.py` 用于独立导出已有的 GLIM dump。
 
 以下命令均在工作区根目录执行：
 
@@ -19,16 +24,42 @@ cd "$WS_DIR"
 | --- | --- | --- |
 | [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 参考地图重定位使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
+| [nclt_se3_publisher.py](nclt_se3_publisher.py) | 直接发布 NCLT 原始包及 MS25 IMU，供 SE(3)-LIO 使用 | `velodyne_hits.bin` + `ms25.csv` → `/nclt/velodyne_points`、`/nclt/imu`、`/clock` |
+| [view_global_map.py](view_global_map.py) | 在 Open3D 全量查看已保存地图，自动居中并按强度着色 | 全局 PCD → 黑色背景、默认不降采样；可选 RViz |
+| [session_hba.py](session_hba.py) | 将单个 RPGO Session 准备为 HBA 输入，并重建优化后的地图 | `Scans/` + `optimized_poses.txt` → HBA 工作副本 → 全局 PCD |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
 | [view_ltmapper.py](view_ltmapper.py) | 离线查看统一对齐或旧 LT-SLAM 结果 | 对齐清单或 LT-SLAM YAML、原扫描 → 点云与轨迹窗口 |
-| [view_removert.py](view_removert.py) | 查看 HD、LD、四种变化分类和更新地图 | Removert 输出目录或 `update.yaml` → Open3D 图层窗口 |
-| [view_ba.py](view_ba.py) | 切换对比 BA 前后的地图和轨迹 | BA 输出目录或 `ba.yaml` → Open3D 对比窗口 |
-| [session_map.py](session_map.py) | 用 Removert 更新地图并用 HBA/BALM2 优化 | 对齐清单 → 更新地图、稳定观测、BA 位姿和最终 PCD |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
-| [lio2glim.py](lio2glim.py) | 将外部 LIO 结果组织为 GLIM 子地图 | 世界系 PCD 序列 + TUM 位姿 → GLIM dump |
-| [glim_graph_writer.cpp](glim_graph_writer.cpp) | 生成 GLIM 二进制位姿图的 C++ 源码 | 子图位姿 → `graph.bin`、`values.bin` |
-| [glim_graph_writer](glim_graph_writer) | 上述源码的可执行程序，由 `lio2glim.py` 调用 | 同上，通常无需手动运行 |
 | [glim2lio.py](glim2lio.py) | 导出 GLIM dump 中的地图和轨迹 | GLIM dump → 世界系 PCD、TUM 位姿及可选全局地图 |
+
+## view_global_map.py：查看整体点云地图
+
+完整命令、NCLT/HBA 地图示例、快捷键及在线 RViz/TF 说明见 [可视化指南](../docs/6.visualization.md)。
+
+```bash
+python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd
+```
+
+默认直接加载原 PCD 的全部有限坐标点，不降采样、不限制点数，保留 `intensity`。
+使用 Open3D 独立窗口，黑色背景并自动将整张地图放入视野。
+地图一次加载后直接渲染，不需要启动 ROS 或点云发布器。
+`--voxel-size`、`--max-points` 默认均为 0，直接读取原始 PCD，不使用已有预览缓存。
+
+鼠标左键拖动旋转、滚轮缩放、Ctrl + 拖动平移；`R` 恢复全图视角、`T` 俯视，
+`I` 按强度着色、`H` 按高度着色、`Q` 关闭。强度色标由低到高为蓝、青、绿、黄、红，
+默认按 2%–98% 分位数拉伸，抑制离群值；原始点强度不变。
+不包含强度的 PCD 使用 `--color-by height`。
+
+需要采样预览时显式指定 `--voxel-size 1 --max-points 500000`；
+此时预览缓存在原地图旁的 `view_cache/`，原始 PCD 不变。
+`--check-only` 只检查加载和着色，`--screenshot /tmp/map.png` 渲染一张图片后退出。
+Open3D 需要 Python `open3d`、NumPy、PyYAML 及支持 OpenGL 的桌面环境。
+
+原 RViz 入口保留为 `--viewer rviz`，该模式需要先加载工作区环境，帧率限制为 5 FPS；
+关闭窗口会同时停止对应的 PCD 发布器。
+
+前端的 100 秒累积视图仅是局部预览；
+本工具读取保存的全局地图，不受该时间窗口及 RPGO 在线地图显示帧数上限影响。
 
 ## plot_observation_count.py：实时观测数量
 
@@ -160,52 +191,7 @@ lio_export/
 └── export_manifest.json
 ```
 
-`poses.txt` 为 TUM 格式：`timestamp tx ty tz qx qy qz qw`。这是 SuperLIO + RPGO 的结果导出工具，输入不是原始传感器 bag，也不是 SOLiD session。其世界系点云适合下述 GLIM 转换，不能替代 `solid2ba.py` 所需的局部点云。
-
-## lio2glim.py：PCD + TUM → GLIM dump
-
-依赖 NumPy、Open3D；生成二进制位姿图还需 g++、GTSAM、gtsam_points 和 Boost.Serialization，以及工作区中的 GLIM 源码。
-
-```bash
-python3 tools/lio2glim.py \
-  --poses /path/to/lio_export/poses.txt \
-  --clouds /path/to/lio_export/clouds \
-  --out /path/to/glim_dump \
-  --frames-per-submap 10 \
-  --voxel-size 0.2
-```
-
-输入点云必须已经在世界坐标系下，按文件名排序后与 TUM 位姿逐行对应。脚本将连续帧分组，以每组中间帧作为子图原点，转成子图局部点云，合并、降采样并估计协方差。
-
-| 参数 | 说明 |
-| --- | --- |
-| `--poses`、`--clouds`、`--out` | 位姿文件、PCD 目录或 glob、输出 dump 目录，均必填 |
-| `--frames-per-submap` | 每个子图的帧数，默认 `50` |
-| `--voxel-size` | 子图降采样体素边长，默认 `0.5` 米；`0` 关闭 |
-| `--knn` | 协方差估计邻居数，默认 `10` |
-| `--config` | 指定 GLIM 配置目录；默认自动从工作区查找 |
-| `--no-config` | 不复制配置目录 |
-| `--no-graph` | 不生成二进制位姿图，仅调试使用，正常加载会失败 |
-
-输出包含编号子图目录、`graph.bin`、`values.bin` 及配置，可交给 GLIM Offline Viewer。此工具只转换数据、构建初始图；地图合并和优化在 Viewer 中执行，转换不会补做原生 GLIM 的子图内 BA。请使用新的输出目录。
-
-## glim_graph_writer.cpp / glim_graph_writer：生成二进制位姿图
-
-`glim_graph_writer.cpp` 是源代码，`glim_graph_writer` 是编译后的可执行程序。`lio2glim.py` 会在程序缺失或相关源码更新后按需编译，并自动调用它。
-
-通常无需手动执行。排查格式问题时可使用：
-
-```bash
-tools/glim_graph_writer /path/to/glim_dump /path/to/submap_poses.txt
-```
-
-这里的 `submap_poses.txt` **不是带时间戳的 TUM 文件**，而是每个子图一行：
-
-```text
-x y z qx qy qz qw
-```
-
-程序创建子图位姿、首节点锚定约束和相邻子图约束，写入 `graph.bin`、`values.bin`。它不会执行配准或优化。可执行文件可由 `lio2glim.py` 重新编译，需保留源码及编译依赖。
+`poses.txt` 为 TUM 格式：`timestamp tx ty tz qx qy qz qw`。这是 SuperLIO + RPGO 的结果导出工具，输入不是原始传感器 bag，也不是 SOLiD session。其世界系点云不能替代 `solid2ba.py` 所需的局部点云。
 
 ## glim2lio.py：GLIM dump → 地图和轨迹
 
@@ -238,17 +224,12 @@ python3 tools/glim2lio.py \
 
 GLIM 子图内的点云已经合并、降采样，此工具无法恢复原始逐帧扫描。
 
-## 两条数据处理路线
+## 数据处理入口
 
-```text
-SOLiD session 局部点云 + 对齐后的 TUM
-  → solid2ba.py → HBA / BALM2 输入 → 用户启动 BA
-
-SuperLIO + RPGO 结果 bag
-  → export_superlio.py → 世界系 PCD + TUM
-  → lio2glim.py（自动调用 glim_graph_writer）→ GLIM dump
-  → GLIM Offline Viewer 合并、优化
-  → glim2lio.py → 导出地图和轨迹
-```
+- NCLT 原始数据：`nclt_se3_publisher.py` → SE(3)-LIO + RPGO → Session 与全局地图。
+- 单个 RPGO Session：`session_hba.py` → HBA → 保留强度的优化地图。
+- 多会话对齐、Removert 更新及 BA：使用 `ros2 launch session_align` 的阶段入口。
+- 已保存的大地图：`view_global_map.py` → Open3D 全量显示。
+- 旧 SuperLIO 结果 bag 或已有 GLIM dump：分别通过 `export_superlio.py`、`glim2lio.py` 导出。
 
 各 Python 工具均可通过 `python3 tools/<文件名>.py --help` 查看参数。

@@ -1,6 +1,7 @@
 loop_backend_node:
   ros__parameters:
-    descriptor: sc
+    # 描述子选项放在 config/descriptor/*.yaml，通过 descriptor_config:= 加载。
+    # 未提供该参数时，仍使用节点默认的 SC 及原有几何设置。
     enable_loop_closing: true
     session_dir: ""
     graph_solver: "kimera_pcm"  # PCM3D + LM; isam2 restores the legacy Huber backend
@@ -12,8 +13,6 @@ loop_backend_node:
     # Pose graph, corrected map, and repeated-loop suppression.
     loop_min_interval: 20
     loop_candidate_radius_m: 15.0  # maximum raw-odometry distance for Scan Context candidates
-    sc_candidate_count: 10  # eligible ring-key neighbors to compare
-    sc_distance_threshold: 0.13  # strict upper bound on Scan Context distance
     loop_min_time_separation_s: 30.0  # candidate stamp gap must be strictly greater
     graph_prior_translation_sigma: 0.001
     graph_prior_rotation_sigma: 0.001
@@ -24,6 +23,7 @@ loop_backend_node:
     graph_loop_huber_k: 1.345
     registration_queue_capacity: 2  # pending tasks; overflow evicts oldest detection only
     map_publish_stride: 30
+    
     # Export all retained backend keyframes using final PGO poses, independently
     # of the visualization limits below. Relative paths resolve from launch cwd.
     save_map_path: "map/optimized_map.pcd"

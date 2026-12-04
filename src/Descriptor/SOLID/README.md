@@ -78,3 +78,51 @@ Session 保存 `Scans/` 局部坐标点云、`SOLiDs/`、`singlesession_posegrap
 离线合并显示 `solid_ms/session_0_start`、`solid_ms/session_0_end` 等已对齐会话的起点/末帧静态 TF。它们对应保存的传感器位姿，不是当前实时机器人；未对齐会话不发布这些 TF。修改 RViz 默认配置后，关闭旧 RViz 并通过相应 launch 重新打开。
 
 算法论文与许可见 `CITATION.cff` 和 `LICENSE`。C++ 核心接口见 `cpp/README.md`。
+
+<a id="parameters"></a>
+## 执行参数说明
+
+上文“独立录制与对齐”给出两个包的完整命令。独立运行与 RPGO 在线模式任选一条；
+统一四阶段流程的在线录制使用 RPGO，离线用 SessionAlign 的 `method: solid`。
+
+| 入口与 Launch 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `solid_ros`：`config` | `kitti` | 包内 profile 名或算法 YAML 路径，不是 ROS `--params-file` |
+| `cloud_topic` / `odom_topic` | `/cloud` / `/odom` | 去畸变点云和连续里程计输入 |
+| `save_dir` | 空 | 覆盖 Session 保存目录 |
+| `use_sim_time` | `true` | 使用 `/clock`；实机设 `false` |
+| `rviz` | `true` | 是否启动 RViz |
+| `solid_multi_session`：`sessions` | 必填 | 空格分隔的 Session 目录列表，第一项为参考，路径本身不能含空格 |
+| `config` | 包内 `config/lidar.yaml` | 多会话检索、几何验证和图优化 YAML |
+| `save_dir` | 空 | 对齐输出目录，使用新的目录 |
+| `rviz` | `true` | 是否启动离线显示 |
+
+[在线配置](slam/config/kitti.yaml) 的主要字段：
+
+| YAML 参数 | 含义 |
+| --- | --- |
+| `solid.fov_up` / `solid.fov_down` | 上下垂直视场，度；下方通常为负值 |
+| `solid.num_angle` / `solid.num_range` / `solid.num_height` | 水平、距离、高度分箱数 |
+| `solid.min_range` / `solid.max_range` / `solid.voxel_size` | 有效量程与输入采样尺度，米 |
+| `keyframe.dist` / `keyframe.angle_deg` | 关键帧位移与转角门槛，米/度 |
+| `submap.scans` / `submap.max_dist` | 每个描述子累积的扫描数、路程范围，米；距离 `0` 不限 |
+| `loop.exclude_recent` / `loop.min_score` / `loop.max_candidates` | 近邻排除帧数、相似度下限、候选数量 |
+| `input.cloud_in_world` | `true` 表示输入点已在里程计世界系 |
+| `input.extrinsic` | 实际传感器与里程计机体系的外参，按所选 profile 填写 |
+| `loop_closing.enable` | 单会话闭环开关，关闭仍可录制 |
+| `loop_closing.icp_max_fitness` | 配准误差均方上限，平方米，越小越严格 |
+
+[多会话配置](tools/multi-session-slam/config/lidar.yaml) 中：
+
+| YAML 参数 | 含义 |
+| --- | --- |
+| `retrieval.min_score` / `retrieval.knn` | 相似度下限及重评分近邻数 |
+| `retrieval.candidate_stride` / `retrieval.max_verifications` | 查询关键帧间隔及几何验证预算 |
+| `verification.submap_keyframes` | 候选两侧累积的子图邻域帧数 |
+| `verification.scan_voxel` / `verification.icp_voxel` | 扫描、子图配准采样尺度，米 |
+| `verification.icp_max_dist` / `verification.icp_max_fitness` | 对应距离上限（米）与配准误差均方上限（平方米） |
+| `consensus.trans` / `consensus.rot_deg` / `consensus.min_inliers` | 回环变换一致性的平移/旋转容差和最少一致约束数 |
+| `graph.odom_sigma_trans` / `graph.odom_sigma_rot_deg` | 里程计边噪声，米/度 |
+| `graph.loop_sigma_trans` / `graph.loop_sigma_rot_deg` / `graph.iterations` | 回环边噪声与优化迭代上限 |
+
+同样名为 ICP 分数的参数在不同包中方向可能不同；这里 `icp_max_fitness` 是误差上限。

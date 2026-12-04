@@ -97,3 +97,45 @@ ros2 launch super_lio_slam relocation.launch.py \
 状态话题 `/lio/relocation/status`：`WAITING_FOR_STATIONARY_IMU → LOCAL_TRACKING → WORLD_MAP_TRACKING`。可通过配置或 `/initialpose` 提供先验；无先验时尝试全局配准，但不保证找到唯一正确位置。
 
 [重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。
+
+<a id="parameters"></a>
+## 执行入口与参数说明
+
+执行命令见上方“构建与运行”和“已有地图重定位”。通用入口为
+`ros2 launch super_lio_slam lio.launch.py sensor_config:=<传感器YAML>`；
+参考地图定位使用 `relocation.launch.py`。Launch 非空覆盖项优先于对应 YAML。
+
+| Launch 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `sensor_config` | `config/common/robosense_airy.yaml` | 点云、IMU、外参及滤波器配置 |
+| `downsample_mode` | 空 | 沿用 YAML；或指定 `fixed` / `adaptive` 采样模式 |
+| `use_sim_time` | `false` | 使用 `/clock`；回放 bag 时配合 `--clock` |
+| `rviz` | LIO `false`，重定位 `true` | 是否打开 RViz |
+| `log_level` | `info` | 节点日志级别 |
+| `relocation_config` | `config/relocation/relocation.yaml` | 重定位入口的配准参数文件 |
+| `map_path` | 空 | 重定位入口覆盖参考 PCD 路径；空值沿用配置 |
+| `rviz_config` / `rviz_log_level` | `relocation.rviz` / `warn` | 重定位窗口的配置路径与日志级别 |
+
+常用 YAML 字段见 [Unitree 配置](config/common/unitree_l1.yaml)：
+
+| YAML 参数 | 含义 |
+| --- | --- |
+| `lio.ros.lidar_topic` / `lio.ros.imu_topic` | 输入点云和 IMU 话题 |
+| `lio.sensor.lidar_type` / `lio.sensor.scan_line` | 传感器读取器编号及线数，按实际雷达选择 |
+| `lio.sensor.timestamp_unit` | 点时间单位；Unitree 配置中 `0` 表示秒 |
+| `lio.sensor.blind` / `lio.sensor.maxrange` | 最近、最远有效距离，米 |
+| `lio.sensor.filter_rate` | 点过滤间隔 |
+| `lio.downsample.mode` | `fixed` 固定尺度或 `adaptive` 自适应采样 |
+| `lio.sensor.enable_downsample` / `lio.sensor.voxel_fliter_size` | 是否启用扫描采样及体素尺寸，米；保留源码字段拼写 |
+| `lio.extrinsic.lidar_imu` | LiDAR 到 IMU 的外参：`[tx,ty,tz,R11,...,R33]`，米，旋转行优先 |
+| `lio.hash_map.vox_resolution` | 局部地图体素尺寸，米 |
+| `lio.kf.kf_max_iterations` / `lio.kf.kf_quit_eps` | ESKF 最大迭代数及停止阈值 |
+| `lio.output.dense` | 是否发布完整去畸变扫描 |
+
+[重定位 YAML](config/relocation/relocation.yaml) 中，`relocation.use_initial_pose`
+决定是否使用先验，`lio.relocation.init_pose` 为 `[x,y,z,roll,pitch,yaw]`，米/度；
+`relocation.reference_map_voxel_size_m` 是参考地图加载采样尺寸，`0` 关闭；
+`relocation.map_crop_radius_m` 是有先验时的裁剪半径，米，`0` 关闭。
+配准算法、线程和设备参数见 [RPGO 参数说明](../../RPGO/README.md#parameters)。
+观测数绘图的 `--topic` 指定消息话题，`--history` 保留最近样本数，
+`--refresh-ms` 为界面刷新间隔（毫秒），不改变消息接收频率。

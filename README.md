@@ -1,6 +1,6 @@
 # LIO-SLAM-ROS2
 
-面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建、启动参数和数据集示例见 [Quickstart](docs/quickstart.md)。
+面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建和数据集串联示例见 [Quickstart](docs/quickstart.md)；各包的执行方法与参数表见其中的[功能包索引](docs/quickstart.md#功能包执行与参数索引)。
 
 ## 四阶段流程
 
@@ -14,13 +14,16 @@
 | --- | --- | --- |
 | [SuperLIO](src/Location/SuperLIO/README.md) | 去畸变、IMU 传播、迭代 ESKF 和局部地图更新，也支持参考 PCD 重定位 | `super_lio_slam` |
 | [SE3LIO](src/Location/SE3LIO/README.md) | 基于 SE(3) 流形的 LiDAR–IMU 前端 | `se3_lio` |
+| [KISS-ICP](src/Location/KISS-ICP/ros/README.md) | 纯 LiDAR 里程计及累积地图显示 | `kiss_icp` |
 | [RPGO](src/RPGO/README.md) | 共用关键帧选择、GICP、TF 和位姿图，求解可选 PCM3D + LM 或 iSAM2 | `rpgo` |
 | [Scan Context](src/Descriptor/SC/README.md) | 点云地点识别、航向估计及独立描述子提取 | `scancontext_ros2` |
 | [SOLiD](src/Descriptor/SOLID/README.md) | R-SOLiD 地点检索、A-SOLiD 航向估计，以及独立录制和对齐兼容入口 | `solid_ros`、`solid_multi_session` |
 | [SessionAlign](src/Lifelong/SessionAlign/README.md) | 共用入口和输出格式，分派给 SOLiD Multi-session 或 LT-SLAM | `session_align` |
 | [LT-Mapper](src/Lifelong/LT-Mapper/README.md) | LT-SLAM 以 SC、ICP 和锚点图对齐双会话，Removert 做动态清理和变化检测 | `ltslam`、`removert` |
 | [HBA](src/BA/HBA/README.md) / [BALM2](src/BA/BALM/README.md) | 分层 BA / 基于平面约束的 BA | `hba`、`balm2` |
-| [GLIM](src/Lifelong/glim/README.md) | 独立可选的子地图和因子图建图、合并工具 | `glim`，默认排除 |
+| [LAMM](src/Lifelong/LAMM/README.md) | 几何描述子多会话合并与动态点双向清理 | `btc_loop`、`m_detector` |
+| [ELite](src/Lifelong/ELite/README.md) | 瞬态评分驱动的长期地图更新 | `elite` |
+| [OpenLMM](src/Lifelong/uni-mapper/README.md) | 模块化多会话合并、图优化与地图更新 | `open_lmm`、`open_lmm_ros` |
 
 ## 实现文档
 
@@ -29,10 +32,14 @@
 3. [LT-Removert 变化检测与地图更新](docs/3.lifelong_removert.md)
 4. [LiDAR 地图 BA](docs/4.lidar_mapba.md)
 5. [参考地图重定位](docs/5.relocation.md)
+6. [点云地图与运行状态可视化](docs/6.visualization.md)
 
 在线运行时，先启动一个 LIO 前端，再独立启动 RPGO。回放数据包时，两者使用同一个 `/clock`。UrbanNav 的 SE(3)-LIO 配置、RPGO 配置和回放命令见 [UrbanNav 示例](docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
 离线对齐、地图更新和 BA 依次使用 `session_align` 包的 `align.launch.py`、`update.launch.py` 和 `ba.launch.py`。三个入口都用 `config:=...` 读取阶段 YAML，默认打开 RViz，追加 `rviz:=false` 可在无桌面环境运行。配置与产物的对应关系见 [SessionAlign README](src/Lifelong/SessionAlign/README.md)。
+
+已保存的大地图默认使用 [Open3D 查看器](tools/view_global_map.py)，全量加载 PCD 并按强度着色，默认不降采样。
+查看命令和显示设置见 [可视化指南](docs/6.visualization.md)。
 
 ## 阶段之间的数据
 
@@ -56,16 +63,17 @@
     - LT-Mapper/
       - ltslam/
       - ltremovert/
-    - glim/
   - BA/
     - HBA/
     - BALM/
 - config/solid/：独立 SOLiD 的传感器配置
 - tools/：数据转换、诊断和兼容工具
+- tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南
 - colcon_defaults.yaml：工作区构建设置
 ```
 
 - [Quickstart](docs/quickstart.md)
 - [工具说明](tools/README.md)
+- [测试说明](tests/README.md)
 - [重定位数学说明](docs/relocation_math.md)

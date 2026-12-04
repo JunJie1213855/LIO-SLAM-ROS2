@@ -35,6 +35,10 @@ namespace rpgo
     {
       validateRegistrationSettings(s.registration);
       if ((s.descriptor != "sc" && s.descriptor != "solid") ||
+          s.sc_num_rings < 1 || s.sc_num_sectors < 1 ||
+          !std::isfinite(s.sc_max_radius) || s.sc_max_radius <= 0 ||
+          !std::isfinite(s.sc_lidar_height) ||
+          s.solid_num_range < 1 || s.solid_num_angle < 1 || s.solid_num_height < 1 ||
           s.solid_candidate_count < 1 || !std::isfinite(s.solid_min_similarity) ||
           s.solid_min_similarity < 0 || s.solid_min_similarity > 1 ||
           !std::isfinite(s.solid_fov_up) || !std::isfinite(s.solid_fov_down) ||
@@ -286,22 +290,22 @@ namespace rpgo
       task.source = source;
       const auto descriptor_begin = Clock::now();
       const bool use_solid = settings_.descriptor == "solid";
-      SCManager sc;
+      auto sc = scanContext(settings_);
       Descriptor descriptor;
       if (settings_.enable_loop_closing)
       {
+        Cloud sensor_cloud;
+        pcl::transformPointCloud(*cloud, sensor_cloud,
+            settings_.body_from_sensor.inverse().matrix().cast<float>().eval());
         if (use_solid)
         {
-          Cloud sensor_cloud;
-          pcl::transformPointCloud(*cloud, sensor_cloud,
-              settings_.body_from_sensor.inverse().matrix().cast<float>().eval());
           auto solid = describeSolid(extractor_, sensor_cloud);
           descriptor.context = std::move(solid.asolid);
           descriptor.key = std::move(solid.rsolid);
         }
         else
         {
-          descriptor.context = sc.makeScancontext(*cloud);
+          descriptor.context = sc.makeScancontext(sensor_cloud);
           descriptor.key = sc.makeRingkeyFromScancontext(descriptor.context);
         }
       }
@@ -509,17 +513,16 @@ namespace rpgo
       const bool use_solid = settings_.descriptor == "solid";
       const auto &body_from_sensor = settings_.body_from_sensor;
       const Eigen::Isometry3d odom_body(odom);
-      const Eigen::Isometry3d odom_local = use_solid
-          ? Eigen::Isometry3d(body_from_sensor.inverse() * odom_body * body_from_sensor)
-          : odom_body;
+      // Both descriptors and their yaw estimates now use the sensor frame.
+      const Eigen::Isometry3d odom_local(
+          body_from_sensor.inverse() * odom_body * body_from_sensor);
       auto with_yaw = [&](double yaw)
       {
         auto guess = odom_local;
         const double odom_yaw = std::atan2(guess.linear()(1, 0), guess.linear()(0, 0));
         guess.linear() = (Eigen::AngleAxisd(yaw - odom_yaw, Eigen::Vector3d::UnitZ()) *
                           odom_local.linear()).eval();
-        if (use_solid)
-          guess = body_from_sensor * guess * body_from_sensor.inverse();
+        guess = body_from_sensor * guess * body_from_sensor.inverse();
         return guess.matrix().eval();
       };
 

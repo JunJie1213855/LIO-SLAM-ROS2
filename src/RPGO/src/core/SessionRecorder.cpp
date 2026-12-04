@@ -14,12 +14,21 @@ namespace rpgo
   solid::Config solidConfig(const Settings &s)
   {
     solid::Config cfg;
+    cfg.num_range = s.solid_num_range;
+    cfg.num_angle = s.solid_num_angle;
+    cfg.num_height = s.solid_num_height;
     cfg.fov_up = s.solid_fov_up;
     cfg.fov_down = s.solid_fov_down;
     cfg.min_range = s.solid_min_range;
     cfg.max_range = s.solid_max_range;
     cfg.voxel_size = s.solid_voxel_size;
     return cfg;
+  }
+
+  SCManager scanContext(const Settings &s)
+  {
+    return SCManager(s.sc_num_rings, s.sc_num_sectors,
+                     s.sc_max_radius, s.sc_lidar_height);
   }
 
   solid::Descriptor describeSolid(const solid::Extractor &extractor, const Cloud &cloud)
@@ -80,7 +89,7 @@ namespace rpgo
         settings_.body_from_sensor.inverse().matrix().cast<float>().eval());
     if (pcl::io::savePCDFileBinary((directory_ / "Scans" / (stem + ".pcd")).string(), cloud) != 0)
       throw std::runtime_error("Cannot save session scan " + stem);
-    SCManager sc;
+    auto sc = scanContext(settings_);
     auto scd = output(directory_ / "SCDs" / (stem + ".scd"));
     scd << sc.makeScancontext(cloud).format(Eigen::IOFormat(9, Eigen::DontAlignCols)) << '\n';
     scd.close();
@@ -138,6 +147,21 @@ namespace rpgo
     manifest << "version: 1\nkeyframes: " << state.frames.size()
              << "\nscan_frame: sensor\nscan_kind: single\npose_convention: parent_from_sensor"
              << "\nloop_descriptor: " << settings_.descriptor
+             << "\ndescriptor_frame: sensor"
+             << "\nscan_context:"
+             << "\n  num_rings: " << settings_.sc_num_rings
+             << "\n  num_sectors: " << settings_.sc_num_sectors
+             << "\n  max_radius: " << settings_.sc_max_radius
+             << "\n  lidar_height: " << settings_.sc_lidar_height
+             << "\nsolid:"
+             << "\n  num_range: " << settings_.solid_num_range
+             << "\n  num_angle: " << settings_.solid_num_angle
+             << "\n  num_height: " << settings_.solid_num_height
+             << "\n  fov_up: " << settings_.solid_fov_up
+             << "\n  fov_down: " << settings_.solid_fov_down
+             << "\n  min_range: " << settings_.solid_min_range
+             << "\n  max_range: " << settings_.solid_max_range
+             << "\n  voxel_size: " << settings_.solid_voxel_size
              << "\ngraph_solver: " << settings_.graph_solver
              << "\n";
     manifest.close();

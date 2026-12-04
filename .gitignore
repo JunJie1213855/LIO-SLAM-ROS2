@@ -13,6 +13,7 @@ Makefile
 *.a
 *.so
 *.so.*
+/tools/glim_graph_writer
 
 # Python caches and local virtual environments
 .venv/

@@ -2,6 +2,8 @@
 #include <iomanip>
 #include <fstream>
 #include <string>
+#include <cmath>
+#include <utility>
 
 #include <mutex>
 #include <assert.h>
@@ -157,7 +159,7 @@ void parallel_comp(LAYER& layer, int thread_id, LAYER& next_layer)
       mypcl::transform_pointcloud(*src_pc[j], *pc_oneframe, t_tmp, q_tmp);
       pc_keyframe = mypcl::append_cloud(pc_keyframe, *pc_oneframe);
     }
-    downsample_voxel(*pc_keyframe, 0.05);
+    downsample_voxel(*pc_keyframe, layer.merged_downsample_size);
     next_layer.pcds[i] = pc_keyframe;
   }
 }
@@ -280,7 +282,7 @@ void parallel_tail(LAYER& layer, int thread_id, LAYER& next_layer)
       save_t += hba_ros::steady_seconds()-t1;
     }
     t0 = hba_ros::steady_seconds();
-    downsample_voxel(*pc_keyframe, 0.05);
+    downsample_voxel(*pc_keyframe, layer.merged_downsample_size);
     dsp_t += hba_ros::steady_seconds()-t0;
 
     t0 = hba_ros::steady_seconds();
@@ -372,7 +374,7 @@ void parallel_tail(LAYER& layer, int thread_id, LAYER& next_layer)
       mypcl::transform_pointcloud(*src_pc[j], *pc_oneframe, t_tmp, q_tmp);
       pc_keyframe = mypcl::append_cloud(pc_keyframe, *pc_oneframe);
     }
-    downsample_voxel(*pc_keyframe, 0.05);
+    downsample_voxel(*pc_keyframe, layer.merged_downsample_size);
     next_layer.pcds[i] = pc_keyframe;
   }
   printf("total time: %.2fs\n", total_t);
@@ -394,10 +396,9 @@ void global_ba(LAYER& layer)
     x_buf[i].p = layer.pose_vec[i].t;
   }
 
-  vector<pcl::PointCloud<PointType>::Ptr> src_pc;
-  src_pc.resize(window_size);
-  for(int i = 0; i < window_size; i++)
-    src_pc[i] = (*layer.pcds[i]).makeShared();
+  // Global BA is the final consumer of these clouds. Transfer ownership rather
+  // than keeping a full second copy throughout the global voxel optimization.
+  auto src_pc = std::move(layer.pcds);
 
   double residual_cur = 0, residual_pre = 0;
   size_t mem_cost = 0, max_mem = 0;
@@ -504,20 +505,35 @@ int main(int argc, char** argv)
   pcd_name_fill_num = nh->declare_parameter("pcd_name_fill_num", 0);
   data_path = nh->declare_parameter("data_path", std::string(""));
   thread_num = nh->declare_parameter("thread_num", 16);
+  const double downsample_size = nh->declare_parameter("downsample_size", 0.1);
+  const double global_downsample_size = nh->declare_parameter("global_downsample_size", 0.1);
+  const double merged_downsample_size = nh->declare_parameter("merged_downsample_size", 0.05);
 
   if (total_layer_num < 2 || thread_num < 1 || pcd_name_fill_num < 0 ||
+      !std::isfinite(downsample_size) || downsample_size < 0 ||
+      !std::isfinite(global_downsample_size) || global_downsample_size < 0 ||
+      !std::isfinite(merged_downsample_size) || merged_downsample_size < 0 ||
       !hba_ros::data_directory(data_path, nh->get_logger())) {
-    RCLCPP_ERROR(nh->get_logger(), "Require total_layer_num >= 2, thread_num >= 1, pcd_name_fill_num >= 0");
+    RCLCPP_ERROR(nh->get_logger(), "Require total_layer_num >= 2, thread_num >= 1, pcd_name_fill_num >= 0 and finite nonnegative downsample sizes");
     rclcpp::shutdown();
     return 1;
   }
   try {
-  HBA hba(total_layer_num, data_path, thread_num);
+  thd_num = thread_num;
+  HBA hba(total_layer_num, data_path, thread_num,
+          downsample_size, global_downsample_size, merged_downsample_size);
+  RCLCPP_INFO(nh->get_logger(),
+    "HBA: %d input poses, %d layers, %d global poses; local/global/merged sampling: %.3f/%.3f/%.3f m",
+    hba.layers.front().pose_size, total_layer_num, hba.layers.back().pose_size,
+    downsample_size, global_downsample_size, merged_downsample_size);
   for(int i = 0; i < total_layer_num-1; i++)
   {
     std::cout<<"---------------------"<<std::endl;
     distribute_thread(hba.layers[i], hba.layers[i+1]);
     hba.update_next_layer_state(i);
+    // Pose graph optimization needs poses and Hessians, but no finished-layer
+    // clouds. Retaining all intermediate submaps makes long sessions very costly.
+    std::vector<pcl::PointCloud<PointType>::Ptr>().swap(hba.layers[i].pcds);
   }
   global_ba(hba.layers[total_layer_num-1]);
   hba.pose_graph_optimization();

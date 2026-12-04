@@ -14,6 +14,9 @@ def generate_launch_description():
         DeclareLaunchArgument("total_layer_num", default_value="3"),
         DeclareLaunchArgument("pcd_name_fill_num", default_value="0"),
         DeclareLaunchArgument("thread_num", default_value="16"),
+        DeclareLaunchArgument("downsample_size", default_value="0.1"),
+        DeclareLaunchArgument("global_downsample_size", default_value="0.1"),
+        DeclareLaunchArgument("merged_downsample_size", default_value="0.05"),
         DeclareLaunchArgument("rviz", default_value="false"),
         Node(package="hba", executable="hba", name="hba",
              output="screen", parameters=[{
@@ -21,6 +24,9 @@ def generate_launch_description():
                  "total_layer_num": ParameterValue(LaunchConfiguration("total_layer_num"), value_type=int),
                  "pcd_name_fill_num": ParameterValue(LaunchConfiguration("pcd_name_fill_num"), value_type=int),
                  "thread_num": ParameterValue(LaunchConfiguration("thread_num"), value_type=int),
+                 "downsample_size": ParameterValue(LaunchConfiguration("downsample_size"), value_type=float),
+                 "global_downsample_size": ParameterValue(LaunchConfiguration("global_downsample_size"), value_type=float),
+                 "merged_downsample_size": ParameterValue(LaunchConfiguration("merged_downsample_size"), value_type=float),
              }]),
         Node(package="rviz2", executable="rviz2", name="rviz2",
              arguments=["-d", PathJoinSubstitution([

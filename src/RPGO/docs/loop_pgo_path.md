@@ -976,7 +976,8 @@ $$
 
 ## 22. 当前配置的分工
 
-- slam.yaml 和 unitree_slam.yaml 管理关键帧、Scan Context、时间与距离筛选、图优化和地图发布。
+- `backend/slam.yaml` 和 `backend/unitree_slam.yaml` 管理保留点云采样、公共候选筛选、图优化和地图发布。
+- `descriptor/*.yaml` 管理 SC/SOLiD 几何和检索门槛，`adapter/*.yaml` 管理前端接口、外参、同步与关键帧选取。
 - registration_config 指定子图窗口、GICP 和质量门限。
 - VLP32 和 S3E 默认使用室外配置，体素 0.5 m，子图与当前帧覆盖率均大于 0.90，MSE 小于 0.15 m²。
 - Unitree 和 Airy 默认使用室内配置，体素 0.3 m，两个覆盖率均大于 0.90，MSE 小于 0.10 m²。
@@ -1028,8 +1029,8 @@ $$
 | 候选和异步回环提交 | [Backend.cpp](../src/core/Backend.cpp) |
 | Kimera PCM3D / LM 与 iSAM2 图适配 | [GraphOptimizer.cpp](../src/core/GraphOptimizer.cpp) |
 | 后端状态与快照结构 | [Backend.hpp](../include/rpgo/core/Backend.hpp)、[Registration.hpp](../include/rpgo/core/Registration.hpp) |
-| 图与候选配置 | [slam.yaml](../config/slam.yaml) |
-| 室内 / 室外配准配置 | [室内](../config/loop_indoor_gicp.yaml)、[室外](../config/loop_outdoor_gicp.yaml) |
+| 图与候选配置 | [slam.yaml](../config/backend/slam.yaml) |
+| 室内 / 室外配准配置 | [室内](../config/registration/loop_indoor_gicp.yaml)、[室外](../config/registration/loop_outdoor_gicp.yaml) |
 | 公共启动参数 | [rpgo.launch.py](../ros2/launch/rpgo.launch.py) |
 
 

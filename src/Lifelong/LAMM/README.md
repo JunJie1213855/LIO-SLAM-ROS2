@@ -248,3 +248,11 @@ session connectivity and shared map geometry after a fresh run.
 The disposable `tests/ros2_smoke.py` script has been removed. The focused
 geometry regression remains available through CTest. See
 [cleanup details](docs/CLEANUP.md) for the retained build surface and data moves.
+
+
+<a id="parameters"></a>
+## 包级执行与参数索引
+
+合并和结果导出的 Launch 参数见 [btc_loop](btc_test-master/README.md#parameters)；
+动态点双向清理的命令与两种配置文件见 [m_detector](M-detector/README.md#parameters)。
+上文“合并配置文件与参数说明”解释几何描述子 YAML，后续“Moving-object removal”说明输入目录。
