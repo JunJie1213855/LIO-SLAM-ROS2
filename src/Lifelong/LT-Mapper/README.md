@@ -102,3 +102,10 @@ After running LT-Removert & LT-Map, you will get cleaned session data and detect
 <a href="https://github.com/gisbi-kim/lt-mapper/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=gisbi-kim/lt-mapper" />
 </a>
+
+
+## 包级执行与参数索引
+
+- [LT-SLAM 执行与参数](ltslam/README.md#parameters)：双会话 SC 检索、ICP 与锚点图。
+- [Removert 执行与参数](ltremovert/README.md#parameters)：变化检测与稳定观测导出。
+- [SessionAlign](../SessionAlign/README.md#parameters)：统一清单驱动的三阶段入口。

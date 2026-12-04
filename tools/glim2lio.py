@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-把 GLIM dump 转回外部 LIO 的通用结果（PCD 序列 + TUM 位姿）—— `lio2glim.py`
-的逆过程。
+将已有 GLIM dump 导出为通用地图和轨迹（PCD 序列 + TUM 位姿）。
 
 输入
 ----
@@ -28,7 +27,7 @@
     ├── merged.pcd                    # 可选（--global-cloud）：整幅地图合成一张世界系点云
     └── glim2lio_manifest.json
 
-`clouds/` 与 `poses.txt` 按子图一一对应，可直接喂回 lio2glim.py 形成闭环；
+`clouds/` 与 `poses.txt` 按子图一一对应；
 `frames.txt` 保留 dump 里的完整轨迹（帧数多于子图数，不与点云对应）。
 
 注意：GLIM 把每个子图内的帧合并、降采样成一张点云，逐帧点云已不可恢复，
@@ -217,7 +216,7 @@ def read_graph_txt(dump):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="GLIM dump → PCD 序列 + TUM 位姿（lio2glim.py 的逆过程）",
+        description="已有 GLIM dump → PCD 序列 + TUM 位姿",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="示例：\n  python3 tools/glim2lio.py "
                "--dump /path/firstpart_dump --out /tmp/firstpart_reverse")
@@ -323,9 +322,6 @@ def main():
     print("  %s  —— 全部帧位姿（TUM，不与点云对应）" % (out / "frames.txt"))
     if a.global_cloud:
         print("  %s  —— 全局点云（所有子图拼成一张世界系点云）" % (out / "merged.pcd"))
-    print("\n闭环回 lio2glim.py：")
-    print("  python3 tools/lio2glim.py --poses %s --clouds %s --out <dump2>"
-          % (out / "poses.txt", out / "clouds"))
 
 
 if __name__ == "__main__":

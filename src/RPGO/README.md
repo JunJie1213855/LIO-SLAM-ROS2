@@ -2,7 +2,7 @@
 
 独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、fast_gicp、Scan Context、SOLiD 和 GTSAM；PCM 与求解器源码已由 Kimera-RPGO 移植并内置；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
 
-工作区路径为 `src/RPGO`。可直接运行的 SuperLIO / SE3LIO 启动、bag 播放与地图保存步骤见 [Quickstart 在线回环示例](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。通过 `descriptor: sc | solid` 切换检索，通过 `session_dir` 启用 Session 录制。录制目录在正常退出时完成，可直接用于两种离线对齐。见 [四阶段流程](../../docs/quickstart.md#二unitree-四阶段流程)。
+工作区路径为 `src/RPGO`。可直接运行的 SuperLIO / SE3LIO 启动、bag 播放与地图保存步骤见 [Quickstart 在线回环示例](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。通过 [独立描述子配置](#描述子独立配置) 选择 SC/SOLiD，通过 `session_dir` 启用 Session 录制。录制目录在正常退出时完成；默认分箱格式支持现有离线对齐，自定义几何的限制见配置说明。见 [四阶段流程](../../docs/quickstart.md#二unitree-四阶段流程)。
 
 ## 目录与职责
 
@@ -126,16 +126,16 @@ ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_devic
 ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_device:=cuda
 ```
 
-SE(3)-LIO 使用 `ros2 launch se3_lio run.launch.py` 启动前端，在另一个终端用 `ros2 launch rpgo rpgo.launch.py` 启动后端。UrbanNav 分别用 `urbannav.yaml`、`se3_lio.yaml` adapter 和 `loop_outdoor_gicp.yaml` 配准配置，前后端均设置 `use_sim_time:=true`。TF 为 `map → world → base_link`，可通过 `save_map_on_shutdown:=true` 在退出时保存地图。
-前端须按 `LIDAR_TYPE=velodyne` 构建。其 `/local/odometry` 和
+SE(3)-LIO 使用 `ros2 launch se3_lio run.launch.py` 启动前端，在另一个终端用 `ros2 launch rpgo rpgo.launch.py` 启动后端。UrbanNav 前端用 `urbannav.yaml`，RPGO 四类配置选择各自的 `outdoor.yaml`，前后端均设置 `use_sim_time:=true`。TF 为 `map → world → base_link`，可通过 `save_map_on_shutdown:=true` 在退出时保存地图。
+前端通过 YAML 的 `lidar_type: velodyne` 选择读取器，无需按雷达类型重新编译。其 `/local/odometry` 和
 `/local/cloud_registered_body` 采用相同扫描末端时间；点云已在 body 系，
-`config/se3_lio.yaml` 采用 `cloud_coordinates=body`。
+`config/adapter/se3_lio.yaml` 采用 `cloud_coordinates=body`。
 联用时在前端关闭 RViz，在 RPGO 中按数据集和前端选择 `adapter_config` 与 `rviz_config`。
 
 | 数据集 | Super-LIO 适配器 | SE(3)-LIO 适配器 |
 | --- | --- | --- |
-| Unitree L1 | [superlio_unitree.yaml](config/superlio_unitree.yaml) | [se3_lio_unitree.yaml](config/se3_lio_unitree.yaml) |
-| UrbanNav | [superlio_urbannav.yaml](config/superlio_urbannav.yaml) | [se3_lio.yaml](config/se3_lio.yaml) |
+| Unitree L1 | [superlio_unitree.yaml](config/adapter/superlio_unitree.yaml) | [se3_lio_unitree.yaml](config/adapter/se3_lio_unitree.yaml) |
+| UrbanNav | [superlio_urbannav.yaml](config/adapter/superlio_urbannav.yaml) | [se3_lio.yaml](config/adapter/se3_lio.yaml) |
 
 RViz 配置按前端选择。 [SE(3)-LIO RViz](ros2/rviz/se3_lio.rviz) · [Super-LIO RViz](ros2/rviz/superlio.rviz)
 
@@ -143,17 +143,20 @@ RViz 配置按前端选择。 [SE(3)-LIO RViz](ros2/rviz/se3_lio.rviz) · [Super
 
 ### 用自己的配置连接 LIO
 
-将三个 YAML 指向实际文件。可以从 RPGO 安装目录的 `config/` 复制 `adapter.yaml`、`slam.yaml`，以及 `loop_indoor_gicp.yaml` 或 `loop_outdoor_gicp.yaml`。在 adapter 中填写话题、帧名和必要的外参。
+按四类分别准备 YAML：从 RPGO 安装目录的 `config/` 复制 `backend/slam.yaml`、
+`descriptor/sc.yaml`（或 SOLiD 配置）、`registration/loop_indoor_gicp.yaml`
+（或室外配置）及 `adapter/default.yaml`。在 adapter 中填写话题、帧名和必要的外参。
 
 ```bash
 ADAPTER_CONFIG="/path/to/lio_adapter.yaml"
 LOOP_CONFIG="/path/to/slam.yaml"
 REGISTRATION_CONFIG="/path/to/registration.yaml"
+DESCRIPTOR_CONFIG="/path/to/descriptor.yaml"
 RUN_DIR="$(mktemp -d)"
 
 ros2 launch rpgo rpgo.launch.py \
   adapter_config:="$ADAPTER_CONFIG" backend_config:="$LOOP_CONFIG" \
-  registration_config:="$REGISTRATION_CONFIG" \
+  registration_config:="$REGISTRATION_CONFIG" descriptor_config:="$DESCRIPTOR_CONFIG" \
   session_dir:="$RUN_DIR/session" save_map_path:="$RUN_DIR/optimized_map.pcd" \
   save_map_on_shutdown:=true use_sim_time:=true
 ```
@@ -227,3 +230,296 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 ## 验证记录
 
 见 [拆分验证记录](docs/validation.md)。
+
+
+## 配置目录与分工
+
+四个目录都提供 `indoor.yaml` 和 `outdoor.yaml`，场景示例优先使用同名的一组：
+
+```text
+config/
+├── backend/
+│   ├── indoor.yaml            # Unitree 室内后端
+│   └── outdoor.yaml           # UrbanNav 室外后端
+├── descriptor/
+│   ├── indoor.yaml            # SC + SOLiD 室内几何和门槛
+│   └── outdoor.yaml           # SC + SOLiD 室外几何和门槛
+├── registration/
+│   ├── indoor.yaml            # 室内配准，覆盖率 >90%
+│   └── outdoor.yaml           # 室外配准，覆盖率 >80%
+└── adapter/
+    ├── indoor.yaml            # SE(3)-LIO + Unitree L1
+    └── outdoor.yaml           # SE(3)-LIO + UrbanNav
+```
+
+原有 `slam.yaml`、`unitree_slam.yaml`、`sc.yaml`、`solid*.yaml`、`loop_*_gicp.yaml`
+及前端专用 adapter 仍保留，供已有任务和单独调参使用。Super-LIO 的话题和坐标系
+不同，使用 `adapter/superlio_unitree.yaml` 或 `adapter/superlio_urbannav.yaml`；
+其余三类仍选择对应场景。不能仅凭室内/室外名称，把 SE(3)-LIO adapter 用于 Super-LIO。
+
+### 室内 / 室外参数对比
+
+| 参数 | indoor：Unitree 室内 | outdoor：UrbanNav 室外 | 所在目录 |
+| --- | --- | --- | --- |
+| SC 距离上限 `sc_distance_threshold` | `0.10` | `0.20` | `descriptor/` |
+| SOLiD 最低相似度 `solid_min_similarity` | `0.99` | `0.95` | `descriptor/` |
+| 里程计候选半径 `loop_candidate_radius_m` | `10.0` m | `25.0` m | `backend/` |
+| 配准对应距离 `gicp_max_correspondence_distance_m` | `1.0` m | `3.0` m | `registration/` |
+| 内点判定半径 `quality_nn_radius_m` | `0.5` m | `1.0` m | `registration/` |
+| 源子图覆盖率 `quality_min_source_overlap` | `0.90` | `0.80` | `registration/` |
+| 当前帧覆盖率 `quality_min_current_frame_overlap` | `0.90` | `0.80` | `registration/` |
+| 内点 MSE 上限 `quality_max_inlier_mse_m2` | `0.10` m² | `0.20` m² | `registration/` |
+
+SC 距离越小越严格，SOLiD 相似度越高越严格。源码使用 `distance < threshold`、
+`similarity >= threshold`；配准对覆盖率使用严格下限，因此恰好 90% / 80% 也会
+被拒绝。源子图和当前帧需要**同时**通过。覆盖率按给定内点半径内的最近邻计算，
+不是整个环境地图的覆盖百分比；MSE 也不是描述子距离。
+
+室内描述子沿用 Unitree L1 的视场/量程；室外 SOLiD 沿用已有
+[`config/solid/urbannav.yaml`](../../config/solid/urbannav.yaml) 的视场 `[-30.67, 10.67]`°
+和 `3–60` m 量程。SC 分箱保持 20×60，保留现有 LT-SLAM 读取格式。
+这些是按要求区分严格程度的起始配置，仍需用实际回环和公共结构验证效果；外参和
+视场属于具体传感器，不能作为所有室内/室外数据的通用标定。
+
+启动命令实际有 **四类配置**，每个 launch 参数对应一个子目录：
+
+| Launch 参数 | 目录 | 管理内容 | 什么时候修改 |
+| --- | --- | --- | --- |
+| `backend_config` | `backend/` | 图求解器、PCM/图因子噪声、公共候选筛选、保留点云采样、队列、地图发布与保存 | 调整图优化、回环冷却/时间间隔、地图保存和显示负载 |
+| `descriptor_config` | `descriptor/` | SC/SOLiD 选择、分箱、量程、视场、候选数与相似度门槛 | 切换描述子或适配雷达描述子几何 |
+| `registration_config` | `registration/` | GICP 等配准算法、CPU/GPU、线程、子图窗口、对应距离、覆盖率和误差验证门槛 | 适配室内/室外几何、调整配准速度与回环验收 |
+| `adapter_config` | `adapter/` | 前端输入话题、点云坐标系、帧名、外参、时间同步和关键帧选取间隔 | 更换 Super-LIO/SE(3)-LIO、数据集、话题或传感器安装 |
+
+例如，改点云话题或 `body_from_sensor` 去 `adapter/`；改 `sc_distance_threshold`
+去 `descriptor/`；改 GICP 最大迭代数去 `registration/`；改 `pcm_lc_threshold`
+去 `backend/`。前端接口负责选取关键帧，后端文件中的点云采样参数负责控制
+已经选中关键帧的保留点数，二者作用不同。
+
+原先平铺在 `config/` 根目录的 YAML 已迁移到这些子目录；`adapter.yaml` 改名为
+`adapter/default.yaml`。显式指定旧路径的命令需要按新目录修改，默认 launch 路径已更新。
+
+### 描述子独立配置
+
+通过 `descriptor_config:=` 读取描述子 ROS 参数 YAML，文件中的 `descriptor`
+同时选择 `sc` 或 `solid`，无需额外传同名算法开关。未传此参数时保留旧行为：
+读取原有 backend/adapter YAML 中的描述子字段，缺少的字段使用节点默认值。
+`unitree_slam.yaml` 中的旧 SOLiD 字段继续保留；独立文件后加载并覆盖同名参数。
+
+```bash
+export WS=/absolute/path/to/LIO-SLAM-ROS2
+export SCENE=outdoor       # Unitree 室内改为 indoor
+export DESCRIPTOR=solid    # 可选 sc / solid，同一套场景配置同时包含两者参数
+export RUN="$WS/maps/rpgo_${SCENE}_$(date +%Y%m%d_%H%M%S)"
+source /opt/ros/humble/setup.bash
+cd "$WS"
+colcon build --packages-select rpgo --executor sequential
+source "$WS/install/setup.bash"
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$WS/src/RPGO/config/backend/$SCENE.yaml" \
+  descriptor_config:="$WS/src/RPGO/config/descriptor/$SCENE.yaml" \
+  registration_config:="$WS/src/RPGO/config/registration/$SCENE.yaml" \
+  adapter_config:="$WS/src/RPGO/config/adapter/$SCENE.yaml" \
+  descriptor:="$DESCRIPTOR" use_sim_time:=true rviz:=true \
+  rviz_config:="$WS/src/RPGO/ros2/rviz/se3_lio.rviz" \
+  session_dir:="$RUN/session" save_map_path:="$RUN/optimized_map.pcd" \
+  save_map_on_shutdown:=true
+```
+
+前端与 bag 回放仍按 Quickstart 启动；`adapter_config` 必须匹配实际前端和数据集。
+参数在启动时读取；运行中修改 YAML 或调用 `ros2 param set` 不会重建核心描述子。
+更换几何配置时重启后端，并为新的录制使用新的 Session 目录。
+要修改参数，先把描述子文件复制到自己的实验目录再编辑。`descriptor_config`
+为空时不自动推断传感器，也不会因为 `descriptor:=solid` 自动选择 Unitree 文件。
+显式 `descriptor:=...` 拥有最终优先级。场景文件同时配置 SC 和 SOLiD，因此可用
+`descriptor:=sc` / `solid` 切换算法而保留本场景门槛。算法专用的 `sc.yaml`、
+`solid.yaml`、`solid_unitree.yaml` 则保留原默认门槛，不自动跟随场景。
+
+| 描述子参数 | 节点/算法专用文件默认值 | 说明 |
+| --- | --- | --- |
+| `sc_num_rings` / `sc_num_sectors` | `20` / `60` | SC 极坐标分箱；决定保存的 SCD 行列数 |
+| `sc_max_radius` | `80.0` m | SC 最大水平半径；减小会排除远处结构 |
+| `sc_lidar_height` | `2.0` m | 叠加到传感器系点高度的偏移，不会发布/修改 TF |
+| `sc_candidate_count` | `10` | 比较的候选数量 |
+| `sc_distance_threshold` | `0.13` | 严格距离上限；越小越严格 |
+| `solid_num_range` / `solid_num_angle` / `solid_num_height` | `40` / `60` / `32` | 距离、方位、高度分箱；R-SOLiD/A-SOLiD 长度分别为前两者 |
+| `solid_candidate_count` | `30` | SOLiD 候选数量 |
+| `solid_min_similarity` | `0.99` | 最低相似度，取值 `[0,1]`，越大越严格；与 SC 距离阈值方向不同 |
+| `solid_fov_up` / `solid_fov_down` | `2.0` / `-24.8`° | 通用起始垂直视场；Unitree 文件为 `90.0` / `0.0`° |
+| `solid_min_range` / `solid_max_range` | `3.0` / `80.0` m | 距离过滤与距离分箱范围；Unitree 文件为 `0.5` / `60.0` m |
+| `solid_voxel_size` | `0.4` m | SOLiD 内部降采样；Unitree 为 `0.3`，`0` 表示关闭 |
+
+上述几何参数均已接入核心，非法分箱数、无效范围与非有限值会被拒绝。源码
+继续复用 `Descriptor/SC` 和 `Descriptor/SOLID`，没有复制另一份算法。
+`loop_candidate_radius_m`、时间近邻排除和配准验证仍在公共后端/配准配置中，
+两种描述子都需要通过这些检查；放宽描述子门槛不等于自动接受回环。
+
+**在线与 Session 的一致性。** 两种描述子统一在传感器坐标系提取；在线 SC/SOLiD
+与 Session 导出使用相同的几何设置，yaw 初值经 `body_from_sensor` 转回机体系
+后用于配准。Session 仍保存两种描述子，未选中算法的参数来自其他已加载 YAML
+或节点默认值。需要自定义两套几何时，可以在同一份描述子 YAML 中同时填写
+`sc_*` 和 `solid_*` 字段，再用 `descriptor` 选择在线算法。
+
+`session.yaml` 保持 `version: 1`，新增 `descriptor_frame`、`scan_context` 和
+`solid` 几何记录。在线描述子使用后端降采样点云，Session 保存的是完整有效扫描；
+采样不同可能使描述子数值有差异，但坐标系和参数一致。修改几何后重新录制同一
+任务的所有会话，不要把不同参数生成的描述子混用，也不要将改配置视为更新旧 Session。
+
+**离线对齐限制。** 当前 LT-SLAM 仍要求 `SCDs` 为 `20×60`；修改 SC 分箱数后，
+在线 RPGO 和 Session 导出可以运行，但不能直接交给该读取器。SOLiD 离线对齐也
+必须使用与录制相匹配的分箱、视场和范围配置。当前改动没有自动把 `session.yaml`
+的新元数据写入离线对齐器配置。默认分箱数保持原格式兼容。
+
+<a id="parameters"></a>
+## 独立执行与参数说明
+
+先运行连续 LIO 前端，再在另一个加载了工作区的终端启动后端。NCLT 示例：
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source install/setup.bash
+RUN="$PWD/maps/rpgo_$(date +%Y%m%d_%H%M%S)"
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/slam.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/loop_indoor_gicp.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/se3_lio_nclt.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/sc.yaml" \
+  enable_loop_closing:=true graph_solver:=kimera_pcm \
+  use_sim_time:=true rviz:=false \
+  session_dir:="$RUN/session" save_map_path:="$RUN/optimized_map.pcd" \
+  save_map_on_shutdown:=true
+```
+
+配置加载顺序为 `backend_config → registration_config → adapter_config → 非空 descriptor_config → 非空 Launch 覆盖项`。
+同名参数由后者覆盖。除配置路径、显示、时钟和日志外，Launch 覆盖项默认均为空，沿用 YAML。
+
+| Launch 参数 | 含义及有效值 |
+| --- | --- |
+| `backend_config` | 后端 YAML，默认 `config/backend/slam.yaml`：关键帧图、地图保存；仍兼容旧描述子字段 |
+| `descriptor_config` | 独立描述子 YAML；默认空值兼容旧命令，见上面的描述子配置说明 |
+| `registration_config` | 配准 YAML，默认 `config/registration/loop_indoor_gicp.yaml`；算法以文件内容为准 |
+| `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
+| `descriptor` | 检索描述子，`sc` 或 `solid` |
+| `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
+| `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
+| `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
+| `pcm_odom_threshold` / `pcm_lc_threshold` | 里程计一致性/回环两两一致性 Mahalanobis 门槛，非米/度；前者负值关闭对应检查 |
+| `registration_algorithm` | `gicp`、`gicp_st`、`vgicp` 或 `ndt`；设备支持矩阵见上文 |
+| `registration_device` | `cpu`、`cuda`（别名 `gpu`）；需满足编译与运行条件 |
+| `registration_num_threads` | CPU 配准线程数 |
+| `registration_voxel_resolution_m` | VGICP/NDT 内部体素尺寸，米，不是输入预采样尺寸 |
+| `input_mode` | `topics` 接标准点云/里程计；`keyframes` 接 RPGO KeyFrame 消息 |
+| `cloud_topic` / `odom_topic` | 已去畸变点云和连续里程计话题 |
+| `cloud_coordinates` | 输入点所在系，`body`、`odom` 或 `sensor` |
+| `map_frame_id` / `odom_frame_id` | 全局地图系/连续里程计系 |
+| `body_frame_id` / `sensor_frame_id` | 机体系/实际雷达系，需与输入和外参一致 |
+| `save_map_path` | 全局 PCD 输出路径，相对路径以启动目录为基准 |
+| `save_map_voxel_size` | 保存地图的体素融合尺寸，米，`0` 保留所有后端保留点 |
+| `save_map_on_shutdown` | 正常退出时是否保存地图 |
+| `use_sim_time` | 默认 `false`；回放时设置 `true` 并发布 `/clock` |
+| `rviz` / `rviz_config` | 默认 `false` / `slam.rviz`；是否打开窗口及显示配置路径 |
+| `log_level` | 默认 `info`，后端节点日志级别 |
+
+以下在对应 YAML 中配置，不是新增 Launch 参数：
+
+| YAML 参数 | 含义 |
+| --- | --- |
+| `body_from_sensor` | adapter 中 `[x,y,z,roll,pitch,yaw]`，米/度；实际雷达在机体系中的位姿，用于扫描坐标转换及 Session 导出 |
+| `sync_tolerance_s` / `sync_queue_size` | 时间匹配容差（秒）及同步队列容量 |
+| `keyframe_distance_m` / `keyframe_angle_deg` / `keyframe_max_interval_s` | 位移、转角、时间任一达到时选择关键帧 |
+| `keyframe_cloud_voxel_size` / `keyframe_cloud_max_points` | 后端保留关键帧点云的采样尺度与点数上限；显示设置不能恢复已丢弃的输入点 |
+| `sc_*` / `solid_*` | 独立描述子配置中的几何、检索门槛；完整说明见上文 |
+| `loop_min_interval` | 上次已接受回环之后的关键帧冷却间隔，抑制过密重复检测 |
+| `loop_min_time_separation_s` | 候选与当前关键帧的最少时间间隔，秒，排除时间近邻 |
+| `registration_voxel_size_m` | 配准输入的预采样体素尺寸，米 |
+| `registration_submap_max_keyframes` / `registration_submap_max_duration_s` / `registration_submap_max_travel_distance_m` | 配准子图帧数、时间、路程范围 |
+| `gicp_max_correspondence_distance_m` / `gicp_max_iterations` | 最大对应距离（米）及配准迭代上限 |
+| `quality_min_source_overlap` / `quality_min_current_frame_overlap` | 子图/当前帧覆盖率下限，取值为比例 |
+| `quality_max_inlier_mse_m2` | 内点残差均方上限，平方米；越小越严格 |
+| `quality_max_refinement_translation_m` / `quality_max_refinement_rotation_deg` | 相对候选初值允许的细化平移、旋转上限 |
+| `quality_min_information_ratio` / `quality_min_inlier_count` | 几何信息比和内点数量下限 |
+| `graph_*_translation_sigma` / `graph_*_rotation_sigma` | 图因子平移/旋转噪声标准差，米/弧度，`*` 为 prior、odom、loop |
+| `map_publish_stride` | 每隔多少个关键帧请求在线地图更新；有回环更新时也会请求发布 |
+| `map_max_keyframes` / `map_max_points_per_keyframe` / `map_voxel_size` | 在线地图显示范围和点密度限制；与完整地图文件保存分开 |
+| `path_max_poses` / `tf_publish_rate_hz` | 发布轨迹的位姿上限及 TF 发布频率 |
+
+运行时也可保存地图：
+
+```bash
+ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
+```
+
+保存文件按 [Open3D 全量显示](../../docs/6.visualization.md) 查看；
+`save_map_voxel_size:=0` 仍仅能保存后端已保留的点，并不等于原始雷达所有点。
+
+
+<a id="nclt"></a>
+## NCLT 长时间室外建图配置
+
+本组合适用于 `tools/nclt_se3_publisher.py` 的原始数据输出，
+以及 SE(3)-LIO 的 `ros/ros2/config/nclt.yaml`，覆盖 `2012-02-02`、`2012-02-18`。
+四类配置分工如下：
+
+| Launch 参数 | 文件 | 选择依据 |
+| --- | --- | --- |
+| `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 原始里程计候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
+| `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
+| `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
+| `registration_config` | [registration/outdoor.yaml](config/registration/outdoor.yaml) | CPU GICP 4 线程、0.5 m 预采样、3 m 对应距离；源子图与当前帧均须通过覆盖率检查 |
+
+**不能只按文件名选择四份 outdoor。** `adapter/outdoor.yaml` 使用 UrbanNav 外参，
+`descriptor/outdoor.yaml` 的上下视场也不对应当前 NCLT 发布器的输出坐标。
+
+发布器对原始点采用 `F=diag(1,-1,-1)`。分别读取两期前 30 个原始扫描，
+按 ring 检查 `atan2(z,hypot(x,y))`，在当前输出系中测得 ring 中值覆盖约
+**−10.67° 到 +30.67°**。因此 NCLT 的 `solid_fov_down=-10.67`、`solid_fov_up=30.67`；
+不是直接照抄 HDL-32E 标称 `−30.67°..+10.67°`。
+SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度信息堆入边界箱，
+而非简单删除视场外点。后端现已在传感器系提取描述子，外参必须与前端保持一致。
+新配置不会改写旧 Session 中已保存的描述子。跨日期合并时，两期应采用一致的描述子几何；
+旧结果需要按新配置从局部扫描重新提取描述子，或重新录制，不能只修改 session.yaml。
+
+保守的起始检索设置为 `solid_min_similarity=0.99`，而非通用 outdoor 的 `0.80`。
+这优先限制送入后续配准的弱候选，可能减少召回；不是经过完整序列搜索得到的最优门槛。
+备选 SC 保留 20×60、80 m、距离门槛 0.13，保持现有 LT-SLAM 导出格式兼容。
+
+长序列设置与限制：
+
+- 在线地图每 100 个关键帧或图更新时请求重建，最多显示最近 300 个关键帧、每帧 1000 点，
+  显示体素 0.5 m。即使 `rviz:=false`，当前实现仍会重建在线地图，所以需要限制这部分工作量。
+- 上述显示设置不删除图节点或 Session 扫描，不截断保存的完整 PCD；
+  保存仍使用所有后端保留关键帧，`save_map_voxel_size` 默认 0.2 m，`0` 关闭保存融合。
+- 图、关键帧云和描述子仍随序列增长，不能把在线显示上限当作总内存上限。
+  配准队列容量为 2，溢出淘汰旧检测任务，不删除图节点。
+- 25 m 候选门槛使用原始 LIO 位姿，累计漂移过大可能在描述子比较前排除真回访。
+  既有 2012-02-18 优化轨迹中，距离 3 m 内且相隔 30 秒以上的位姿对，原始位姿距离最大约 17.4 m，
+  因此先保留 25 m，不据此宣称所有长序列都足够。该检查基于优化轨迹，不是真值准确率评估。
+- 室外配准仍沿用公共配置的双覆盖率 >0.80、内点 MSE <0.2 m²、细化平移 ≤8 m。
+  其中 180° 细化旋转上限很宽，不能充当有效的强旋转拒绝条件；
+  这套新描述子几何与公共配准门槛尚未完成全序列精度验证，须结合 accepted/PCM 日志和地图重合检查。
+
+启动后端（先启动前端，等后端 ready 后再发布数据）：
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source install/setup.bash
+DATE=2012-02-18
+mkdir -p "$PWD/maps/nclt"
+RUN="$(mktemp -d "$PWD/maps/nclt/${DATE}_solid_XXXXXX")"
+CONFIG="$PWD/src/RPGO/config"
+
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$CONFIG/backend/nclt.yaml" \
+  adapter_config:="$CONFIG/adapter/se3_lio_nclt.yaml" \
+  descriptor_config:="$CONFIG/descriptor/nclt.yaml" \
+  registration_config:="$CONFIG/registration/outdoor.yaml" \
+  descriptor:=solid enable_loop_closing:=true graph_solver:=kimera_pcm \
+  use_sim_time:=true rviz:=false \
+  session_dir:="$RUN/session" \
+  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
+```
+
+只比较 SC 时将 `descriptor:=solid` 改为 `descriptor:=sc`，继续加载同一份 NCLT 描述子配置，
+以免导出的 SOLiD 又回到默认 KITTI 视场。
+新文件可通过绝对路径传入，无需因为增加 YAML 重编译；若安装的二进制仍早于本次描述子配置接口改动，
+需先重新构建 `rpgo`。完整三终端命令见 [Quickstart](../../docs/quickstart.md)，
+保存后的大地图见 [全量 Open3D 显示](../../docs/6.visualization.md)。

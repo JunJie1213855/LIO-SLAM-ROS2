@@ -37,8 +37,8 @@ ______________________________________________________________________
 
 ## :package: Build & Run
 
-All build and run steps run **inside Docker** — on the host you only build the
-image and drop into the container.
+The following Docker/ROS 1 instructions are upstream references. In this workspace,
+use the native **ROS 2 构建与通用运行** section and **ROS 2 执行参数说明** below.
 
 <details>
 <summary><b>ROS 1 (Noetic)</b></summary>
@@ -113,8 +113,8 @@ Avia 联用 RPGO 时，前端配置使用 `world → base_link`，后端发布 `
 
 ```bash
 ros2 launch rpgo rpgo.launch.py \
-  adapter_config:="$WS_DIR/src/RPGO/config/se3_lio_avia.yaml" \
-  registration_config:="$WS_DIR/src/RPGO/config/loop_indoor_gicp.yaml" \
+  adapter_config:="$WS_DIR/src/RPGO/config/adapter/se3_lio_avia.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/registration/loop_indoor_gicp.yaml" \
   descriptor:=sc enable_loop_closing:=true use_sim_time:=true \
   rviz:=true rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/se3_lio.rviz" \
   save_map_path:="$WS_DIR/maps/se3_avia_rpgo_$(date +%Y%m%d_%H%M%S)/optimized_map.pcd" \
@@ -345,3 +345,50 @@ python3 "$DIAGNOSTIC_PLOT" "$FILTER_CSV" --out "$PLOT_FILE"
 
 These metrics require a fresh estimator replay; they cannot be recovered from
 an existing odometry-only recording.
+
+<a id="parameters"></a>
+## ROS 2 执行参数说明
+
+从工作区根目录加载 `source install/setup.bash` 后执行：
+
+```bash
+ros2 launch se3_lio run.launch.py \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/nclt.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+| Launch 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `config` | 包内 `config/examples.yaml` | ROS 2 参数 YAML 的路径，建议传绝对路径 |
+| `use_sim_time` | `false` | `true` 使用 bag 或数据发布器的 `/clock` |
+| `rviz` | `false` | 启动前端 RViz，固定坐标系由 YAML 的 `odom_frame_id` 决定 |
+
+配置按雷达、时间格式和外参选择：[NCLT](ros/ros2/config/nclt.yaml)、
+[Avia](ros/ros2/config/avia.yaml)、[Unitree](ros/ros2/config/unitree_l1.yaml)、
+[UrbanNav](ros/ros2/config/urbannav.yaml)。NCLT 原始数据发布命令见 [Quickstart](../../../docs/quickstart.md)。
+
+| YAML 参数 | 含义 |
+| --- | --- |
+| `lidar_type` | 运行时选择 `livox`、`velodyne`、`ouster`，无需切换编译宏 |
+| `lidar_topic` / `imu_topic` | 输入话题；Livox 为 `CustomMsg`，其他为 `PointCloud2` |
+| `odom_frame_id` / `body_frame_id` | 连续里程计世界系和机体系；本工作区配置通常为 `world`、`base_link` |
+| `sensors.t_exts` | LiDAR 到 IMU 的平移 `[x,y,z]`，米 |
+| `sensors.R_exts` | LiDAR 到 IMU 的旋转矩阵，9 个行优先元素，须满足正交且行列式为 +1 |
+| `sensors.imu.acc_cov` / `sensors.imu.gyr_cov` | 加速度计、陀螺仪噪声配置 |
+| `sensors.lidar.min_range` | 最近有效距离，米 |
+| `sensors.lidar.point_filter_num` | 点采样间隔 |
+| `sensors.lidar.scan_period` | 扫描周期，秒 |
+| `sensors.lidar.stamp_at_end` | 消息时间戳是否表示扫描末端，须匹配输入点时间 |
+| `sensors.lidar.range_cov` / `sensors.lidar.angle_cov` | 点测量的距离、角度噪声参数 |
+| `downsample.resolution` | 固定采样体素尺寸，米 |
+| `max_iter` | 每帧更新的最大迭代次数 |
+| `voxel_map.resolution` / `voxel_map.max_layer` | 局部地图根体素尺寸（米）与细分层数 |
+| `voxel_map.map_sliding_en` / `voxel_map.half_map_size` | 滑动局部地图开关及各轴半宽；半宽单位为根体素数，不是米 |
+| `adaptive_voxelization.enable` | 开启自适应体素采样 |
+| `adaptive_voxelization.min_points` / `adaptive_voxelization.max_points` | 自适应采样的目标点数范围 |
+| `adaptive_voxelization.min_leaf_size` / `adaptive_voxelization.max_leaf_size` | 自适应采样尺度的下限、上限，米 |
+| `verbose` | 输出详细运行信息 |
+
+ROS 2 配置使用 `t_exts + R_exts`，不接受旧的 `q_exts`。
+`/local/odometry` 和 `/local/cloud_registered_body` 采用同一帧扫描结束时间；
+连接 RPGO 选择 `cloud_coordinates: body`。显示全局地图见 [可视化指南](../../../docs/6.visualization.md)。

@@ -147,6 +147,12 @@ if(RPGO_BUILD_TESTING)
   target_link_libraries(rpgo_backend_test PRIVATE rpgo::rpgo)
   add_test(NAME rpgo_backend_test COMMAND rpgo_backend_test)
   set_tests_properties(rpgo_backend_test PROPERTIES TIMEOUT 120)
+  add_executable(rpgo_descriptor_config_test test/descriptor_config_test.cpp)
+  target_include_directories(rpgo_descriptor_config_test PRIVATE
+    ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
+  target_link_libraries(rpgo_descriptor_config_test PRIVATE rpgo::rpgo)
+  add_test(NAME rpgo_descriptor_config_test COMMAND rpgo_descriptor_config_test)
+  set_tests_properties(rpgo_descriptor_config_test PROPERTIES TIMEOUT 120)
   add_executable(rpgo_map_writer_test test/map_writer_test.cpp)
   target_link_libraries(rpgo_map_writer_test PRIVATE rpgo::rpgo)
   add_test(NAME rpgo_map_writer_test COMMAND rpgo_map_writer_test)
@@ -186,6 +192,16 @@ if(RPGO_BUILD_ROS2)
   install(TARGETS rpgo_backend_node DESTINATION lib/${PROJECT_NAME})
   install(DIRECTORY ros2/launch/ DESTINATION share/${PROJECT_NAME}/launch)
   install(DIRECTORY ros2/rviz/ DESTINATION share/${PROJECT_NAME}/rviz)
+  # Retire exact filenames formerly installed at the config root. Other user
+  # configuration files and the runtime-library manifest remain untouched.
+  install(CODE [[
+    foreach(legacy IN ITEMS slam.yaml unitree_slam.yaml adapter.yaml
+        loop_indoor_gicp.yaml loop_outdoor_gicp.yaml se3_lio.yaml
+        se3_lio_avia.yaml se3_lio_nclt.yaml se3_lio_unitree.yaml
+        superlio_unitree.yaml superlio_urbannav.yaml)
+      file(REMOVE "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/rpgo/config/${legacy}")
+    endforeach()
+  ]])
   install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
   ament_export_targets(rpgoTargets HAS_LIBRARY_TARGET NAMESPACE rpgo::)
   ament_export_dependencies(Eigen3 PCL GTSAM Threads OpenMP rosidl_default_runtime)

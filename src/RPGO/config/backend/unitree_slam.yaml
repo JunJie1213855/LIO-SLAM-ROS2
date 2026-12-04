@@ -1,5 +1,7 @@
 loop_backend_node:
   ros__parameters:
+    # 以下描述子字段保留给旧命令；新命令用 descriptor_config:=<config目录>/descriptor/solid_unitree.yaml。
+    # 独立描述子文件后加载，同名参数覆盖这里的值。
     descriptor: sc
     solid_fov_up: 90.0
     solid_fov_down: 0.0

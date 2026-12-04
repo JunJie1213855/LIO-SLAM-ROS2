@@ -4,6 +4,31 @@
 
 从仓库内启动 Bash，将数据集变量赋值为实际目录。每个终端各自加载工作区和所需变量。同一棵 TF 树只启动一个在线回环后端。
 
+## 功能包执行与参数索引
+
+本页给出阶段串联和数据集示例；执行入口、参数默认值、单位、输入格式及配置优先级
+以对应功能包 README 为准。`名称:=值` 是 Launch 参数；算法 YAML/JSON 的键在配置文件中修改。
+
+| 功能包 | 执行与参数说明 |
+| --- | --- |
+| `super_lio_slam` | [前端及参考地图重定位](../src/Location/SuperLIO/README.md#parameters) |
+| `se3_lio` | [SE(3)-LIO、运行时读取器及 t/R 外参](../src/Location/SE3LIO/README.md#parameters) |
+| `kiss_icp` | [纯 LiDAR 里程计与 TF](../src/Location/KISS-ICP/ros/README.md#parameters) |
+| `rpgo` | [配置覆盖、回环、配准、图优化与 Session/地图保存](../src/RPGO/README.md#parameters) |
+| `scancontext_ros2` | [独立描述子提取与显示](../src/Descriptor/SC/README.md#parameters) |
+| `solid_ros`、`solid_multi_session` | [独立录制、跨会话检索与对齐](../src/Descriptor/SOLID/README.md#parameters) |
+| `session_align` | [三阶段任务 YAML 与清单交接](../src/Lifelong/SessionAlign/README.md#parameters) |
+| `ltslam` | [SC/ICP 双会话对齐](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters) |
+| `removert` | [变化检测、视场、筛帧与稳定观测导出](../src/Lifelong/LT-Mapper/ltremovert/README.md#parameters) |
+| `hba` | [分层优化、采样尺度与辅助入口](../src/BA/HBA/README.md#parameters) |
+| `balm2` | [真实数据 BA 与算法实验入口](../src/BA/BALM/README.md#parameters) |
+| `btc_loop` | [LAMM 多会话合并与结果导出](../src/Lifelong/LAMM/btc_test-master/README.md#parameters) |
+| `m_detector` | [LAMM 动态点双向清理](../src/Lifelong/LAMM/M-detector/README.md#parameters) |
+| `elite` | [首会话、后续会话及长期地图更新](../src/Lifelong/ELite/README.md#parameters) |
+| `open_lmm`、`open_lmm_ros` | [JSON 算法配置](../src/Lifelong/uni-mapper/README.md#多会话合并配置与参数说明) · [ROS 启动与 action 参数](../src/Lifelong/uni-mapper/ros/README.md#parameters) |
+
+大地图默认全量 Open3D 显示，命令见 [可视化指南](6.visualization.md)。
+
 ## 一、环境与构建
 
 在未加载旧工作区的新终端执行。
@@ -29,7 +54,7 @@ source install/setup.bash
 
 首次拉取源码时初始化子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。
 
-`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令。默认构建 11 个 ROS 2 包，GLIM 为可选工程。
+`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令。实际可发现的包以 `colcon list` 为准；可用 `--packages-select` 单独构建对应模块。
 
 每个运行终端先加载本工作区。
 
@@ -51,6 +76,9 @@ mkdir -p "$OUT"
 示例的录制数据位于 `$UNITREE_DATA/session-1` 和 `$UNITREE_DATA/session-2`。只在录制时播放 bag。已有完整 Session 可以直接跳到[对齐已有 Session](#对齐已有-session)。
 
 ### 选择 Unitree 前端
+
+参数含义分别见 [SuperLIO](../src/Location/SuperLIO/README.md#parameters) 和
+[SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters)。
 
 在终端 1 任选一种启动方式。在终端 2 启动 RPGO 时，将 `FRONTEND` 设为对应的 `superlio` 或 `se3_lio`。
 
@@ -75,6 +103,9 @@ SE(3)-LIO 的 Unitree 配置使用运行时参数 `lidar_type: velodyne`。Unitr
 
 ### 录制两段 Session
 
+本节 `backend_config`、`descriptor_config`、`adapter_config`、`registration_config` 的加载顺序、
+`descriptor` 与 `session_dir` 的含义见 [RPGO 参数表](../src/RPGO/README.md#parameters)。
+
 终端 2 在第一次录制前设置任务目录。后续同一任务复用这个 `RUN`。切换终端时把打印的绝对路径重新赋给 `RUN`。
 
 ```bash
@@ -89,16 +120,21 @@ echo "$RUN"
 ```bash
 FRONTEND=superlio  # 选 SE(3)-LIO 时改为 se3_lio
 SESSION=session-1
+case "$FRONTEND" in
+  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_unitree.yaml" ;;
+  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/indoor.yaml" ;;
+esac
 ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$WS_DIR/src/RPGO/config/unitree_slam.yaml" \
-  registration_config:="$WS_DIR/src/RPGO/config/loop_indoor_gicp.yaml" \
-  adapter_config:="$WS_DIR/src/RPGO/config/${FRONTEND}_unitree.yaml" \
-  descriptor:=solid session_dir:="$SESSIONS/$SESSION" \
+  backend_config:="$WS_DIR/src/RPGO/config/backend/indoor.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/registration/indoor.yaml" \
+  adapter_config:="$ADAPTER_CONFIG" \
+  descriptor_config:="$WS_DIR/src/RPGO/config/descriptor/indoor.yaml" \
+  session_dir:="$SESSIONS/$SESSION" \
   use_sim_time:=true rviz:=true \
   rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz"
 ```
 
-`descriptor:=sc` 选 Scan Context，也可编辑 RPGO YAML 的 `descriptor`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和 SOLiD 视场参数与前端配置对齐。
+Unitree 本例按室内场景加载四类 `indoor.yaml` 配置（Super-LIO 使用其专用 adapter）；默认选择 SOLiD，改用 SC 时只加 `descriptor:=sc`，仍保留室内的两套门槛。SC 距离上限 `0.10`、SOLiD 相似度下限 `0.99`，源子图和当前帧的配准覆盖率均须 `>90%`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和描述子文件中的视场、范围与实际数据对齐。具体参数、覆盖顺序和离线分箱限制见 [RPGO 描述子配置](../src/RPGO/README.md#描述子独立配置)。
 
 终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `session-2`。
 
@@ -114,6 +150,10 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
 若对齐时报缺少 `singlesession_posegraph.g2o`，先核对输入路径和录制终端的保存日志。录制未完成时，重新录制缺失的那一段。
 
 ### 对齐已有 Session
+
+任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)；
+算法参数按 `method` 查阅 [LT-SLAM](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters)
+或 [SOLiD](../src/Descriptor/SOLID/README.md#parameters)。
 
 三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。默认打开 RViz，在任一命令末尾加 `rviz:=false` 即可在无桌面环境运行。每次计算使用新的输出目录。
 
@@ -145,6 +185,11 @@ ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。RViz 显示参考与查询会话的点云及轨迹，可检查墙面、柱子和地面在重叠区是否重合。
 
 ### 用 Removert 更新地图，再运行 BA
+
+视场、`keyframe_gap`、帧范围及静态判定参数见
+[Removert 参数表](../src/Lifelong/LT-Mapper/ltremovert/README.md#parameters)；
+BA 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)，
+求解器入口分别见 [HBA](../src/BA/HBA/README.md#parameters) 和 [BALM2](../src/BA/BALM/README.md#parameters)。
 
 以下命令接上一步。若对齐时改了 `output_dir`，也同步替换命令中的 `alignment.yaml` 路径。Unitree L1 示例按参考会话帧数和雷达视场生成本次 Removert 参数：
 
@@ -203,6 +248,9 @@ ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 
 ### 选择 UrbanNav 前端
 
+`config` 与 `sensor_config` 属于不同前端，参数分别见
+[SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters) 和 [SuperLIO](../src/Location/SuperLIO/README.md#parameters)。
+
 在终端 1 任选一种启动方式。SE(3)-LIO 的 UrbanNav 配置使用运行时参数 `lidar_type: velodyne`，两份配置使用相同的 UrbanNav 雷达外参。
 
 **Super-LIO**
@@ -225,6 +273,8 @@ ros2 launch se3_lio run.launch.py \
 
 ### 启动 RPGO 并录制 Session
 
+配准算法、设备、误差验收门槛和保存设置见 [RPGO README](../src/RPGO/README.md#parameters)。
+
 在终端 2 将 `FRONTEND` 设为终端 1 所选的前端，第一次录制时设置任务目录。两条路线均使用 SOLiD 和室外 CPU VGICP。
 
 ```bash
@@ -234,8 +284,8 @@ SESSIONS="$RUN/sessions"
 mkdir -p "$SESSIONS"
 
 case "$FRONTEND" in
-  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/superlio_urbannav.yaml" ;;
-  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/se3_lio.yaml" ;;
+  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_urbannav.yaml" ;;
+  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/outdoor.yaml" ;;
 esac
 ```
 
@@ -244,14 +294,19 @@ esac
 ```bash
 SESSION=session-1
 ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$WS_DIR/src/RPGO/config/slam.yaml" \
-  registration_config:="$WS_DIR/src/RPGO/config/loop_outdoor_gicp.yaml" \
+  backend_config:="$WS_DIR/src/RPGO/config/backend/outdoor.yaml" \
+  registration_config:="$WS_DIR/src/RPGO/config/registration/outdoor.yaml" \
   adapter_config:="$ADAPTER_CONFIG" \
-  descriptor:=solid use_sim_time:=true \
+  descriptor_config:="$WS_DIR/src/RPGO/config/descriptor/outdoor.yaml" \
+  use_sim_time:=true \
   rviz:=true rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz" \
   save_map_path:="$RUN/${SESSION}_optimized_map.pcd" save_map_on_shutdown:=true \
   session_dir:="$SESSIONS/$SESSION"
 ```
+
+UrbanNav 本例使用室外 `outdoor.yaml` 配置（Super-LIO 使用其专用 adapter）。
+SC 距离上限 `0.20`、SOLiD 相似度下限 `0.95`，源子图和当前帧覆盖率均须 `>80%`；
+切换 SC 时加 `descriptor:=sc`。四类参数的分工和单位见 [RPGO 场景配置](../src/RPGO/README.md#室内--室外参数对比)。
 
 ### 回放与保存
 
@@ -271,7 +326,103 @@ ros2 bag play "$URBANNAV_BAG" \
 ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 ```
 
+## NCLT：SE(3)-LIO + RPGO，两期原始数据
+
+前端标定、输入时间与运行参数见 [SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters)，
+后端适配、回环与地图保存见 [RPGO](../src/RPGO/README.md#parameters)。
+
+本机 `/home/ros/dataset/NCLT` 包含：
+
+| 日期 | 同步点云文件数 | 同步点云时间跨度 | 原始雷达数据 | IMU |
+| --- | ---: | ---: | --- | --- |
+| `2012-02-02` | 29,527 | 约 98.6 分钟 | `2012-02-02_vel/2012-02-02/velodyne_hits.bin` | `2012-02-02_sen/2012-02-02/ms25.csv` |
+| `2012-02-18` | 26,930 | 约 89.9 分钟 | `2012-02-18_vel/2012-02-18/velodyne_hits.bin` | `2012-02-18_sen/2012-02-18/ms25.csv` |
+
+这些是已解压的原始数据，不是 rosbag。目录内的 `publisher_ws` 已有一个同步点云发布器，
+但官方 `velodyne_sync` 已做过运动补偿，并保存在车体坐标系中，不能按原始雷达帧
+再次估算方位角时间、去畸变或套用雷达到 IMU 的外参。
+这里使用工作区的 [nclt_se3_publisher.py](../tools/nclt_se3_publisher.py)，直接读取
+`velodyne_hits.bin` 和 `ms25.csv`，不转换大体积 bag，也不使用数据集的里程计或真值。
+格式、坐标系及标定依据为 [NCLT 官方文档](https://robots.engin.umich.edu/nclt/nclt.pdf)
+Table 4、Table 8–9 和 Section 7.3。
+
+发布器将原始包按 0.1 秒分组，保留包 UTIME，以包时间近似包内各点时间；
+官方给出的单包采集跨度不超过 552.96 微秒，因此这仍是包级时间近似，并非逐激光束精确时间。
+输出 PointCloud2 包含 `float32 time`、`float32 intensity` 和 `uint16 ring`。
+雷达和 IMU 都用 `diag(1,-1,-1)` 转成 z 向上的坐标系；配套 `nclt.yaml` 的
+`t_exts=[0.112,-0.176,0.247]` 和 `R_exts` 由官方标定变换复合得到。
+本机旧同步发布器的 IMU 使用了不同的轴变换，不能混用它的 IMU 与这里的配置。
+
+以下三个终端都从本工作区根目录加载 `install/setup.bash`，只启动一套数据发布器。
+本次新增的是 Python 工具和 YAML，现有已编译的 `se3_lio`、`rpgo` 可直接使用；无需编译
+数据目录中的 ROS 1 工具。
+
+终端 1：
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source /home/ros/ros_ws/LIO-SLAM-ROS2/install/setup.bash
+
+ros2 launch se3_lio run.launch.py \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/nclt.yaml" \
+  use_sim_time:=true rviz:=false
+```
+
+终端 2，长时间室外建图选择 NCLT 专用后端、适配器和描述子，配准使用新版室外配置。
+选择依据、当前坐标下的视场以及保守门槛见 [RPGO 的 NCLT 配置说明](../src/RPGO/README.md#nclt)。
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source /home/ros/ros_ws/LIO-SLAM-ROS2/install/setup.bash
+DATE=2012-02-02
+mkdir -p "$PWD/maps/nclt"
+RUN="$(mktemp -d "$PWD/maps/nclt/${DATE}_solid_XXXXXX")"
+
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/nclt.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/se3_lio_nclt.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/nclt.yaml" \
+  descriptor:=solid enable_loop_closing:=true graph_solver:=kimera_pcm \
+  use_sim_time:=true rviz:=false \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz" \
+  session_dir:="$RUN/session" \
+  save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
+```
+
+默认不启动在线 RViz；保存地图后使用 [Open3D 全量查看](6.visualization.md)。
+只对比 SC 时追加 `descriptor:=sc`，继续加载 NCLT 描述子文件，以保留两种导出描述子的正确几何。
+
+终端 3，在 `Loop backend ready` 后发布：
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source /home/ros/ros_ws/LIO-SLAM-ROS2/install/setup.bash
+
+python3 tools/nclt_se3_publisher.py \
+  --dataset-root /home/ros/dataset/NCLT \
+  --date 2012-02-02 --rate 1.0
+```
+
+先做短段检查时，在终端 3 追加 `--max-frames 200`；`--start-offset` 的单位是数据秒。
+`--max-frames` 默认 `0`，即完整序列。1.0 是目标实时倍率，实际速度以发布器和前后端处理能力为准。
+发布器输出 `Finished` 后等待前后端队列处理完成，再正常停止前端和 RPGO；
+后端会保存 `$RUN/optimized_map.pcd` 和 `$RUN/session/`，包括局部点云、描述子和位姿图。
+
+运行第二期时，先结束第一期的前端、后端和发布器，重新启动终端 1、2；
+终端 2 改为 `DATE=2012-02-18`，终端 3 改为 `--date 2012-02-18`。
+两期分别估计独立世界坐标系，不能只换日期并沿用前端状态；跨日期合并需在录制完毕后
+另做 SessionAlign 多会话对齐，见第二节。短段接口验证不等同于完整序列精度或回环率评估。
+
+原始格式检查：
+
+```bash
+python3 -m unittest tests.test_nclt_se3_publisher -v
+```
+
 ## 四、参考地图重定位
+
+`map_path`、先验、地图采样和配准参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#parameters)。
 
 停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的 PCD 绝对路径。
 
@@ -293,6 +444,8 @@ ros2 topic echo /lio/relocation/status \
 
 ## 五、独立查看 Scan Context
 
+话题、输出目录及 RViz 配置参数见 [Scan Context README](../src/Descriptor/SC/README.md#parameters)。
+
 ```bash
 ros2 launch scancontext_ros2 visualize_descriptors.launch.py \
   input_topic:=/unilidar/cloud \
@@ -301,32 +454,24 @@ ros2 launch scancontext_ros2 visualize_descriptors.launch.py \
 
 另开终端发布相应点云或播放包含该话题的 bag。节点保存逐帧描述子 CSV，并发布 `/scancontext/image`。无图形界面时使用同包的 `scancontext_extract.launch.py` 和相同参数。完整 Session 用第二节的 RPGO 命令录制。
 
-## 六、GLIM 多会话合并（可选）
+## 六、离线大地图查看（Open3D）
 
-GLIM 位于 `src/Lifelong/glim`，默认由 `COLCON_IGNORE` 排除。已安装兼容的 gtsam_points、Iridescence 等依赖，并已有原生 GLIM dump 时，可单独启用 Viewer：
-
-```bash
-mv src/Lifelong/glim/COLCON_IGNORE src/Lifelong/glim/COLCON_IGNORE.disabled
-colcon build --executor sequential --packages-select glim
-source install/setup.bash
-ros2 run glim offline_viewer "$OUT/session-1_dump"
-```
-
-Viewer 的配准与合并操作见 [GLIM 合并说明](../src/Lifelong/glim/docs/mapping_merge_pipeline.md)。将合并结果保存到 `$OUT/merged_dump` 后，可导出点云：
+保存的全局 PCD 默认使用 Open3D 独立查看器，不需要 ROS 点云发布器：
 
 ```bash
-/usr/bin/python3 tools/glim2lio.py \
-  --dump "$OUT/merged_dump" --out "$OUT/merged_export" \
-  --global-cloud --global-voxel-size 0.2
+python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd
 ```
 
-输出为 `$OUT/merged_export/merged.pcd`。当前 `tools/lio2glim.py` 仍需适配新版源码路径。手中的数据是 RPGO 或旧 SOLiD Session 时，使用第二节的统一对齐入口。恢复默认构建范围时将 `COLCON_IGNORE.disabled` 改回 `COLCON_IGNORE`。
+默认黑色背景、强度着色，直接加载 PCD 全部点，不降采样、不限制显示点数。
+`T` 俯视、`R` 恢复视角、`I` 强度着色、`H` 高度着色、`Q` 关闭。
+需要采样预览时才追加 `--voxel-size 1 --max-points 500000`。
+全量地图命令、NCLT/HBA 示例、快捷键和 RViz/TF 配置见 [可视化指南](6.visualization.md)。
 
 ## 七、旧版命令迁移
 
 | 以前的入口 | 当前常用入口 |
 | --- | --- |
-| `solid_ros solid.launch.py`，在线回环或录制 Session | `rpgo rpgo.launch.py`，用 `descriptor:=solid` 和 `session_dir:=...` |
+| `solid_ros solid.launch.py`，在线回环或录制 Session | `rpgo rpgo.launch.py`，用 `descriptor_config:=.../descriptor/solid.yaml`（Unitree 选 `solid_unitree.yaml`）和 `session_dir:=...` |
 | `solid_multi_session align.launch.py` 或 `ltslam run.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid` 或 `ltslam` |
 | 手动生成 Removert 参数里的扫描和位姿路径 | `ros2 launch session_align update.launch.py config:=...`，读取统一的 `alignment.yaml` |
 | 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
@@ -359,3 +504,94 @@ ros2 launch session_align ba.launch.py config:="$BA_RUN/ba.yaml"
 ```
 
 输出写到 `$BA_RUN/result/`，包含 `final_map.pcd`、优化后轨迹和结果清单 `ba.yaml`。RViz 默认开启，可以切换优化前后的图层。BALM2 可改用 `visualization: live` 查看迭代，追加 `rviz:=false` 可关闭可视化。
+
+
+## 八、其他功能包的独立运行
+
+以下命令从工作区根目录、已加载 `install/setup.bash` 的终端运行。
+占位输入须先按链接中的格式准备；这些入口分别执行，不是同一任务的连续步骤。
+
+### 单个 RPGO Session 直接运行 HBA
+
+准备工具和结果坐标约定见 [BA 指南](4.lidar_mapba.md)，
+`total_layer_num`、线程、三种采样尺度及文件编号含义见 [HBA README](../src/BA/HBA/README.md#parameters)。
+下面的四层配置针对本机 5006 帧 NCLT 输入，小序列按 README 减少层数。
+
+```bash
+SESSION=/absolute/path/to/recorded_session
+HBA_DATA="$OUT/hba_$(date +%Y%m%d_%H%M%S)"
+python3 tools/session_hba.py prepare "$SESSION" "$HBA_DATA"
+ros2 launch hba hba.launch.py data_path:="$HBA_DATA" \
+  pcd_name_fill_num:=6 total_layer_num:=4 thread_num:=2 \
+  downsample_size:=0.3 global_downsample_size:=0.5 \
+  merged_downsample_size:=0.3 rviz:=false \
+&& python3 tools/session_hba.py export "$HBA_DATA" \
+  --output "$HBA_DATA/optimized_map_full.pcd" --voxel 0
+```
+
+完成后用第六节的 Open3D 查看保存 PCD，显示阶段默认不降采样。
+
+### KISS-ICP：纯 LiDAR 前端
+
+输入话题、TF 方向、YAML 优先级和算法参数见
+[KISS-ICP ROS 2 README](../src/Location/KISS-ICP/ros/README.md#parameters)。
+
+```bash
+ros2 launch kiss_icp odometry.launch.py \
+  topic:=/velodyne_points base_frame:=velodyne invert_odom_tf:=false \
+  use_sim_time:=true visualize:=true
+# 另一个终端回放
+ros2 bag play /absolute/path/to/rosbag2 --clock --topics /velodyne_points
+```
+
+### ELite：首会话与后续会话
+
+先按 [ELite 执行与参数](../src/Lifelong/ELite/README.md#parameters) 准备两份配置，
+首会话不填 `settings.prev_output_dir`，后续会话指向首轮结果并提供初始变换。
+
+```bash
+ros2 launch elite run.launch.py config:=/absolute/path/to/first.yaml rviz:=false
+# 首轮成功后再运行
+ros2 launch elite run.launch.py config:=/absolute/path/to/next.yaml rviz:=false
+```
+
+### LAMM：多会话合并、结果导出与动态点清理
+
+先按 [LAMM 输入与算法配置](../src/Lifelong/LAMM/README.md#合并配置文件与参数说明)
+准备编号 PCD 目录与位姿。Launch 参数见 [btc_loop README](../src/Lifelong/LAMM/btc_test-master/README.md#parameters)。
+
+```bash
+LAMM_DATA=/absolute/path/to/prepared_lamm_sessions
+LAMM_CONFIG="$WS_DIR/src/Lifelong/LAMM/btc_test-master/config/merge_outdoor.yaml"
+ros2 launch btc_loop rgb_multi_mapping.launch.py \
+  root_dir:="$LAMM_DATA" data_num:=2 is_body:=true \
+  setting_path:="$LAMM_CONFIG" icp_threshold:=0.3 rviz:=false
+# 合并成功后导出 result.pcd
+ros2 launch btc_loop load_cloud.launch.py \
+  root_dir:="$LAMM_DATA" load_dir:="$LAMM_DATA" data_num:=2 \
+  is_body:=true is_rgb:=false setting_path:="$LAMM_CONFIG" rviz:=false
+```
+
+`is_body:=true` 要求输入扫描在局部系；世界系扫描使用 `false`，合并与导出保持一致。
+动态点清理是单独入口，输入改为 `pose.txt + pcd/`，时间戳单位、两种配置文件与输出目录见
+[m_detector README](../src/Lifelong/LAMM/M-detector/README.md#parameters)：
+
+```bash
+ros2 launch m_detector load_cloud_rgb.launch.py \
+  load_dir:=/absolute/path/to/removal_data is_rgb:=false rviz:=false
+```
+
+### OpenLMM：JSON 配置与 action 执行
+
+先按 [JSON 配置指南](../src/Lifelong/uni-mapper/README.md#多会话合并配置与参数说明)
+准备完整配置目录。Launch 与 action 参数见 [ROS 适配器 README](../src/Lifelong/uni-mapper/ros/README.md#parameters)。
+
+```bash
+ros2 launch open_lmm_ros open_lmm_rviz.launch.py \
+  config_path:=/absolute/path/to/openlmm_config use_rviz:=false
+# 另一个已加载工作区的终端提交任务
+ros2 action send_goal /open_lmm_ros/execute \
+  open_lmm_ros/action/ExecutePipeline '{kind: 0}' --feedback
+```
+
+启动节点不自动运行流程；`use_rviz:=true` 时也可在 OpenLMM Control 面板发起任务。

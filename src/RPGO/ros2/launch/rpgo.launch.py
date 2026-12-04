@@ -26,10 +26,18 @@ def _backend(context):
                        ('save_map_voxel_size', float), ('save_map_on_shutdown', bool)]:
         if LaunchConfiguration(name).perform(context):
             overrides[name] = ParameterValue(LaunchConfiguration(name), value_type=kind)
+    parameters = [LaunchConfiguration('backend_config'), LaunchConfiguration('registration_config'),
+                  LaunchConfiguration('adapter_config')]
+    descriptor_config = LaunchConfiguration('descriptor_config').perform(context)
+    if descriptor_config:
+        descriptor_path = Path(descriptor_config).expanduser().resolve()
+        if not descriptor_path.is_file():
+            raise ValueError(f'Descriptor config does not exist: {descriptor_path}')
+        parameters.append(str(descriptor_path))
+    parameters.append(overrides)
     return [Node(package='rpgo', executable='rpgo_backend_node', name='loop_backend_node',
                  output='screen', namespace='', additional_env={'LD_LIBRARY_PATH': path},
-                 parameters=[LaunchConfiguration('backend_config'), LaunchConfiguration('registration_config'),
-                             LaunchConfiguration('adapter_config'), overrides],
+                 parameters=parameters,
                  arguments=['--ros-args', '--log-level', LaunchConfiguration('log_level')],
                  sigterm_timeout='120', sigkill_timeout='120')]
 
@@ -37,9 +45,11 @@ def _backend(context):
 def generate_launch_description():
     share = FindPackageShare('rpgo')
     config = lambda name: PathJoinSubstitution([share, 'config', name])
-    args = [DeclareLaunchArgument('backend_config', default_value=config('slam.yaml')),
-            DeclareLaunchArgument('registration_config', default_value=config('loop_indoor_gicp.yaml')),
-            DeclareLaunchArgument('adapter_config', default_value=config('adapter.yaml')),
+    args = [DeclareLaunchArgument('backend_config', default_value=config('backend/slam.yaml')),
+            DeclareLaunchArgument('registration_config', default_value=config('registration/loop_indoor_gicp.yaml')),
+            DeclareLaunchArgument('adapter_config', default_value=config('adapter/default.yaml')),
+            DeclareLaunchArgument('descriptor_config', default_value='',
+                                 description='Descriptor YAML; empty preserves legacy backend YAML/defaults'),
             DeclareLaunchArgument('log_level', default_value='info'),
             DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false'])]
     for name in ['descriptor', 'session_dir', 'enable_loop_closing', 'graph_solver', 'pcm_odom_threshold', 'pcm_lc_threshold', 'registration_algorithm', 'registration_device', 'registration_num_threads',

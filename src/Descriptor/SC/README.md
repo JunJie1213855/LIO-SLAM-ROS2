@@ -34,3 +34,27 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 - `SCManager()` 保持 20 环、60 扇区、80 m 半径和 2 m 高度偏移；`SCManager(rings, sectors, radius, height=2.0)` 支持运行时几何参数。OpenLMM 的参数转换、动态插件入口与构建保留在其项目内，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
 - RPGO 通过 `descriptor` 选择 SC 或 SOLiD。LT-SLAM 的检索仍使用 SC。
 - 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/3.lifelong_removert.md)。
+
+<a id="parameters"></a>
+## 执行参数说明
+
+| Launch 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `input_topic` | `/points_raw` | `sensor_msgs/PointCloud2` 输入话题 |
+| `output_dir` | `/tmp/scancontext_descriptors` | 逐帧 SC 矩阵 CSV 的输出目录 |
+| `rviz_config` | 包内 SC RViz 配置 | 仅 `visualize_descriptors.launch.py` 接受，指定显示布局 |
+
+两个入口的命令分别为：
+
+```bash
+source install/setup.bash
+ros2 launch scancontext_ros2 scancontext_extract.launch.py \
+  input_topic:=/unilidar/cloud output_dir:=/absolute/path/to/sc_output
+# 需要图像窗口时改用下面的入口，两者任选一个
+ros2 launch scancontext_ros2 visualize_descriptors.launch.py \
+  input_topic:=/unilidar/cloud output_dir:=/absolute/path/to/sc_output
+```
+
+独立提取器没有 `descriptor:=`、回环门槛或图优化参数。
+用于在线回环的 SC 候选数量、距离门槛和几何验证在 [RPGO](../../RPGO/README.md#parameters) 配置，
+OpenLMM 的描述子几何在其 JSON 配置中设置。

@@ -76,8 +76,16 @@ To test on your own data, please prepare the file structure as follows: a folder
 * `total_layer_num`: number of layers used in HBA. Default value is `3`.
 * `pcd_name_fill_num`: number of prefix zeros in pcd file name (e.g., if pcd starts with `00000.pcd`, please fill in `5`). Default value is `0`.
 * `thread_num`: number of threads used in cpu parallel computation. Default value is `16`.
+* `downsample_size`: local BA sampling in metres. Default `0.1`; `0` disables sampling.
+* `global_downsample_size`: global BA sampling in metres. Default `0.1`.
+* `merged_downsample_size`: sampling of merged submaps passed to the next layer. Default `0.05`.
+
+For approximately 5,000 scans on a 16 GB machine, start with
+`total_layer_num:=4 thread_num:=2 downsample_size:=0.3 global_downsample_size:=0.5 merged_downsample_size:=0.3 rviz:=false`.
+The additional layer reduces the global window; coarser sampling reduces geometric
+detail as well as memory use. Original input scans are retained for map export.
+
 #### in `hba.hpp` file
-* `downsample_size`: leaf size used for point cloud downsampling of each LiDAR scan. Default value is `0.1`.
 * `voxel_size`: initial voxel size used in LiDAR BA. Default value is `4.0`.
 * `eigen_ratio`: threshold used to determine whether this voxel contains valid plane feature. Larger value means less strict threshold. Default value is `0.1`.
 * `reject_ratio`: threshold used to reject the largest certain amount of voxels (residuals) used in optimization. Default value is `0.05`.
@@ -135,3 +143,52 @@ In the development of **HBA**, we stand on the state-of-the-art work: [BALM2](ht
 The source code is released under [GPLv2](LICENSE) license.
 
 We are still working on improving the performance and reliability of our codes. For any technical issues, please contact us via email xliuaa@connect.hku.hk. For commercial use, please contact Dr. Fu Zhang fuzhang@hku.hk.
+
+<a id="parameters"></a>
+## ROS 2 执行参数说明
+
+先准备 `pcd/` 和空白分隔的 `pose.json`（`tx ty tz qw qx qy qz`），
+使用独立工作目录，程序完成时会更新其中的位姿文件。5006 帧 NCLT 的命令示例：
+
+```bash
+source install/setup.bash
+HBA_DATA=/absolute/path/to/prepared_hba
+ros2 launch hba hba.launch.py data_path:="$HBA_DATA" \
+  pcd_name_fill_num:=6 total_layer_num:=4 thread_num:=2 \
+  downsample_size:=0.3 global_downsample_size:=0.5 \
+  merged_downsample_size:=0.3 rviz:=false
+```
+
+| `hba.launch.py` 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `data_path` | 空，运行时必填 | 含 `pcd/` 与 `pose.json` 的工作目录 |
+| `pcd_name_fill_num` | `0` | PCD 编号宽度；`6` 对应 `000000.pcd`，`0` 对应 `0.pcd` |
+| `total_layer_num` | `3` | 分层数量，至少 2；各层至少有 10 个位姿，长序列增加层数可缩小顶层窗口 |
+| `thread_num` | `16` | 分层窗口工作线程与内部求解线程设置；不是总线程数的严格上限 |
+| `downsample_size` | `0.1` | 局部 BA 输入采样尺度，米，`0` 关闭采样 |
+| `global_downsample_size` | `0.1` | 顶层全局 BA 输入采样尺度，米，`0` 关闭 |
+| `merged_downsample_size` | `0.05` | 传给下一层的合并子图采样尺度，米，`0` 关闭 |
+| `rviz` | `false` | 是否启动 HBA 调试 RViz；保存的大地图使用 Open3D 查看 |
+
+这些采样值影响优化用的几何约束，不是地图查看器的采样参数。
+本机 16 GB 内存的 5006 帧输入使用上述四层配置已完整运行；小数据不要直接照搬四层。
+单 RPGO Session 的准备、地图坐标恢复及强度保留见 [BA 指南](../../../docs/4.lidar_mapba.md)。
+
+辅助入口：
+
+```bash
+ros2 launch hba visualize.launch.py file_path:="$HBA_DATA" \
+  pcd_name_fill_num:=6 downsample_size:=0.1 marker_size:=0.5 rviz:=true
+ros2 launch hba MME_evaluate.launch.py file_path:=/absolute/path/to/map.pcd THR_NUM:=8
+```
+
+| 辅助参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| visualize 的 `file_path` | 空，必填 | HBA 数据目录，不是单张地图文件 |
+| `downsample_size` / `pcd_name_fill_num` | `0.1` / `0` | 可视化读取采样尺寸（米）与文件编号宽度 |
+| `marker_size` / `rviz` | `0.5` / `true` | 位姿标记尺寸及窗口开关 |
+| MME 的 `file_path` | 空，必填 | 待评价的单张 PCD 文件 |
+| `THR_NUM` | `8` | MME 评价线程数，参数名区分大小写 |
+
+完整地图默认按 [Open3D 全量显示](../../../docs/6.visualization.md) 查看；
+原生 visualize 会拼接扫描并发布 ROS 地图。

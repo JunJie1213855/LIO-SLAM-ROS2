@@ -117,3 +117,44 @@ cmake --install build/rpgo_integrated_clean
 GICP 日志的 `Rejected` 及未达到门限的已计算指标标红；`Accept` 与通过验收的两项覆盖率标绿。字段统一使用 `Initial`、`MSE`、`Overlap`、`CurrentOverlap`、`Inliers`、`InfoRatio`、`FineMs`、`Stage`、`Algorithm`、`Device` 等样式，保留配置中的原始参数名。数值附带实际验收门限。点数和修正量拒绝分支补充对应指标；尚未计算的指标显示 `N/A`。精配准在计算信息比值之前用 NaN 标记该诊断值，区分“未计算”与实际测得的零值，未改变验收门限或配准算法。图后端日志同样使用局部红绿颜色，并以 `Stage=PCMNotSelected` 区分 PCM 未入选。
 
 验证：构建通过，CTest 6/6 通过。新增日志测试覆盖用户给出的低覆盖率示例、严格覆盖率/MSE 边界、点数不足、修正量过大及未计算指标；ROS 合成接受和拒绝测试均通过，并检查日志中的实际 ANSI 红绿控制码。接受测试仍将 1 m 合成漂移降至约 0.0105 m；拒绝测试没有修改轨迹。未播放数据集。
+
+## 独立描述子配置验证（2026-12-04）
+
+- ROS 2 `rpgo` 包编译安装成功，三份 `config/descriptor/*.yaml` 与 launch 均已安装。
+- 七项原生 CTest 全部通过；新增 `rpgo_descriptor_config_test` 使用非默认 SC/SOLiD
+  分箱及带旋转、平移的外参，检查在线回环、SC 半径裁剪、传感器坐标、保存扫描与
+  描述子的对应关系、Session 元数据，以及非法几何参数拒绝。
+- 隔离 ROS domain 下实际启动后，通过参数服务验证 SC、通用 SOLiD、Unitree SOLiD、
+  旧 Unitree 命令及自定义分箱/显式 launch 覆盖。无输入数据、无 RViz 窗口。
+- 不存在的 `descriptor_config` 在节点启动前明确报错。
+- README/Quickstart 的 Bash 代码块语法检查通过。
+
+默认几何与文件格式保留。当前 LT-SLAM 的 SC 读取器仍要求 20×60；本轮没有修改
+离线对齐器或自动同步其几何参数。测试使用合成点云，不代表真实数据集的对齐精度。
+
+## 配置目录分组验证（2026-12-04）
+
+- 原有 11 份平铺配置迁移到 `backend/`、`registration/`、`adapter/`；三份描述子
+  配置继续位于 `descriptor/`。参数值保留，两个 backend 文件仅修订注释。
+- `rpgo` 包重新构建安装成功，安装目录含四类共 14 份 YAML；仅清理包曾经安装的
+  11 个旧平铺文件名，保留运行时库路径清单及其他自定义文件。
+- 实际启动验证 SC、通用 SOLiD、Unitree SOLiD、既有算法选择入口及显式参数覆盖；
+  缺失描述子文件仍在节点启动前报错。默认配置路径与别名 launch 的参数展示正确。
+- NCLT 发布器/前端外参配置的 5 项测试通过，相关测试路径已迁移到 `adapter/`。
+- 维护中的 RPGO 配置引用与 Bash 示例已检查，显式旧路径命令需使用新子目录。
+
+## 四类 indoor / outdoor 场景配置验证（2026-12-04）
+
+- `backend/`、`descriptor/`、`registration/`、`adapter/` 各新增 `indoor.yaml`
+  和 `outdoor.yaml`，保持现有四个 launch 参数，不新增总入口或加载层。
+- 室内 SC 距离上限 0.10、SOLiD 最低相似度 0.99；室外分别为 0.20、0.95。
+  源子图与当前帧覆盖率分别使用严格 >90% / >80% 门槛。
+- 每套四类配置字段无重叠；adapter 外参与既有 SE(3)-LIO Unitree/UrbanNav
+  配置相同，室外 SOLiD 视场与量程复用已有 UrbanNav 传感器配置。
+- 包构建安装通过，八份源配置与安装配置解析后内容一致。
+- 隔离 ROS domain、无输入数据、无 RViz 下实际启动六组组合：两场景×两描述子
+  的 SE(3)-LIO 组合，以及两场景的 Super-LIO 专用 adapter 组合。通过参数服务
+  核对每组 81/82 个有效参数，包括两个覆盖率门槛与外参。
+- README 与 Quickstart 场景命令、文件链接和 Bash 语法检查通过。
+
+这些数值是按场景区分严格程度的起始参数；本轮未进行真实数据集精度评估。

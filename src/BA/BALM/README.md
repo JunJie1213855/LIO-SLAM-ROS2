@@ -150,3 +150,41 @@ In the development of this package, we refer to [FAST-LIO2](https://github.com/h
 
 [BALM知乎链接](https://zhuanlan.zhihu.com/p/711383612)
 
+<a id="parameters"></a>
+## ROS 2 参数说明
+
+真实数据的批处理命令：
+
+```bash
+source install/setup.bash
+ros2 launch balm2 benchmark_realworld.launch.py \
+  file_path:=/absolute/path/to/input_containing_datas \
+  output_poses:=/absolute/path/to/new/optimized_poses.txt \
+  voxel_size:=2.0 interactive:=false keep_alive:=false rviz:=false
+```
+
+`file_path` 是包含 `datas/` 的父目录，输入布局见上方 Run 小节。
+`output_poses` 输出恢复到原输入地图坐标系的 KITTI 12 列位姿，供后续地图重建使用。
+
+| 参数 | 默认值 | 适用入口与含义 |
+| --- | --- | --- |
+| `rviz` | `true` | 所有 launch：打开 RViz |
+| `interactive` | `false` | 所有 launch：是否等待终端交互；需要交互时直接 `ros2 run` |
+| `keep_alive` | `true` | 所有 launch：计算结束后继续保留发布器；批处理设 `false` |
+| `file_path` | 安装包 share 目录 | realworld、consistency：包含相应 `datas/` 的父目录 |
+| `voxel_size` | `2.0` | realworld：平面关联初始体素尺寸，米，不是输出地图采样尺寸 |
+| `output_poses` | 空 | realworld：可选 KITTI 位姿输出文件 |
+| `winSize` | virtual `20`，compare `10` | 合成实验的位姿数量，至少 2 |
+| `sufSize` | `20` | 合成实验的平面数量，至少 3，保留源码拼写 |
+| `ptsSize` | `40` | 合成实验每平面、每位姿的点数，至少 3 |
+| `point_noise` | `0.01` | 合成点噪声尺度 |
+| `surf_range` | `2.0` | 合成场景平面中心生成范围，正值 |
+| `tseed` | `2` | 合成实验随机种子，便于重复对比 |
+| `full_flag` | `0` | virtual 的上游兼容字段；当前实现读取后不参与求解分支 |
+| `method` | `PA_test` | compare：`PA_test`、`BAREG_test`、`BALM1_test` 或 `EF_test` |
+| `pnoise` | `0.02` | consistency：注入噪声参数 |
+| `playback_rate` | `10.0` | consistency：结果播放频率，Hz |
+
+合成与对比入口用于算法实验，不能把真实扫描目录直接当作其输入。
+统一稳定观测流程使用 [SessionAlign](../../Lifelong/SessionAlign/README.md#parameters) 的
+`method: balm2`；实时迭代预览用 `visualization: live`，最终大地图用 Open3D。

@@ -46,6 +46,8 @@ namespace rpgo
     double candidate_radius_m = 15.0;
     int sc_candidate_count = 10;
     double sc_distance_threshold = 0.13;
+    int sc_num_rings = 20, sc_num_sectors = 60;
+    double sc_max_radius = 80.0, sc_lidar_height = 2.0;
     double loop_min_time_separation_s = 30.0;
     int loop_min_interval = 20;
     SubmapLimits submap;
@@ -68,6 +70,7 @@ namespace rpgo
     std::string descriptor = "sc";  // sc or solid
     bool enable_loop_closing = true;
     int solid_candidate_count = 30;
+    int solid_num_range = 40, solid_num_angle = 60, solid_num_height = 32;
     double solid_min_similarity = 0.99;
     double solid_fov_up = 2.0, solid_fov_down = -24.8;
     double solid_min_range = 3.0, solid_max_range = 80.0, solid_voxel_size = 0.4;

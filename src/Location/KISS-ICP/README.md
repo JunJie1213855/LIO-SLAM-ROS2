@@ -96,3 +96,9 @@ We envision KISS-ICP as a community-driven project, we love to see how the proje
 <a href="https://github.com/PRBonn/kiss-icp/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=PRBonn/kiss-icp" />
 </a>
+
+
+## 本工作区 ROS 2 入口
+
+本仓库使用 `kiss_icp` ROS 2 包，执行命令、输入话题、TF、时钟和 YAML 参数见
+[ROS 2 执行与参数](ros/README.md#parameters)。

@@ -25,7 +25,7 @@ class LAYER
 public:
   int pose_size, layer_num, max_iter, part_length, left_size, left_h_size, j_upper, tail, thread_num,
     gap_num, last_win_size, left_gap_num;
-  double downsample_size, voxel_size, eigen_ratio, reject_ratio;
+  double downsample_size, merged_downsample_size, voxel_size, eigen_ratio, reject_ratio;
   
   std::string data_path;
   vector<mypcl::pose> pose_vec;
@@ -41,6 +41,7 @@ public:
     layer_num = 1;
     max_iter = 10;
     downsample_size = 0.1;
+    merged_downsample_size = 0.05;
     voxel_size = 4.0;
     eigen_ratio = 0.1;
     reject_ratio = 0.05;
@@ -131,7 +132,9 @@ public:
   std::vector<LAYER> layers;
   std::string data_path;
 
-  HBA(int total_layer_num_, std::string data_path_, int thread_num_)
+  HBA(int total_layer_num_, std::string data_path_, int thread_num_,
+      double downsample_size = 0.1, double global_downsample_size = 0.1,
+      double merged_downsample_size = 0.05)
   {
     total_layer_num = total_layer_num_;
     thread_num = thread_num_;
@@ -142,6 +145,8 @@ public:
     {
       layers[i].layer_num = i+1;
       layers[i].thread_num = thread_num;
+      layers[i].downsample_size = i == total_layer_num-1 ? global_downsample_size : downsample_size;
+      layers[i].merged_downsample_size = merged_downsample_size;
     }
     layers[0].data_path = data_path;
     layers[0].pose_vec = mypcl::read_pose(data_path + "pose.json");
