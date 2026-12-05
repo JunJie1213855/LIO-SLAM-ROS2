@@ -5,6 +5,13 @@ import open3d as o3d
 from open3d.visualization import gui, rendering
 
 
+def lod_indices(count, budget):
+    """Deterministic display subset; original coordinates and colors stay paired."""
+    if count < 0 or budget < 1:
+        raise ValueError('Require count >= 0 and LOD budget >= 1')
+    return np.linspace(0, count-1, min(count, budget), dtype=np.int64)
+
+
 def visible_label_indices(positions, camera_matrix, width, height, step=1, font_size=16):
     """Keep readable, visible IDs without overflowing the GUI's text buffers."""
     indices = np.arange(0, len(positions), step)
@@ -60,6 +67,15 @@ class MapWindow:
         self.settings_visible = True
         self.pending_redraws = 3
         self.camera_ready = False
+        self.lod_enabled = bool(getattr(args, 'lod', False))
+        self.lod_budget = int(getattr(args, 'lod_max_points', 500_000))
+        self.lod_idle_seconds = float(getattr(args, 'lod_idle_ms', 300))/1000
+        if self.lod_budget < 1 or not np.isfinite(self.lod_idle_seconds) or self.lod_idle_seconds <= 0:
+            raise ValueError('LOD budget and idle delay must be positive')
+        self.lod_cloud = None
+        self.lod_active = False
+        self.lod_camera = None
+        self.lod_last_motion = self.lod_last_check = 0.
         self.app = gui.Application.instance
         self.window = self.app.create_window('Global map | ' + args.pcd.name, 1440, 900)
         self.scene = gui.SceneWidget()
@@ -84,6 +100,11 @@ class MapWindow:
         # Never create the renderer's automatic reduced copy of a large cloud.
         if not cloud.is_empty():
             self.scene.scene.add_geometry('map', cloud, self.point_material, False)
+        self.lod_cloud = None
+        self.lod_active = False
+        self.lod_camera = None
+        if self.lod_enabled:
+            self._prepare_lod()
         self.pose_material = rendering.MaterialRecord()
         self.pose_material.shader = 'defaultLit'
         self.pose_material.base_color = [0.05, 1.0, 0.65, 1]
@@ -141,6 +162,12 @@ class MapWindow:
         self.cloud_toggle = self.add_checkbox(panel, 'Point cloud')
         self.cloud_toggle.checked = True
         self.cloud_toggle.set_on_checked(lambda _: self.update_point_material())
+        self.lod_toggle = self.add_checkbox(panel, 'Interaction LOD (full when idle)')
+        self.lod_toggle.checked = self.lod_enabled
+        self.lod_toggle.set_on_checked(self.set_lod_enabled)
+        self.lod_status = gui.Label('')
+        panel.add_child(self.lod_status)
+        self._update_lod_status()
         self.pose_toggle = self.add_checkbox(panel, 'Pose spheres')
         self.pose_toggle.checked = self.pose_toggle.enabled = bool(self.poses)
         self.pose_toggle.set_on_checked(lambda checked: self.show_geometry('poses', checked))
@@ -225,6 +252,7 @@ class MapWindow:
         for mode, button in self.color_buttons.items():
             button.enabled = mode in channels and not cloud.is_empty()
         self.cloud_count_label.text = f'Cloud: {len(cloud.points):,} points'
+        self._update_lod_status()
         self.pose_count_label.text = f'Poses: {count:,} (IDs start at 0)'
         for control in [self.pose_toggle, self.label_toggle, self.radius_edit,
                         self.label_edit, self.focus_edit, self.focus_button]:
@@ -286,8 +314,56 @@ class MapWindow:
         self.point_material.point_size = self.point_size*self.window.scaling
         if upload and self.scene.scene.has_geometry('map'):
             self.scene.scene.modify_geometry_material('map', self.point_material)
-            self.scene.scene.show_geometry('map', self.cloud_toggle.checked and self.alpha > 0)
+            if self.scene.scene.has_geometry('map_lod'):
+                self.scene.scene.modify_geometry_material('map_lod', self.point_material)
+            self._show_map_level()
             self.redraw()
+
+    def _prepare_lod(self):
+        if self.lod_cloud is not None or len(self.cloud.points) <= self.lod_budget:
+            return
+        self.lod_cloud = self.cloud.select_by_index(lod_indices(len(self.cloud.points), self.lod_budget))
+        self.scene.scene.add_geometry('map_lod', self.lod_cloud, self.point_material, False)
+        self.scene.scene.show_geometry('map_lod', False)
+
+    def _show_map_level(self):
+        visible = self.cloud_toggle.checked and self.alpha > 0
+        for name, active in [('map', not self.lod_active), ('map_lod', self.lod_active)]:
+            if self.scene.scene.has_geometry(name):
+                self.scene.scene.show_geometry(name, visible and active)
+
+    def _update_lod_status(self):
+        if not hasattr(self, 'lod_status'):
+            return
+        total = len(self.cloud.points)
+        self.lod_status.text = (f'LOD: interactive {len(self.lod_cloud.points):,} / {total:,}' if self.lod_active else
+                               f'LOD: full {total:,} points')
+
+    def set_lod_enabled(self, enabled):
+        self.lod_enabled = bool(enabled)
+        self.lod_toggle.checked = self.lod_enabled
+        self.lod_camera = None
+        if enabled:
+            self._prepare_lod()
+        else:
+            self._set_lod_active(False)
+        self._update_lod_status()
+        self.redraw()
+
+    def _set_lod_active(self, active):
+        if active == self.lod_active:
+            return False
+        self.lod_active = active
+        self._show_map_level()
+        if active:
+            for label in self.labels:
+                self.scene.remove_3d_label(label)
+            self.labels.clear()
+        else:
+            self.refresh_labels()
+        self._update_lod_status()
+        self.redraw()
+        return True
 
     def set_point_size(self, value):
         self.point_size = float(value)
@@ -305,7 +381,7 @@ class MapWindow:
         self.redraw()
 
     def refresh_labels(self):
-        if not self.camera_ready:
+        if not self.camera_ready or self.lod_active:
             return
         camera = self.scene.scene.camera
         matrix = np.asarray(camera.get_projection_matrix()) @ np.asarray(camera.get_view_matrix())
@@ -333,6 +409,25 @@ class MapWindow:
         self.redraw()
 
     def on_tick(self):
+        now = time.monotonic()
+        if self.camera_ready and self.lod_enabled and now-self.lod_last_check > .03:
+            self.lod_last_check = now
+            camera = self.scene.scene.camera
+            matrix = np.asarray(camera.get_projection_matrix()) @ np.asarray(camera.get_view_matrix())
+            moved = self.lod_camera is not None and not np.allclose(matrix, self.lod_camera, rtol=0, atol=1e-6)
+            self.lod_camera = matrix.copy()
+            if moved:
+                self.lod_last_motion = now
+                if self.lod_cloud is not None:
+                    self._set_lod_active(True)
+            elif self.lod_active and now-self.lod_last_motion >= self.lod_idle_seconds:
+                self._set_lod_active(False)
+                return True
+        if self.lod_active:
+            if self.pending_redraws:
+                self.pending_redraws -= 1
+                return True
+            return False
         if self.camera_ready and time.monotonic()-self.last_label_check > 0.15:
             self.last_label_check = time.monotonic()
             camera = self.scene.scene.camera
@@ -378,6 +473,14 @@ class MapWindow:
         self.scene.scene.remove_geometry('map')
         if not self.cloud.is_empty():
             self.scene.scene.add_geometry('map', self.cloud, self.point_material, False)
+        active = self.lod_active
+        if self.scene.scene.has_geometry('map_lod'):
+            self.scene.scene.remove_geometry('map_lod')
+        self.lod_cloud = None
+        if self.lod_enabled:
+            self._prepare_lod()
+        self.lod_active = active and self.lod_cloud is not None
+        self._update_lod_status()
         self.update_point_material()
 
     def on_key(self, event):

@@ -83,7 +83,8 @@ PARAMETERS = [
 
 
 class OfflineRPGOWindow(MapWindow):
-    def __init__(self, config_root, binary=None, session=None, output_root=None, language='zh'):
+    def __init__(self, config_root, binary=None, session=None, output_root=None, language='zh',
+                 lod=False, lod_max_points=500_000, lod_idle_ms=300.):
         self.translator = Translator(language)
         self.config_root = Path(config_root).resolve()
         self.profiles = load_profiles(self.config_root)
@@ -108,7 +109,8 @@ class OfflineRPGOWindow(MapWindow):
         self.log_dirty = True
         self.default_output = Path(output_root or ROOT / 'test_results/rpgo_gui_runs')
         args = SimpleNamespace(pcd=Path('Offline RPGO'), alpha=1., point_size=1., pose_radius=.5,
-                               label_step=1, frame='map', color_by='intensity', screenshot=None)
+                               label_step=1, frame='map', color_by='intensity', screenshot=None,
+                               lod=lod, lod_max_points=lod_max_points, lod_idle_ms=lod_idle_ms)
         super().__init__(o3d.geometry.PointCloud(), {'height': np.empty(0)}, args, None, set_cloud_colors)
         self.window.title = 'Offline RPGO | Session correction'
         self.window.add_child(self.scroll)
@@ -785,11 +787,17 @@ def main():
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--output-root', type=Path)
     parser.add_argument('--language', choices=['zh', 'en'], default='zh', help='Initial UI language (switchable in the window)')
+    parser.add_argument('--lod', action='store_true', help='Interaction LOD; full cloud restored when idle')
+    parser.add_argument('--lod-max-points', type=int, default=500_000)
+    parser.add_argument('--lod-idle-ms', type=float, default=300.)
     args = parser.parse_args()
+    if args.lod_max_points < 1 or not np.isfinite(args.lod_idle_ms) or args.lod_idle_ms <= 0:
+        parser.error('LOD point budget and idle delay must be positive')
     desktop_environment()
     app = gui.Application.instance; app.initialize()
     configure_font(app)
-    view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root, args.language)
+    view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root, args.language,
+                             args.lod, args.lod_max_points, args.lod_idle_ms)
     print('Offline RPGO GUI ready. Box selection, exact query IDs, background correction.', flush=True)
     app.run()
     for thread in view.threads:
