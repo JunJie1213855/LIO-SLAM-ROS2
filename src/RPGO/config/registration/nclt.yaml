@@ -35,7 +35,7 @@ loop_backend_node:
     registration_voxel_size_m: 0.5
     registration_top_k: 3
 
-    # Coarse fallback; no raw-odometry spatial gate on FPFH correspondences.
+    # FPFH/TEASER++ 粗配准参数 Coarse fallback; no raw-odometry spatial gate on FPFH correspondences.
     fpfh_normal_radius_m: 1.0
     fpfh_feature_radius_m: 2.5
     fpfh_matching_mode: mutual_ratio
