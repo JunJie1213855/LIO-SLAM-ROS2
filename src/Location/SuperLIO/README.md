@@ -78,7 +78,7 @@ ros2 topic echo /lio/observation/count
 
 计数在每轮线程归并完成、ESKF 计算增量之前发布，包含零观测的实际迭代；它排除了未通过平面/残差检查的点和 IMU 先验。初始化阶段、空扫描没有执行观测增量求解时不发布。提前收敛后不补发剩余迭代。`scan_id` 从 1 开始，`iteration` 在每次扫描内从 1 开始，`header.stamp` 为扫描结束的传感器时间。仅订阅此话题不会开启完整残差点云复制。
 
-脚本依赖 `rclpy`、matplotlib 和桌面图形环境，可通过 `sudo apt install python3-matplotlib python3-tk` 安装绘图库和 Tk 后端。也可以从源码运行 `/usr/bin/python3 tools/plot_observation_count.py`，其他参数见 `--help`。
+脚本依赖 `rclpy`、matplotlib 和桌面图形环境，可通过 `sudo apt install python3-matplotlib python3-tk` 安装绘图库和 Tk 后端。也可以从源码运行 `/usr/bin/python3 src/Location/SuperLIO/scripts/plot_observation_count.py`，其他参数见 `--help`。
 
 ## 已有地图重定位
 

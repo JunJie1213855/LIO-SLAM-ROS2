@@ -5,6 +5,12 @@ build:
   base-paths: &workspace_paths
     - src
 
+  # Optional ROS packages. Pass an empty --packages-skip to build them.
+  packages-skip:
+    - solid_ros
+    - scancontext_ros2
+    - kiss_icp
+
   symlink-install: true
   cmake-args:
     - -DCMAKE_BUILD_TYPE=Release

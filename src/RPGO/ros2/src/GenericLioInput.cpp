@@ -86,8 +86,19 @@ namespace rpgo_ros
 
       // 采集点云对应位姿
       Eigen::Isometry3d odom_from_body;
+      std::optional<rpgo::PoseCovariance> pose_covariance;
       if (stampNs((*hi)->header.stamp) == time) // 如果时间戳一致，直接保存
+      {
         odom_from_body = poseFromMsg((*hi)->pose.pose);
+        const Eigen::Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> ros_cov(
+            (*hi)->pose.covariance.data());
+        // Rotate odom-frame fixed axes into body-local right perturbations and
+        // swap the ROS [translation, rotation] ordering to GTSAM's ordering.
+        rpgo::PoseCovariance to_body = rpgo::PoseCovariance::Zero();
+        to_body.topRightCorner<3, 3>() = odom_from_body.linear().transpose();
+        to_body.bottomLeftCorner<3, 3>() = odom_from_body.linear().transpose();
+        pose_covariance = to_body * ros_cov * to_body.transpose();
+      }
       else                                      // 如果时间戳不一致，进行差值
       {
         if (hi == odom_buffer_.begin())
@@ -163,8 +174,9 @@ namespace rpgo_ros
                                    transform.matrix().cast<float>().eval());
           cloud = local;
         }
-        const auto result =
-            backend_->ingest({next_keyframe_id_, time, odom_from_body, cloud});
+        // Interpolated poses have no corresponding marginal from the frontend.
+        const auto result = backend_->ingest(
+            {next_keyframe_id_, time, odom_from_body, cloud, pose_covariance});
         if (result.accepted)
         {
           ++next_keyframe_id_;

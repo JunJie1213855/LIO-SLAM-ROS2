@@ -8,6 +8,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -265,7 +266,10 @@ class AlignmentWindow:
             try:
                 path = Path(directory.name) / "align.yaml"
                 path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-                self.start_process("alignment", "session_align", "--config", path)
+                self.start_process("alignment", [
+                    sys.executable, "-u", str(self.programs / "session_align"),
+                    "--config", str(path),
+                ])
             except OSError:
                 directory.cleanup()
                 raise
@@ -283,14 +287,17 @@ class AlignmentWindow:
             self.show_error("当前 Python 环境缺少 Open3D。安装后可查看点云。")
             return
         try:
-            self.start_process("preview", "session_align_viewer", "--alignment", self.manifest)
-            self.status.set("正在加载点云，预览将在独立窗口打开。")
+            self.start_process("preview", [
+                "ros2", "launch", "session_align", "view.launch.py",
+                f"alignment:={self.manifest}",
+            ])
+            self.status.set("正在加载点云，预览将在 RViz 中打开。")
         except OSError as error:
             self.show_error(error)
 
-    def start_process(self, task, executable, option, path):
+    def start_process(self, task, command):
         child = subprocess.Popen(
-            [sys.executable, "-u", str(self.programs / executable), option, str(path)],
+            command,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             encoding="utf-8", errors="replace", start_new_session=True,
         )
@@ -300,7 +307,7 @@ class AlignmentWindow:
         self.log_lines = lines
         self.stop_requested = False
         self.set_busy(True)
-        self.append_log(f"\n运行 {executable} {option} {path}\n")
+        self.append_log(f"\n运行 {shlex.join(command)}\n")
 
         def read_log():
             try:

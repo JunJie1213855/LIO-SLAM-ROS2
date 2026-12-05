@@ -141,6 +141,10 @@ ros2 bag play "$BAG_DIR" --clock
 
 联用 RPGO 时，在前端设置 `rviz:=false`，随后单独启动 `rpgo rpgo.launch.py`。Unitree 使用 `se3_lio_unitree.yaml` 适配器，UrbanNav 使用 `se3_lio.yaml`，RViz 均选择 `se3_lio.rviz`。前端输出 `/local/odometry` 和 `/local/cloud_registered_body`，两者以扫描结束时间对齐。回放时前后端均设置 `use_sim_time:=true`，实时采集时均设置为 `false`。 [Unitree 示例](../../../docs/quickstart.md#二unitree-四阶段流程) · [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)
 
+C++ 节点把当前位姿的 6×6 边缘协方差填入 `/local/odometry` 的 `pose.covariance`。
+它从滤波器的机体系右扰动坐标转到里程计固定轴后，按 ROS 的平移、旋转顺序发送。
+RPGO 可以用 `graph_odom_covariance_mode:=pose_marginals` 接收并近似计算里程计边权重。
+
 <details>
 <summary><b>Python bindings (pybind11)</b></summary>
 

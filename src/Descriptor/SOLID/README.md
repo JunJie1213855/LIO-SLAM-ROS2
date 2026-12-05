@@ -15,18 +15,18 @@ OpenLMM 的 SOLiD 插件也编译复用 `cpp/src/extractor.cpp`，由本目录�
 - `cpp/`：描述子、关键帧、session 保存、GICP 与图优化核心；由 ROS 2 包编译。`COLCON_IGNORE` 只阻止重复包发现，不影响 `add_subdirectory()`。
 - `slam/common/ros2/`：`solid_ros`，接收点云和里程计，保存 session，可选单会话闭环。
 - `tools/multi-session-slam/ros2/`：`solid_multi_session`，跨会话检索、配准、一致性检查与联合优化。
-- `slam/config/`：通用传感器配置；工作区 Unitree、UrbanNav 配置同样安装到 `solid_ros`。
+- `slam/config/` 包含通用传感器配置和 Unitree、UrbanNav 配置，随 `solid_ros` 安装。
 - `cpp/third_party/nanoflann.hpp`：唯一内置第三方源码，用于 KD-tree 检索。可选里程计子模块及其适配入口已删除；Eigen、PCL、GTSAM、yaml-cpp 使用系统安装。
 
 ## 构建与运行
 
-从 SuperLIO_GLIM_ROS2 工作区根目录执行，依赖安装后：
+`solid_multi_session` 随工作区默认构建。需要用 `solid_ros` 独立录制时，在工作区根目录安装依赖后执行以下命令。
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-colcon build --executor sequential --packages-select solid_ros solid_multi_session
+colcon build --executor sequential --packages-select solid_ros solid_multi_session --packages-skip
 source "$WS_DIR/install/setup.bash"
 ```
 

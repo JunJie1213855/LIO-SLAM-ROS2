@@ -42,9 +42,4 @@ ament_target_dependencies(solid_node
 install(TARGETS solid_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY ${SOLID_CONFIG_DIR}/ DESTINATION share/${PROJECT_NAME}/config)
-# Parent workspace profiles (Unitree / UrbanNav) are available by config name.
-set(SOLID_WORKSPACE_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../config/solid")
-if(EXISTS "${SOLID_WORKSPACE_CONFIG}")
-  install(DIRECTORY "${SOLID_WORKSPACE_CONFIG}/" DESTINATION share/${PROJECT_NAME}/config)
-endif()
 ament_package()

@@ -7,6 +7,23 @@
 namespace {
 using se3_lio::ros2_node::convertVelodyneMessage;
 
+TEST(OdometryConversion, RotatesPoseCovarianceToFixedAxes) {
+    se3_lio::State state;
+    state.pose.topLeftCorner<3, 3>() =
+        Eigen::AngleAxisd(std::acos(-1.0) / 2, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    state.covariance.topLeftCorner<6, 6>().diagonal() << 1, 2, 3, 4, 5, 6;
+    state.covariance(0, 4) = state.covariance(4, 0) = 0.25;
+    nav_msgs::msg::Odometry odom;
+    se3_lio::ros2_node::convertStateToROSOdomMsg(state, odom);
+    const auto &cov = odom.pose.covariance;
+    EXPECT_NEAR(cov[0], 2, 1e-12);
+    EXPECT_NEAR(cov[7], 1, 1e-12);
+    EXPECT_NEAR(cov[21], 5, 1e-12);
+    EXPECT_NEAR(cov[28], 4, 1e-12);
+    EXPECT_NEAR(cov[1 * 6 + 3], -0.25, 1e-12);
+    EXPECT_NEAR(cov[3 * 6 + 1], -0.25, 1e-12);
+}
+
 // Use the bag's packed, unaligned layout (22-byte stride, time at byte 18).
 auto cloud(const std::vector<float> &times) {
     auto msg = std::make_shared<sensor_msgs::msg::PointCloud2>();

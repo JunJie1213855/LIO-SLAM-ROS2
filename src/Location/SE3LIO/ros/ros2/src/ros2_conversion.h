@@ -258,6 +258,19 @@ inline void convertStateToROSOdomMsg(const se3_lio::State &_state,
     _odom_msg.pose.pose.orientation.y = q.y();
     _odom_msg.pose.pose.orientation.z = q.z();
     _odom_msg.pose.pose.orientation.w = q.w();
+
+    // SE3-LIO uses body-local right perturbations. ROS expects position and
+    // infinitesimal fixed-axis rotations expressed in the odometry frame.
+    Eigen::Matrix<double, 6, 6> to_odom_axes = Eigen::Matrix<double, 6, 6>::Zero();
+    to_odom_axes.topLeftCorner<3, 3>() = _state.rot();
+    to_odom_axes.bottomRightCorner<3, 3>() = _state.rot();
+    const Eigen::Matrix<double, 6, 6> cov = to_odom_axes * _state.pose_cov() * to_odom_axes.transpose();
+    Eigen::Map<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> ros_cov(_odom_msg.pose.covariance.data());
+    if (cov.allFinite()) {
+        ros_cov = 0.5 * (cov + cov.transpose());
+    } else {
+        ros_cov.setZero();  // RPGO treats an all-zero matrix as unavailable.
+    }
 }
 
 inline void convertStateToROSPoseStampedMsg(const se3_lio::State &_state,

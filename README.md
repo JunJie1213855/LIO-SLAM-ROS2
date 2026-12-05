@@ -57,6 +57,7 @@
   - Descriptor/
     - SC/
     - SOLID/
+      - slam/config/（独立 SOLiD 的传感器配置）
   - RPGO/
   - Lifelong/
     - SessionAlign/
@@ -66,7 +67,6 @@
   - BA/
     - HBA/
     - BALM/
-- config/solid/：独立 SOLiD 的传感器配置
 - tools/：数据转换、诊断和兼容工具
 - tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南

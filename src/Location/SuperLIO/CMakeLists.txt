@@ -150,7 +150,7 @@ install(DIRECTORY basic/include/ DESTINATION include/${PROJECT_NAME}/basic)
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(DIRECTORY rviz/ DESTINATION share/${PROJECT_NAME}/rviz)
-install(PROGRAMS ../../../tools/plot_observation_count.py
+install(PROGRAMS scripts/plot_observation_count.py
   DESTINATION lib/${PROJECT_NAME})
 
 ament_export_dependencies(rosidl_default_runtime)

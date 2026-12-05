@@ -1,6 +1,7 @@
 #include "rpgo/core/GraphOptimizer.hpp"
 
 #include <rpgo/core/RobustSolver.h>
+#include <Eigen/Cholesky>
 #include <gtsam/linear/NoiseModel.h>
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/nonlinear/ISAM2.h>
@@ -17,6 +18,12 @@ gtsam::SharedNoiseModel diagonal(double rotation, double translation) {
   sigma << rotation, rotation, rotation, translation, translation, translation;
   return gtsam::noiseModel::Diagonal::Sigmas(sigma);
 }
+
+bool validCovariance(const PoseCovariance& p) {
+  if (!p.allFinite() || !p.isApprox(p.transpose(), 1e-8)) return false;
+  const Eigen::LLT<PoseCovariance> chol(p);
+  return chol.info() == Eigen::Success;
+}
 }  // namespace
 
 class GraphOptimizer::Impl {
@@ -24,6 +31,9 @@ class GraphOptimizer::Impl {
   explicit Impl(const Settings& s) {
     if (s.graph_solver != "kimera_pcm" && s.graph_solver != "isam2")
       throw std::invalid_argument("graph_solver must be kimera_pcm or isam2");
+    if (s.odom_covariance_mode != "fixed" && s.odom_covariance_mode != "pose_marginals")
+      throw std::invalid_argument("graph_odom_covariance_mode must be fixed or pose_marginals");
+    use_pose_marginals = s.odom_covariance_mode == "pose_marginals";
     if (!std::isfinite(s.pcm_odom_threshold) ||
         !std::isfinite(s.pcm_lc_threshold) || s.pcm_lc_threshold <= 0)
       throw std::invalid_argument("PCM thresholds must be finite; lc threshold must be positive");
@@ -56,6 +66,8 @@ class GraphOptimizer::Impl {
   std::unique_ptr<rpgo::detail::RobustSolver> kimera;
   std::unique_ptr<gtsam::ISAM2> isam;
   gtsam::SharedNoiseModel prior, odometry, loop;
+  bool use_pose_marginals = false;
+  std::optional<PoseCovariance> previous_covariance;
   std::vector<std::pair<std::size_t, std::size_t>> isam_loops;
 };
 
@@ -63,10 +75,16 @@ GraphOptimizer::GraphOptimizer(const Settings& settings)
     : impl_(std::make_unique<Impl>(settings)) {}
 GraphOptimizer::~GraphOptimizer() = default;
 
-void GraphOptimizer::addNode(std::size_t i, const Eigen::Isometry3d& raw,
-                             const Eigen::Isometry3d& previous_raw,
-                             const Eigen::Isometry3d& previous_optimized) {
+std::optional<PoseCovariance> GraphOptimizer::addNode(
+    std::size_t i, const Eigen::Isometry3d& raw,
+    const Eigen::Isometry3d& previous_raw,
+    const Eigen::Isometry3d& previous_optimized,
+    const std::optional<PoseCovariance>& raw_covariance) {
   auto& m = *impl_;
+  std::optional<PoseCovariance> current_covariance;
+  if (m.use_pose_marginals && raw_covariance && validCovariance(*raw_covariance))
+    current_covariance = 0.5 * (*raw_covariance + raw_covariance->transpose());
+  std::optional<PoseCovariance> edge_covariance;
   gtsam::NonlinearFactorGraph factors;
   gtsam::Values initial;
   if (!i) { // i = 0 ，说明是第一次添加，那么就作为先验因子
@@ -74,7 +92,19 @@ void GraphOptimizer::addNode(std::size_t i, const Eigen::Isometry3d& raw,
     initial.insert(0, gtsam::Pose3(raw.matrix()));
   } else {  // i != 0 说明是后面添加的，正常设置节点的序号就行
     const auto delta = gtsam::Pose3(previous_raw.matrix()).between(gtsam::Pose3(raw.matrix())); // 计算里程计差值
-    factors.add(gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, m.odometry));               // 添加里程计边
+    auto noise = m.odometry;
+    if (m.previous_covariance && current_covariance) {
+      // Right perturbations: delta error = current error - Ad(delta^-1) * previous error.
+      // The two endpoint marginals approximate the joint covariance as block diagonal.
+      const auto A = delta.inverse().AdjointMap();
+      const PoseCovariance propagated = *current_covariance + A * *m.previous_covariance * A.transpose();
+      const PoseCovariance symmetric = 0.5 * (propagated + propagated.transpose());
+      if (validCovariance(symmetric)) {
+        noise = gtsam::noiseModel::Gaussian::Covariance(symmetric, false);
+        edge_covariance = symmetric;
+      }
+    }
+    factors.add(gtsam::BetweenFactor<gtsam::Pose3>(i - 1, i, delta, noise));
     initial.insert(i, gtsam::Pose3(previous_optimized.matrix()).compose(delta));                // 设置该边的初始化值
   }
 
@@ -83,6 +113,8 @@ void GraphOptimizer::addNode(std::size_t i, const Eigen::Isometry3d& raw,
     m.kimera->update(factors, initial, false);  // 里程计更新 Propagate odometry; solve on loop changes.
   else
     m.isam->update(factors, initial);           // 回环更新
+  m.previous_covariance = std::move(current_covariance);
+  return edge_covariance;
 }
 
 void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
