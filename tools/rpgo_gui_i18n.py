@@ -4,6 +4,7 @@ import re
 
 
 ZH = {
+    'Interaction LOD (full when idle)': '交互 LOD（静止恢复全量）',
     'Hide log [-]': '收起日志 [-]', 'Show log [+]': '展开日志 [+]',
     'Optimization log (newest first)': '优化日志（最新记录在上）',
     'Offline RPGO': '离线 RPGO',
@@ -67,6 +68,8 @@ ZH = {
 }
 
 PATTERNS = [
+    (r'LOD: interactive (.*) / (.*)', r'LOD：交互 \1 / \2'),
+    (r'LOD: full (.*) points', r'LOD：全量 \1 个点'),
     (r'Selected: (.*) query poses', r'已选择：\1 个补检位姿'),
     (r'Cloud: (.*) points', r'点云：\1 个点'),
     (r'Poses: (.*) \(IDs start at 0\)', r'位姿：\1 个（帧号从 0 开始）'),

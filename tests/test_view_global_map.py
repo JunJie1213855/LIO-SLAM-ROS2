@@ -11,6 +11,25 @@ from tools.view_global_map import (load_display_cloud, scalar_colors, set_cloud_
 
 
 class GlobalMapDisplayTest(unittest.TestCase):
+    def test_lod_keeps_coordinates_colors_and_full_source_unchanged(self):
+        import open3d as o3d
+        from tools.map_viewer_gui import lod_indices
+        xyz = np.arange(300, dtype=float).reshape(100,3)
+        colors = xyz/300
+        cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
+        cloud.colors = o3d.utility.Vector3dVector(colors)
+        ids = lod_indices(100, 13)
+        preview = cloud.select_by_index(ids)
+        self.assertEqual(len(ids), 13)
+        self.assertEqual(len(set(ids)),13)
+        np.testing.assert_allclose(np.asarray(preview.points),xyz[ids])
+        np.testing.assert_allclose(np.asarray(preview.colors),colors[ids])
+        np.testing.assert_allclose(np.asarray(cloud.points),xyz)
+        np.testing.assert_allclose(np.asarray(cloud.colors),colors)
+        np.testing.assert_array_equal(lod_indices(3,10),[0,1,2])
+        self.assertEqual(len(lod_indices(0,10)),0)
+        with self.assertRaises(ValueError): lod_indices(100,0)
+
     def test_intensity_stays_aligned_when_invalid_positions_are_removed(self):
         rows = np.array([[0, 0, 0, 0], [np.nan, 1, 2, 99], [2, 3, 4, 255]], dtype='<f4')
         with tempfile.TemporaryDirectory() as folder:

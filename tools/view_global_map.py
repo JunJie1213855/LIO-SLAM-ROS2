@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Open an entire saved PCD in Open3D with intensity colors and a fitted camera.
+"""View an entire saved PCD in Open3D, Iridescence, Rerun, or RViz.
 
 Displays all finite points by default, without voxel sampling or a point limit.
 Optional sampling creates an intensity-preserving cache; the original PCD is not modified.
-Open3D renders a static cloud without ROS. RViz remains available via --viewer.
+The three desktop viewers share the same point loading, colors and pose reader.
+RViz remains available via --viewer.
 """
 import argparse
 from dataclasses import dataclass
@@ -272,15 +273,19 @@ def show_open3d(cloud, channels, args, poses=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pcd', type=Path)
-    parser.add_argument('--viewer', choices=['open3d', 'rviz'], default='open3d')
+    parser.add_argument('--viewer', choices=['open3d', 'iridescence', 'rerun', 'rviz'], default='open3d')
     parser.add_argument('--color-by', choices=['intensity', 'height'], default='intensity',
-                        help='Open3D scalar coloring')
+                        help='Scalar coloring for the desktop viewers')
     parser.add_argument('--check-only', action='store_true', help='Load the display cloud without opening a window')
     parser.add_argument('--screenshot', type=Path, help='Open3D: render one PNG and exit')
     parser.add_argument('--frame', default='map')
     parser.add_argument('--interval-ms', type=int, default=5_000)
     parser.add_argument('--point-size', type=float, default=1.0)
     parser.add_argument('--alpha', type=float, default=1.0, help='Point-cloud opacity, from 0 to 1')
+    parser.add_argument('--lod', action='store_true', help='Open3D: use a reduced display cloud while moving; restore full cloud when idle')
+    parser.add_argument('--lod-max-points', type=int, default=500_000, help='Open3D interaction LOD point budget')
+    parser.add_argument('--lod-idle-ms', type=float, default=300., help='Open3D: restore full display after camera is idle for this long')
+    parser.add_argument('--rerun-save', type=Path, help='Rerun: save an .rrd recording instead of opening a window')
     pose_input = parser.add_mutually_exclusive_group()
     pose_input.add_argument('--poses', type=Path, help='Map-frame poses; default finds matching Session/HBA poses')
     pose_input.add_argument('--no-poses', action='store_true', help='Disable pose auto-detection')
@@ -292,6 +297,10 @@ def main():
     parser.add_argument('--max-points', type=int, default=0,
                         help='Optional preview point limit; default 0 (unlimited)')
     args = parser.parse_args()
+    if args.lod and args.viewer != 'open3d':
+        parser.error('--lod is supported by --viewer open3d')
+    if args.lod_max_points < 1 or not np.isfinite(args.lod_idle_ms) or args.lod_idle_ms <= 0:
+        parser.error('LOD point budget and idle delay must be positive')
     if args.interval_ms <= 0 or not np.isfinite(args.point_size) or args.point_size <= 0:
         parser.error('interval-ms and point-size must be positive')
     if not np.isfinite(args.voxel_size) or args.voxel_size < 0 or args.max_points < 0:
@@ -301,25 +310,38 @@ def main():
         parser.error('Require 0 <= alpha <= 1, pose-radius > 0 and label-step >= 1')
     if args.screenshot is not None and (args.viewer != 'open3d' or args.check_only):
         parser.error('--screenshot requires --viewer open3d without --check-only')
+    if args.rerun_save and (args.viewer != 'rerun' or args.check_only):
+        parser.error('--rerun-save requires --viewer rerun without --check-only')
+    started = time.monotonic()
     source = args.pcd.resolve(strict=True)
     count, lower, upper = cloud_bounds(source)
     preview, displayed_points, actual_voxel = prepare_preview(source, count, args.voxel_size, args.max_points)
-    if args.viewer == 'open3d':
+    if args.viewer != 'rviz':
         poses = load_pose_track(source, args.poses, args.pose_format, args.no_poses)
         cloud, channels = load_display_cloud(preview)
         limits = set_cloud_colors(cloud, channels, args.color_by)
-        print(json.dumps({'viewer': 'open3d', 'source': str(source), 'points': count,
+        print(json.dumps({'viewer': args.viewer, 'source': str(source), 'points': count,
             'bounds': [lower.tolist(), upper.tolist()], 'display_source': str(preview),
             'display_points': len(cloud.points), 'preview_voxel_size': actual_voxel,
             'color_by': args.color_by, 'color_range': limits, 'alpha': args.alpha,
             'pose_source': str(poses.path) if poses else None,
             'pose_count': len(poses.matrices) if poses else 0,
-            'pose_anchor_restored': poses.anchor_restored if poses else False}), flush=True)
+            'pose_anchor_restored': poses.anchor_restored if poses else False,
+            'interaction_lod': args.lod,
+            'load_seconds': round(time.monotonic()-started, 3)}), flush=True)
         if not args.check_only:
             desktop_environment()
-            if not os.environ.get('DISPLAY'):
-                raise RuntimeError('A desktop DISPLAY is required to open Open3D')
-            show_open3d(cloud, channels, args, poses)
+            if not os.environ.get('DISPLAY') and not args.rerun_save:
+                raise RuntimeError('A desktop DISPLAY is required to open the viewer')
+            if args.viewer == 'open3d':
+                show_open3d(cloud, channels, args, poses)
+            else:
+                if __package__:
+                    from . import map_viewer_iridescence, map_viewer_rerun
+                else:
+                    import map_viewer_iridescence, map_viewer_rerun
+                backend = map_viewer_iridescence if args.viewer == 'iridescence' else map_viewer_rerun
+                backend.show_map(cloud, channels, args, poses)
         return
     center = (lower + upper) / 2
     distance = max(10., float(np.linalg.norm(upper - lower)) * 1.8)
