@@ -402,6 +402,8 @@ NCLT 配准配置开启 `enable_teaserpp: true`，直接配准失败后尝试 TE
 默认不启动在线 RViz；保存地图后使用 [Open3D 全量查看](6.visualization.md)。
 只对比 SC 时追加 `descriptor:=sc`，继续加载 NCLT 描述子文件，以保留两种导出描述子的正确几何。
 
+交互式框选与调参可运行 `python3 tools/rpgo_offline_gui.py`，操作见 [离线 RPGO GUI](6.visualization.md#交互式离线-rpgo-gui)。
+
 已有 Session 可直接使用缓存 PCD、描述子和原始位姿做离线补检与图校正，保留已有回环；
 命令及前后对比输出见 [RPGO 离线 Session 校正](../src/RPGO/README.md#现有-session-离线回环补检与校正)。
 
@@ -608,3 +610,12 @@ ros2 action send_goal /open_lmm_ros/execute \
 ```
 
 启动节点不自动运行流程；`use_rviz:=true` 时也可在 OpenLMM Control 面板发起任务。
+
+
+### 单个 RPGO Session 直接运行 BA
+
+HBA 与 BALM2 现均支持 `session_dir:=/absolute/path/to/session`，直接读取 `Scans/` 和
+`optimized_poses.txt`，无需转换脚本。也可指定包含 `session/` 的运行目录。
+完整命令、输出与 NCLT 分层参数见 [BA 指南](4.lidar_mapba.md#单个-rpgo-session-直接运行-hba--balm2)，
+参数说明见 [HBA](../src/BA/HBA/README.md#直接读取-rpgo-session) 和
+[BALM2](../src/BA/BALM/README.md#直接读取-rpgo-session)。

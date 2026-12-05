@@ -12,6 +12,7 @@
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include "bavoxel.hpp"
+#include "session_input.hpp"
 
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
@@ -77,18 +78,28 @@ int read_pose(vector<double> &tims, PLM(3) &rots, PLV(3) &poss, string prename)
   return pose_size;
 }
 
-void read_file(vector<IMUST> &x_buf, vector<pcl::PointCloud<PointType>::Ptr> &pl_fulls, string &prename)
+void read_file(vector<IMUST> &x_buf, vector<pcl::PointCloud<PointType>::Ptr> &pl_fulls, string &prename,
+               const ba_session::Input* session = nullptr)
 {
-  prename = prename + "/datas/benchmark_realworld/";
-
   PLV(3) poss; PLM(3) rots;
   vector<double> tims;
-  int pose_size = read_pose(tims, rots, poss, prename);
+  int pose_size;
+  if (session) {
+    pose_size = session->poses.size();
+    for (size_t i = 0; i < session->poses.size(); ++i) {
+      rots.push_back(session->poses[i].block<3,3>(0,0));
+      poss.push_back(session->poses[i].block<3,1>(0,3));
+      tims.push_back(session->times.empty() ? double(i) : session->times[i]);
+    }
+  } else {
+    prename = prename + "/datas/benchmark_realworld/";
+    pose_size = read_pose(tims, rots, poss, prename);
+  }
   
   balm_ros::require(pose_size >= 2, "Need at least two realworld poses under " + prename);
   for(int m=0; m<pose_size; m++)
   {
-    string filename = prename + "full" + to_string(m) + ".pcd";
+    string filename = session ? session->scans[m] : prename + "full" + to_string(m) + ".pcd";
 
     pcl::PointCloud<PointType>::Ptr pl_ptr(new pcl::PointCloud<PointType>());
     pcl::PointCloud<pcl::PointXYZI> pl_tem;
@@ -181,11 +192,22 @@ int main(int argc, char **argv)
   file_path = n->declare_parameter<std::string>("file_path", balm_ros::package_path());
   const auto output_poses = n->declare_parameter<std::string>("output_poses", "");
   const auto preview_path = n->declare_parameter<std::string>("preview_poses", "");
+  const auto session_dir = n->declare_parameter<std::string>("session_dir", "");
+  const auto output_dir = n->declare_parameter<std::string>("output_dir", "");
+  const bool save_map = n->declare_parameter("save_map", true);
+  std::unique_ptr<ba_session::Input> input;
+  std::filesystem::path result_dir;
+  if (!session_dir.empty() || ba_session::detected(file_path))
+    input = std::make_unique<ba_session::Input>(session_dir.empty() ? file_path : session_dir);
   if (!output_poses.empty() && std::filesystem::exists(output_poses))
     throw std::runtime_error("Choose a new output_poses path");
 
   balm_ros::require(voxel_size > 0.0, "voxel_size must be positive");
-  read_file(x_buf, pl_fulls, file_path);
+  read_file(x_buf, pl_fulls, file_path, input.get());
+  if (input) {
+    result_dir = ba_session::new_output(*input, output_dir, "balm2");
+    RCLCPP_INFO(n->get_logger(), "Direct RPGO session: %s; output: %s", input->root.c_str(), result_dir.c_str());
+  }
 
   IMUST es0 = x_buf[0];
   for(uint i=0; i<x_buf.size(); i++)
@@ -288,6 +310,18 @@ int main(int argc, char **argv)
     poses.open(output_poses);
     write_world_poses(poses, x_buf, es0.R, es0.p);
     poses.close();
+  }
+
+  if (input) {
+    ba_session::Poses poses;
+    for (const auto& state : x_buf) {
+      Eigen::Matrix4d pose = Eigen::Matrix4d::Identity();
+      pose.block<3,3>(0,0) = state.R;
+      pose.block<3,1>(0,3) = state.p;
+      poses.push_back(pose);
+    }
+    ba_session::finish(*input, poses, result_dir, save_map);
+    RCLCPP_INFO(n->get_logger(), "Session optimization completed: %s", result_dir.c_str());
   }
 
   printf("\nRefined point cloud is publishing...\n");

@@ -11,6 +11,9 @@ from launch.substitutions import PathJoinSubstitution
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("data_path", default_value=""),
+        DeclareLaunchArgument("session_dir", default_value="", description="RPGO Session or parent run directory"),
+        DeclareLaunchArgument("output_dir", default_value="", description="New output directory for Session input"),
+        DeclareLaunchArgument("save_map", default_value="true", description="Export full XYZI map for Session input"),
         DeclareLaunchArgument("total_layer_num", default_value="3"),
         DeclareLaunchArgument("pcd_name_fill_num", default_value="0"),
         DeclareLaunchArgument("thread_num", default_value="16"),
@@ -21,6 +24,9 @@ def generate_launch_description():
         Node(package="hba", executable="hba", name="hba",
              output="screen", parameters=[{
                  "data_path": ParameterValue(LaunchConfiguration("data_path"), value_type=str),
+                 "session_dir": ParameterValue(LaunchConfiguration("session_dir"), value_type=str),
+                 "output_dir": ParameterValue(LaunchConfiguration("output_dir"), value_type=str),
+                 "save_map": ParameterValue(LaunchConfiguration("save_map"), value_type=bool),
                  "total_layer_num": ParameterValue(LaunchConfiguration("total_layer_num"), value_type=int),
                  "pcd_name_fill_num": ParameterValue(LaunchConfiguration("pcd_name_fill_num"), value_type=int),
                  "thread_num": ParameterValue(LaunchConfiguration("thread_num"), value_type=int),

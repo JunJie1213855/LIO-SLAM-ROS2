@@ -28,6 +28,7 @@ public:
   double downsample_size, merged_downsample_size, voxel_size, eigen_ratio, reject_ratio;
   
   std::string data_path;
+  std::vector<std::string> scan_files;
   vector<mypcl::pose> pose_vec;
   std::vector<thread*> mthreads;
   std::vector<double> mem_costs;
@@ -130,11 +131,14 @@ class HBA
 public:
   int thread_num, total_layer_num;
   std::vector<LAYER> layers;
+  std::vector<mypcl::pose> optimized_pose_vec;
   std::string data_path;
 
   HBA(int total_layer_num_, std::string data_path_, int thread_num_,
       double downsample_size = 0.1, double global_downsample_size = 0.1,
-      double merged_downsample_size = 0.05)
+      double merged_downsample_size = 0.05,
+      const std::vector<mypcl::pose>* session_poses = nullptr,
+      const std::vector<std::string>* session_scans = nullptr)
   {
     total_layer_num = total_layer_num_;
     thread_num = thread_num_;
@@ -149,7 +153,8 @@ public:
       layers[i].merged_downsample_size = merged_downsample_size;
     }
     layers[0].data_path = data_path;
-    layers[0].pose_vec = mypcl::read_pose(data_path + "pose.json");
+    layers[0].pose_vec = session_poses ? *session_poses : mypcl::read_pose(data_path + "pose.json");
+    if (session_scans) layers[0].scan_files = *session_scans;
     layers[0].init_parameter();
     layers[0].init_storage(total_layer_num);
 
@@ -268,6 +273,7 @@ public:
       gtsam::Pose3 pose = results.at(i).cast<gtsam::Pose3>();
       assign_qt(init_pose[i].q, init_pose[i].t, Eigen::Quaterniond(pose.rotation().matrix()), pose.translation());
     }
+    optimized_pose_vec = init_pose;
     mypcl::write_pose(init_pose, data_path);
     printf("pgo complete\n");
   }
