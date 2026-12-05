@@ -1,11 +1,13 @@
 """Check scalar attributes stay aligned with display points and coloring."""
 from pathlib import Path
+import json
 import tempfile
 import unittest
 
 import numpy as np
 
-from tools.view_global_map import load_display_cloud, scalar_colors, set_cloud_colors
+from tools.view_global_map import (load_display_cloud, scalar_colors, set_cloud_colors,
+                                  load_pose_track, read_pose_matrices)
 
 
 class GlobalMapDisplayTest(unittest.TestCase):
@@ -38,6 +40,81 @@ class GlobalMapDisplayTest(unittest.TestCase):
         np.testing.assert_allclose(colors[2:], 0.4)
         with self.assertRaisesRegex(ValueError, 'No finite scalar'):
             scalar_colors(np.array([np.nan]))
+
+    def test_session_pose_autodetection_keeps_map_coordinates_and_row_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder); session = root/'session'; session.mkdir()
+            poses = np.tile(np.eye(4), (2, 1, 1))
+            poses[:, :3, 3] = [[10, 20, 3], [11, 22, 4]]
+            np.savetxt(session/'optimized_poses.txt', poses[:, :3, :].reshape(-1, 12))
+            track = load_pose_track(root/'optimized_map.pcd')
+            self.assertEqual(track.path, session/'optimized_poses.txt')
+            np.testing.assert_allclose(track.matrices, poses)
+            self.assertFalse(track.anchor_restored)
+            self.assertIsNone(load_pose_track(root/'optimized_map.pcd', disabled=True))
+            (session/'session.yaml').write_text('keyframes: 3\n')
+            with self.assertRaisesRegex(ValueError, 'pose count'):
+                load_pose_track(root/'optimized_map.pcd')
+
+    def test_hba_relative_poses_restore_map_anchor_and_prefer_exported_sidecar(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            anchor = np.array([[0,-1,0,10], [1,0,0,20], [0,0,1,3], [0,0,0,1]], dtype=float)
+            (root/'hba_input.json').write_text(json.dumps({'map_from_first_sensor': anchor.tolist()}))
+            np.savetxt(root/'pose.json', [[0,0,0,1,0,0,0], [2,0,0,1,0,0,0]])
+            track = load_pose_track(root/'optimized_map.pcd')
+            self.assertTrue(track.anchor_restored)
+            np.testing.assert_allclose(track.positions, [[10,20,3], [10,22,3]])
+            np.savetxt(root/'hba_optimized_poses_map.txt', track.matrices[:, :3, :].reshape(-1, 12))
+            track = load_pose_track(root/'optimized_map.pcd')
+            self.assertFalse(track.anchor_restored)
+            self.assertEqual(track.path.name, 'hba_optimized_poses_map.txt')
+            np.testing.assert_allclose(track.positions, [[10,20,3], [10,22,3]])
+
+    def test_pose_formats_and_invalid_rotation_are_not_silently_misread(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'trajectory.txt'
+            np.savetxt(path, [[100, 10, 20, 3, 0, 0, 0, 1]])
+            poses = read_pose_matrices(path)
+            np.testing.assert_allclose(poses[0, :3, 3], [10,20,3])
+            np.savetxt(path, [[10,20,3,1,0,0,0]])
+            with self.assertRaisesRegex(ValueError, 'Cannot infer'):
+                read_pose_matrices(path)
+            np.testing.assert_allclose(read_pose_matrices(path, 'hba')[0, :3, 3], [10,20,3])
+            np.savetxt(path, np.zeros((1, 12)))
+            with self.assertRaisesRegex(ValueError, 'rotation'):
+                read_pose_matrices(path)
+
+    def test_batched_spheres_preserve_every_pose_center_and_radius(self):
+        from tools.map_viewer_gui import pose_spheres
+        positions = np.array([[1,2,3], [8,9,10]], dtype=float)
+        mesh = pose_spheres(positions, 0.4)
+        vertices = np.asarray(mesh.vertices).reshape(2, -1, 3)
+        np.testing.assert_allclose(vertices.mean(axis=1), positions)
+        np.testing.assert_allclose(np.linalg.norm(vertices-positions[:, None], axis=2), 0.4)
+        self.assertTrue(np.asarray(mesh.triangles).max() < len(mesh.vertices))
+
+    def test_pose_labels_cull_outside_view_and_declutter_large_tracks(self):
+        from tools.map_viewer_gui import visible_label_indices
+        # Orthographic fixture: nearby, overlapping, offscreen, and behind camera.
+        positions = np.array([[0,0,0], [0,0,.5], [.8,.8,0], [2,0,0]])
+        indices = visible_label_indices(positions, np.eye(4), 1000, 800)
+        self.assertEqual(set(indices), {0, 2})
+        indices = visible_label_indices(positions, np.eye(4), 1000, 800, step=2)
+        self.assertEqual(set(indices), {0, 2})
+        perspective = np.eye(4); perspective[3] = [0,0,-1,0]
+        self.assertEqual(visible_label_indices(np.array([[0,0,1]]), perspective, 1000, 800), [])
+        # Thousands of labels must not overflow the GUI's 16-bit draw indices.
+        xy = np.stack(np.meshgrid(np.linspace(-.95,.95,100), np.linspace(-.95,.95,60)), axis=-1).reshape(-1,2)
+        dense = np.column_stack([xy, np.zeros(len(xy))])
+        result = visible_label_indices(dense, np.eye(4), 8000, 8000)
+        self.assertLessEqual(len(result), 1000)
+        self.assertEqual(len(result), len(set(result)))
+        # Zooming in reveals IDs hidden by the previous overlap.
+        matrix = np.eye(4); matrix[0,0] = matrix[1,1] = 20
+        close = np.array([[0,0,0], [.02,0,0]])
+        self.assertEqual(len(visible_label_indices(close, np.eye(4), 1000,800)), 1)
+        self.assertEqual(len(visible_label_indices(close, matrix, 1000,800)), 2)
 
 
 if __name__ == '__main__':

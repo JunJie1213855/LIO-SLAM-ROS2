@@ -1,5 +1,8 @@
 {
   "names": {
+    "rpgo": {
+      "cmake-args": ["-DRPGO_WITH_TEASERPP=ON"]
+    },
     "open_lmm": {
       "cmake-args": [
         "-DBUILD_TESTING=OFF",

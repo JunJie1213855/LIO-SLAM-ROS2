@@ -22,10 +22,11 @@ cd "$WS_DIR"
 
 | 文件 | 作用 | 主要输入 → 输出 |
 | --- | --- | --- |
-| [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 参考地图重定位使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
+| [build_teaserpp.py](build_teaserpp.py) | 编译固定版本的 TEASER++，供 SuperLIO 重定位和 RPGO 可选粗配准使用 | TEASER++ 源码和依赖 → `install/teaserpp/` |
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 直接发布 NCLT 原始包及 MS25 IMU，供 SE(3)-LIO 使用 | `velodyne_hits.bin` + `ms25.csv` → `/nclt/velodyne_points`、`/nclt/imu`、`/clock` |
 | [view_global_map.py](view_global_map.py) | 在 Open3D 全量查看已保存地图，自动居中并按强度着色 | 全局 PCD → 黑色背景、默认不降采样；可选 RViz |
+| [map_viewer_gui.py](map_viewer_gui.py) | `view_global_map.py` 的内部 Open3D GUI 模块，无独立命令入口 | 点云和优化位姿 → 编号圆球、轨迹及交互控件 |
 | [session_hba.py](session_hba.py) | 将单个 RPGO Session 准备为 HBA 输入，并重建优化后的地图 | `Scans/` + `optimized_poses.txt` → HBA 工作副本 → 全局 PCD |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
 | [view_ltmapper.py](view_ltmapper.py) | 离线查看统一对齐或旧 LT-SLAM 结果 | 对齐清单或 LT-SLAM YAML、原扫描 → 点云与轨迹窗口 |
@@ -45,6 +46,21 @@ python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd
 地图一次加载后直接渲染，不需要启动 ROS 或点云发布器。
 `--voxel-size`、`--max-points` 默认均为 0，直接读取原始 PCD，不使用已有预览缓存。
 
+自动读取地图旁的 Session/HBA 优化位姿，以绿色圆球、白色序号和橙色轨迹叠加显示。
+左上角可实时修改 `Point size`、`Opacity (alpha)`、圆球半径和序号间隔，并可输入序号定位局部。
+默认显示所有圆球，序号从 0 开始并按视角自动避让，放大后显示更多序号；
+`Number every N` 只改变文字候选间隔，不减少地图点或位姿。
+点击 `Hide settings` 收起面板，`Show settings` 展开；快捷键为 `S`。
+
+```bash
+python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd \
+  --point-size 2 --alpha 0.5 --pose-radius 0.5 --label-step 10
+```
+
+上述参数依次为点尺寸（像素）、点云不透明度（0–1）、位姿圆球半径（米）、序号间隔。
+`--poses FILE` 可指定同一地图坐标系下的位姿，`--pose-format auto|kitti|tum|hba` 指定格式；
+`--no-poses` 只显示点云。自动查找及 HBA 坐标恢复规则见可视化指南。
+
 鼠标左键拖动旋转、滚轮缩放、Ctrl + 拖动平移；`R` 恢复全图视角、`T` 俯视，
 `I` 按强度着色、`H` 按高度着色、`Q` 关闭。强度色标由低到高为蓝、青、绿、黄、红，
 默认按 2%–98% 分位数拉伸，抑制离群值；原始点强度不变。
@@ -52,8 +68,8 @@ python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd
 
 需要采样预览时显式指定 `--voxel-size 1 --max-points 500000`；
 此时预览缓存在原地图旁的 `view_cache/`，原始 PCD 不变。
-`--check-only` 只检查加载和着色，`--screenshot /tmp/map.png` 渲染一张图片后退出。
-Open3D 需要 Python `open3d`、NumPy、PyYAML 及支持 OpenGL 的桌面环境。
+`--check-only` 检查加载、着色和位姿数量；`--screenshot /tmp/map.png` 渲染三维场景后退出，不含 GUI 控件和序号文字。
+Open3D 需要 Python `open3d`、NumPy、SciPy、PyYAML 及支持图形渲染的桌面环境。
 
 原 RViz 入口保留为 `--viewer rviz`，该模式需要先加载工作区环境，帧率限制为 5 FPS；
 关闭窗口会同时停止对应的 PCD 发布器。
@@ -93,7 +109,8 @@ source install/setup.sh
 
 脚本检查 TEASER++ 及其依赖的版本和工作区状态，构建目录为 `build/teaserpp/`，依赖源码位于 `build/teaserpp_vendor/`，安装目录为 `install/teaserpp/`。首次获取依赖需要联网。
 
-TEASER++ 用于 SuperLIO 参考地图重定位，不参与 SOLiD 描述子计算。
+TEASER++ 用于 SuperLIO 参考地图重定位和 RPGO 的可选回环初值补救，不参与 SOLiD 描述子计算。
+RPGO 的运行时开关为 `enable_teaserpp`，编译开关为 `RPGO_WITH_TEASERPP`，见 [RPGO README](../src/RPGO/README.md#可选-teaser-初值补救)。
 
 ## solid2ba.py：SOLiD → HBA / BALM2
 

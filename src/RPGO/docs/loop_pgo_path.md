@@ -250,6 +250,9 @@ R_0=R_z(\psi_{\mathrm{SC}}-\psi_{\mathrm{LIO}})R_{HC}^{\mathrm{LIO}},
 
 若该初值未通过 GICP 验收且不同于原始 LIO 初值，后端可用 \(T_{HC}^{\mathrm{LIO}}\) 再验证同一对点云。若子图或当前帧点数不足以进入 GICP，则直接拒绝。两次尝试使用同一套质量门限。
 
+开启 `enable_teaserpp` 后，上述直接尝试全部失败才计算 FPFH＋TEASER++ 粗解，再用原 GICP 门限验收；默认关闭。
+NCLT 同时启用反向历史窗口，所有点仍以候选历史帧为锚点。配置及日志见 [RPGO README](../README.md#可选-teaser-初值补救)。
+
 ## 9. GICP 精配准的理论
 
 ### 9.1 点到分布的几何模型

@@ -1,0 +1,742 @@
+#include "Scancontext.h"
+#include "rpgo/core/Backend.hpp"
+#include "rpgo/core/GraphOptimizer.hpp"
+#include "rpgo/core/LoopRegistration.hpp"
+#include "rpgo/core/MapWriter.hpp"
+#include "rpgo/utils/RegistrationLog.hpp"
+#include "solid/extractor.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <gtsam/geometry/Pose3.h>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <pcl/common/transforms.h>
+#include <pcl/io/pcd_io.h>
+#include <set>
+#include <sstream>
+#include <yaml-cpp/yaml.h>
+
+namespace fs = std::filesystem;
+using namespace rpgo;
+using Clock = std::chrono::steady_clock;
+void require(bool ok, const std::string &error) {
+  if (!ok)
+    throw std::runtime_error(error);
+}
+double elapsed(Clock::time_point t) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+}
+template <class T> void field(const YAML::Node &n, const char *name, T &v) {
+  if (n[name])
+    v = n[name].as<T>();
+}
+YAML::Node parameters(const fs::path &p) {
+  auto n = YAML::LoadFile(p.string())["loop_backend_node"]["ros__parameters"];
+  require(n.IsMap(), "Missing loop_backend_node/ros__parameters: " + p.string());
+  return n;
+}
+Settings settings(const fs::path &root, YAML::Node provenance) {
+  Settings s;
+  auto b = parameters(root / "backend/nclt.yaml"), r = parameters(root / "registration/nclt.yaml"),
+       a = parameters(root / "adapter/se3_lio_nclt.yaml"),
+       d = parameters(root / "descriptor/nclt.yaml");
+  provenance["backend"] = YAML::Clone(b);
+  provenance["registration"] = YAML::Clone(r);
+  provenance["adapter"] = YAML::Clone(a);
+  provenance["descriptor"] = YAML::Clone(d);
+#define B(member, name) field(b, name, s.member)
+  B(candidate_radius_m, "loop_candidate_radius_m");
+  B(loop_min_time_separation_s, "loop_min_time_separation_s");
+  B(loop_min_interval, "loop_min_interval");
+  B(cloud_voxel_size, "keyframe_cloud_voxel_size");
+  B(cloud_max_points, "keyframe_cloud_max_points");
+  B(graph_solver, "graph_solver");
+  B(pcm_odom_threshold, "pcm_odom_threshold");
+  B(pcm_lc_threshold, "pcm_lc_threshold");
+  B(prior_translation_sigma, "graph_prior_translation_sigma");
+  B(prior_rotation_sigma, "graph_prior_rotation_sigma");
+  B(odom_translation_sigma, "graph_odom_translation_sigma");
+  B(odom_rotation_sigma, "graph_odom_rotation_sigma");
+  B(loop_translation_sigma, "graph_loop_translation_sigma");
+  B(loop_rotation_sigma, "graph_loop_rotation_sigma");
+  B(loop_huber_k, "graph_loop_huber_k");
+#undef B
+  field(r, "registration_target_window", s.target_window);
+  field(r, "registration_soft_budget_ms", s.registration_budget_ms);
+  field(r, "registration_top_k", s.registration_top_k);
+  field(r, "registration_submap_max_keyframes", s.submap.max_frames);
+  field(r, "registration_submap_max_duration_s", s.submap.max_duration);
+  field(r, "registration_submap_max_travel_distance_m", s.submap.max_travel);
+  auto &v = s.registration;
+  v.max_pairs = 500;
+  v.coarse_min_inliers = 6;
+  v.coarse_min_ratio = .05;
+  v.coarse_max_rmse = .5;
+  v.clique_seconds = .1;
+#define R(member, name) field(r, name, v.member)
+  R(enable_teaserpp, "enable_teaserpp");
+  R(algorithm, "registration_algorithm");
+  R(device, "registration_device");
+  R(num_threads, "registration_num_threads");
+  R(voxel_resolution, "registration_voxel_resolution_m");
+  R(voxel, "registration_voxel_size_m");
+  R(min_points, "registration_min_points");
+  R(max_source, "registration_max_source_points");
+  R(max_target, "registration_max_target_points");
+  R(max_iterations, "gicp_max_iterations");
+  R(covariance_neighbors, "gicp_correspondence_randomness");
+  R(correspondence_distance, "gicp_max_correspondence_distance_m");
+  R(transformation_epsilon, "gicp_transformation_epsilon_m");
+  R(rotation_epsilon, "gicp_rotation_epsilon");
+  R(quality_radius, "quality_nn_radius_m");
+  R(min_overlap, "quality_min_source_overlap");
+  R(min_current_overlap, "quality_min_current_frame_overlap");
+  R(min_inliers, "quality_min_inlier_count");
+  R(max_mse, "quality_max_inlier_mse_m2");
+  R(min_information_ratio, "quality_min_information_ratio");
+  R(max_translation, "quality_max_refinement_translation_m");
+  R(max_rotation_deg, "quality_max_refinement_rotation_deg");
+  R(normal_radius, "fpfh_normal_radius_m");
+  R(feature_radius, "fpfh_feature_radius_m");
+  R(feature_matching, "fpfh_matching_mode");
+  R(feature_ratio, "fpfh_distance_ratio_threshold");
+  R(min_pairs, "correspondence_min_unique");
+  R(max_pairs, "correspondence_max_unique");
+  R(min_baseline, "correspondence_min_baseline_m");
+  R(noise_bound, "teaser_noise_bound_m");
+  R(rotation_iterations, "teaser_rotation_max_iterations");
+  R(exact_clique, "teaser_exact_clique");
+  R(clique_seconds, "teaser_max_clique_time_limit_s");
+  R(threads, "teaser_max_clique_num_threads");
+  R(rotation_gnc_factor, "teaser_rotation_gnc_factor");
+  R(rotation_cost_threshold, "teaser_rotation_cost_threshold");
+  R(coarse_radius, "coarse_residual_threshold_m");
+  R(coarse_min_inliers, "coarse_min_inliers");
+  R(coarse_min_ratio, "coarse_min_inlier_ratio");
+  R(coarse_max_rmse, "coarse_max_inlier_rmse_m");
+#undef R
+#define D(member, name) field(d, name, s.member)
+  D(descriptor, "descriptor");
+  D(sc_num_rings, "sc_num_rings");
+  D(sc_num_sectors, "sc_num_sectors");
+  D(sc_max_radius, "sc_max_radius");
+  D(sc_lidar_height, "sc_lidar_height");
+  D(sc_candidate_count, "sc_candidate_count");
+  D(sc_distance_threshold, "sc_distance_threshold");
+  D(solid_candidate_count, "solid_candidate_count");
+  D(solid_min_similarity, "solid_min_similarity");
+  D(solid_num_range, "solid_num_range");
+  D(solid_num_angle, "solid_num_angle");
+  D(solid_num_height, "solid_num_height");
+  D(solid_fov_up, "solid_fov_up");
+  D(solid_fov_down, "solid_fov_down");
+  D(solid_min_range, "solid_min_range");
+  D(solid_max_range, "solid_max_range");
+  D(solid_voxel_size, "solid_voxel_size");
+#undef D
+  if (a["body_from_sensor"]) {
+    auto t = a["body_from_sensor"].as<std::vector<double>>();
+    require(t.size() == 6, "Invalid body_from_sensor");
+    s.body_from_sensor.translation() << t[0], t[1], t[2];
+    const double rad = std::acos(-1.) / 180;
+    s.body_from_sensor.linear() = (Eigen::AngleAxisd(t[5] * rad, Eigen::Vector3d::UnitZ()) *
+                                   Eigen::AngleAxisd(t[4] * rad, Eigen::Vector3d::UnitY()) *
+                                   Eigen::AngleAxisd(t[3] * rad, Eigen::Vector3d::UnitX()))
+                                      .toRotationMatrix();
+  }
+  return s;
+}
+std::vector<std::vector<double>> rows(const fs::path &p) {
+  std::ifstream f(p);
+  require(bool(f), "Cannot read " + p.string());
+  std::vector<std::vector<double>> out;
+  std::string line;
+  while (std::getline(f, line)) {
+    std::istringstream in(line);
+    std::vector<double> row;
+    double x;
+    while (in >> x) {
+      require(std::isfinite(x), "Nonfinite numeric input: " + p.string());
+      row.push_back(x);
+    }
+    require(in.eof(), "Invalid numeric input: " + p.string());
+    if (!row.empty())
+      out.push_back(std::move(row));
+  }
+  return out;
+}
+std::vector<Eigen::Isometry3d> poses(const fs::path &p) {
+  std::vector<Eigen::Isometry3d> out;
+  for (const auto &row : rows(p)) {
+    require(row.size() == 12, "Expected KITTI 12-column poses: " + p.string());
+    auto t = Eigen::Isometry3d::Identity();
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 4; ++c)
+        t.matrix()(r, c) = row[4 * r + c];
+    require(validRigidTransform(t.matrix()), "Nonrigid pose: " + p.string());
+    out.push_back(t);
+  }
+  require(!out.empty(), "Empty poses");
+  return out;
+}
+std::vector<int64_t> stamps(const fs::path &p) {
+  std::ifstream f(p);
+  require(bool(f), "Cannot read times.txt");
+  std::vector<int64_t> out;
+  std::string t;
+  while (f >> t) {
+    const auto dot = t.find('.');
+    auto fraction = dot == t.npos ? std::string() : t.substr(dot + 1);
+    require(fraction.size() <= 9 && fraction.find_first_not_of("0123456789") == fraction.npos,
+            "Invalid timestamp");
+    fraction.resize(9, '0');
+    const auto sec = std::stoll(t.substr(0, dot));
+    require(sec >= 0 && sec < 9223372036LL, "Timestamp outside ns range");
+    const int64_t ns = sec * 1000000000LL + std::stoll(fraction);
+    require(out.empty() || ns >= out.back(), "Times move backwards");
+    out.push_back(ns);
+  }
+  return out;
+}
+std::string stem(size_t i) {
+  std::ostringstream s;
+  s << std::setw(6) << std::setfill('0') << i;
+  return s.str();
+}
+struct Descriptor {
+  Eigen::VectorXd key;
+  Eigen::MatrixXd context;
+};
+struct Edge {
+  size_t h, q;
+  Eigen::Matrix4d transform;
+};
+std::vector<Edge> loops(const fs::path &p, size_t count, const Eigen::Isometry3d &ext) {
+  std::ifstream f(p);
+  require(bool(f), "Missing saved pose graph");
+  std::vector<Edge> out;
+  std::vector<bool> seen(count);
+  std::set<std::pair<size_t, size_t>> unique;
+  std::string line;
+  while (std::getline(f, line)) {
+    if (line.empty() || line[0] == '#')
+      continue;
+    std::istringstream in(line);
+    std::string tag;
+    in >> tag;
+    if (tag == "VERTEX_SE3:QUAT") {
+      size_t i;
+      in >> i;
+      require(bool(in) && i < count && !seen[i], "Invalid/duplicate graph vertex");
+      seen[i] = true;
+    } else if (tag == "EDGE_SE3:QUAT") {
+      size_t h, q;
+      double x, y, z, qx, qy, qz, qw;
+      in >> h >> q >> x >> y >> z >> qx >> qy >> qz >> qw;
+      require(bool(in) && h < count && q < count && q > h, "Invalid saved edge");
+      Eigen::Quaterniond quat(qw, qx, qy, qz);
+      require(std::isfinite(quat.norm()) && std::abs(quat.norm() - 1) < 1e-3,
+              "Invalid edge quaternion");
+      auto t = Eigen::Isometry3d::Identity();
+      t.linear() = quat.normalized().toRotationMatrix();
+      t.translation() << x, y, z;
+      require(validRigidTransform(t.matrix()), "Invalid edge transform");
+      if (q > h + 1) {
+        require(unique.insert({h, q}).second, "Duplicate saved loop");
+        out.push_back({h, q, (ext * t * ext.inverse()).matrix()});
+      }
+    } else
+      throw std::runtime_error("Unsupported graph record: " + tag);
+  }
+  require(std::all_of(seen.begin(), seen.end(), [](bool x) { return x; }),
+          "Graph/pose vertex count mismatch");
+  return out;
+}
+void writePoses(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
+                const Eigen::Isometry3d &ext) {
+  std::ofstream f(p);
+  f.exceptions(std::ios::badbit | std::ios::failbit);
+  f << std::setprecision(17);
+  for (const auto &b : v) {
+    const auto t = b * ext;
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 4; ++c)
+        f << t.matrix()(r, c) << (r == 2 && c == 3 ? '\n' : ' ');
+  }
+}
+void graphFile(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
+               const std::vector<Eigen::Isometry3d> &raw,
+               const std::map<std::pair<size_t, size_t>, Eigen::Matrix4d> &measurements,
+               const std::vector<std::pair<size_t, size_t>> &active, const Settings &s) {
+  std::ofstream f(p);
+  f.exceptions(std::ios::badbit | std::ios::failbit);
+  f << std::setprecision(17);
+  auto pose = [&](const Eigen::Isometry3d &t) {
+    Eigen::Quaterniond q(t.linear());
+    f << t.translation().transpose() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' '
+      << q.w();
+  };
+  for (size_t i = 0; i < v.size(); ++i) {
+    f << "VERTEX_SE3:QUAT " << i << ' ';
+    pose(v[i] * s.body_from_sensor);
+    f << '\n';
+  }
+  auto edge = [&](size_t h, size_t q, const Eigen::Matrix4d &m, double ts, double rs) {
+    f << "EDGE_SE3:QUAT " << h << ' ' << q << ' ';
+    pose(s.body_from_sensor.inverse() * Eigen::Isometry3d(m) * s.body_from_sensor);
+    for (int r = 0; r < 6; ++r)
+      for (int c = r; c < 6; ++c)
+        f << ' ' << (r == c ? 1 / std::pow(r < 3 ? ts : rs, 2) : 0);
+    f << '\n';
+  };
+  for (size_t i = 1; i < raw.size(); ++i)
+    edge(i - 1, i, (raw[i - 1].inverse() * raw[i]).matrix(), s.odom_translation_sigma,
+         s.odom_rotation_sigma);
+  for (auto [h, q] : active)
+    edge(h, q, measurements.at({h, q}), s.loop_translation_sigma, s.loop_rotation_sigma);
+}
+struct Attempt {
+  size_t h, q;
+  double distance, yaw;
+  RegistrationResult result;
+  std::string initial, coarse_reason;
+  bool inserted = false, selected = false;
+};
+int main(int argc, char **argv) {
+  try {
+    std::map<std::string, std::string> args;
+    bool save_map = false;
+    for (int i = 1; i < argc; ++i) {
+      std::string k = argv[i];
+      if (k == "--capabilities") {
+        const auto d = detectDevices();
+        std::cout << "{\"teaserpp\":" << (teaserppAvailable() ? "true" : "false")
+                  << ",\"query_ids\":true,\"cuda\":" << (d.cuda_compiled ? "true" : "false")
+                  << ",\"gpu_count\":" << d.cuda_device_count
+                  << ",\"cpu_threads\":" << d.cpu_threads << "}" << std::endl;
+        return 0;
+      }
+      if (k == "--help") {
+        std::cout
+            << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
+               "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
+               "[--enable-teaserpp "
+               "true|false] [--save-map] [--map-voxel M]\nReuses saved descriptors, raw odometry "
+               "and existing graph loops. Input Session is read-only. Ranges are inclusive.\n";
+        return 0;
+      }
+      if (k == "--save-map") {
+        save_map = true;
+        continue;
+      }
+      require(k == "--session" || k == "--output" || k == "--config-root" || k == "--query-begin" ||
+                  k == "--query-end" || k == "--descriptor" || k == "--enable-teaserpp" ||
+                  k == "--map-voxel" || k == "--query-ids",
+              "Unknown option: " + k);
+      require(i + 1 < argc, "Missing value for " + k);
+      require(!args.count(k), "Duplicate option: " + k);
+      args[k] = argv[++i];
+    }
+    require(args.count("--session") && args.count("--output") && args.count("--config-root"),
+            "Required: --session, --output, --config-root (see --help)");
+    const auto session = fs::canonical(args.at("--session"));
+    const auto output = fs::weakly_canonical(args.at("--output"));
+    require(!fs::exists(output), "Output already exists; refusing overwrite: " + output.string());
+    auto relative = output.lexically_relative(session);
+    require(!relative.empty() && *relative.begin() == "..",
+            "Output must be outside the source Session");
+    require(!fs::exists(session / "session.incomplete"), "Session not finalized");
+    YAML::Node report;
+    auto s = settings(fs::canonical(args.at("--config-root")), report["configuration"]);
+    if (args.count("--descriptor"))
+      s.descriptor = args.at("--descriptor");
+    if (args.count("--enable-teaserpp")) {
+      require(args.at("--enable-teaserpp") == "true" || args.at("--enable-teaserpp") == "false",
+              "Expected true/false");
+      s.registration.enable_teaserpp = args.at("--enable-teaserpp") == "true";
+    }
+    validateRegistrationSettings(s.registration);
+    require(s.descriptor == "solid" || s.descriptor == "sc", "Descriptor must be solid or sc");
+    require(s.target_window == "past" || s.target_window == "auto", "Invalid target window");
+    require(s.submap.max_frames > 0 && s.submap.max_duration > 0 && s.submap.max_travel > 0 &&
+                s.registration_top_k > 0 && s.registration_budget_ms > 0 &&
+                s.loop_min_interval >= 0 && s.candidate_radius_m > 0,
+            "Invalid query/window limits");
+    require(s.sc_candidate_count > 0 && s.solid_candidate_count > 0 && s.sc_num_rings > 0 &&
+                s.sc_num_rings <= 1000 && s.sc_num_sectors > 0 && s.sc_num_sectors <= 1000 &&
+                s.solid_num_range > 0 && s.solid_num_angle > 0 && s.solid_num_height > 0 &&
+                std::isfinite(s.solid_min_similarity) && s.solid_min_similarity >= 0 &&
+                s.solid_min_similarity <= 1 && s.sc_distance_threshold > 0 &&
+                s.sc_distance_threshold <= 2 && std::isfinite(s.candidate_radius_m) &&
+                std::isfinite(s.loop_min_time_separation_s) && s.loop_min_time_separation_s >= 0,
+            "Invalid descriptor retrieval parameters");
+    for (double sigma :
+         {s.prior_translation_sigma, s.prior_rotation_sigma, s.odom_translation_sigma,
+          s.odom_rotation_sigma, s.loop_translation_sigma, s.loop_rotation_sigma})
+      require(std::isfinite(sigma) && sigma > 0, "Graph noise must be finite and positive");
+    auto raw = poses(session / "odom_poses.txt"), saved = poses(session / "optimized_poses.txt");
+    const auto times = stamps(session / "times.txt");
+    const auto manifest = YAML::LoadFile((session / "session.yaml").string());
+    size_t n = raw.size();
+    require(saved.size() == n && times.size() == n && manifest["keyframes"].as<size_t>() == n,
+            "Session count mismatch");
+    require(manifest["scan_frame"].as<std::string>() == "sensor" &&
+                manifest["descriptor_frame"].as<std::string>() == "sensor" &&
+                manifest["pose_convention"].as<std::string>() == "parent_from_sensor",
+            "Expected sensor scans/descriptors and parent_from_sensor poses");
+    auto geometry = [&](const char *group, const char *key, double expected) {
+      require(manifest[group] && manifest[group][key] &&
+                  std::abs(manifest[group][key].as<double>() - expected) < 1e-6,
+              "Cached descriptor geometry mismatch: " + std::string(group) + "/" + key);
+    };
+    if (s.descriptor == "solid") {
+      geometry("solid", "num_range", s.solid_num_range);
+      geometry("solid", "num_angle", s.solid_num_angle);
+      geometry("solid", "num_height", s.solid_num_height);
+      geometry("solid", "fov_up", s.solid_fov_up);
+      geometry("solid", "fov_down", s.solid_fov_down);
+      geometry("solid", "min_range", s.solid_min_range);
+      geometry("solid", "max_range", s.solid_max_range);
+      geometry("solid", "voxel_size", s.solid_voxel_size);
+    } else {
+      geometry("scan_context", "num_rings", s.sc_num_rings);
+      geometry("scan_context", "num_sectors", s.sc_num_sectors);
+      geometry("scan_context", "max_radius", s.sc_max_radius);
+      geometry("scan_context", "lidar_height", s.sc_lidar_height);
+    }
+    size_t begin = args.count("--query-begin") ? std::stoull(args.at("--query-begin")) : 0,
+           end = args.count("--query-end") ? std::stoull(args.at("--query-end")) : n - 1;
+    require(begin <= end && end < n, "Invalid inclusive query range");
+    std::set<size_t> query_ids;
+    if (args.count("--query-ids")) {
+      require(!args.count("--query-begin") && !args.count("--query-end"),
+              "Choose --query-ids or a query range, not both");
+      std::ifstream ids(args.at("--query-ids"));
+      require(bool(ids), "Cannot read query ID file");
+      std::string token;
+      while (ids >> token) {
+        require(token.find_first_not_of("0123456789") == token.npos,
+                "Query IDs must be nonnegative integers");
+        const auto id = std::stoull(token);
+        require(id < n, "Query ID outside Session");
+        query_ids.insert(id);
+      }
+      require(!query_ids.empty(), "Query ID list is empty; refusing a full-session fallback");
+      begin = *query_ids.begin();
+      end = *query_ids.rbegin();
+    } else
+      for (size_t q = begin; q <= end; ++q)
+        query_ids.insert(q);
+    const double map_voxel = args.count("--map-voxel") ? std::stod(args.at("--map-voxel")) : .2;
+    require(std::isfinite(map_voxel) && map_voxel >= 0, "Invalid map voxel");
+    SCManager sc(s.sc_num_rings, s.sc_num_sectors, s.sc_max_radius, s.sc_lidar_height);
+    std::vector<Descriptor> descriptors(n);
+    for (size_t i = 0; i < n; ++i) {
+      require(fs::is_regular_file(session / "Scans" / (stem(i) + ".pcd")),
+              "Missing scan " + stem(i));
+      auto &d = descriptors[i];
+      if (s.descriptor == "solid") {
+        auto r = rows(session / "SOLiDs" / (stem(i) + ".txt"));
+        require(r.size() == 2 && r[0].size() == size_t(s.solid_num_range) &&
+                    r[1].size() == size_t(s.solid_num_angle),
+                "Invalid cached SOLiD shape");
+        d.key = Eigen::Map<Eigen::VectorXd>(r[0].data(), r[0].size());
+        d.context = Eigen::Map<Eigen::VectorXd>(r[1].data(), r[1].size());
+      } else {
+        auto r = rows(session / "SCDs" / (stem(i) + ".scd"));
+        require(r.size() == size_t(s.sc_num_rings), "Invalid cached SC rows");
+        d.context.resize(s.sc_num_rings, s.sc_num_sectors);
+        for (int j = 0; j < s.sc_num_rings; ++j) {
+          require(r[j].size() == size_t(s.sc_num_sectors), "Invalid cached SC columns");
+          for (int k = 0; k < s.sc_num_sectors; ++k)
+            d.context(j, k) = r[j][k];
+        }
+        d.key = sc.makeRingkeyFromScancontext(d.context);
+      }
+      raw[i] = raw[i] * s.body_from_sensor.inverse();
+      saved[i] = saved[i] * s.body_from_sensor.inverse();
+    }
+    const auto old = loops(session / "singlesession_posegraph.g2o", n, s.body_from_sensor);
+    std::map<std::pair<size_t, size_t>, Eigen::Matrix4d> measurements;
+    for (const auto &e : old)
+      measurements.emplace(std::pair{e.h, e.q}, e.transform);
+    fs::create_directories(output.parent_path());
+    require(fs::create_directory(output), "Cannot exclusively create output");
+    std::ofstream marker(output / "recheck.incomplete");
+    marker.close();
+    std::ofstream log(output / "registration.log");
+    log.exceptions(std::ios::badbit | std::ios::failbit);
+    std::cout << "Loaded " << n << " cached " << s.descriptor << " descriptors and " << old.size()
+              << " existing loops; restoring graph" << std::endl;
+    GraphOptimizer graph(s);
+    for (size_t i = 0; i < n; ++i)
+      graph.addNode(i, raw[i], i ? raw[i - 1] : raw[i], i ? saved[i - 1] : raw[i]);
+    for (size_t i = 0; i < old.size(); ++i) {
+      const auto &e = old[i];
+      graph.addLoop(e.h, e.q, e.transform);
+      if (i % 10 == 0)
+        std::cout << "Restored loops " << i + 1 << '/' << old.size() << std::endl;
+    }
+    auto estimate = [&]() {
+      auto values = graph.estimate();
+      std::vector<Eigen::Isometry3d> v;
+      v.reserve(n);
+      for (size_t i = 0; i < n; ++i)
+        v.emplace_back(values.at<gtsam::Pose3>(i).matrix());
+      return v;
+    };
+    const auto baseline = estimate();
+    writePoses(output / "baseline_poses.txt", baseline, s.body_from_sensor);
+    report["source_session"] = session.string();
+    report["query_begin"] = begin;
+    report["query_end"] = end;
+    for (auto q : query_ids)
+      report["query_ids"].push_back(q);
+    report["query_count"] = query_ids.size();
+    report["keyframes"] = n;
+    report["descriptor"] = s.descriptor;
+    report["cached_descriptors_used"] = true;
+    report["enable_teaserpp"] = s.registration.enable_teaserpp;
+    report["existing_loop_measurements"] = old.size();
+    report["baseline_active_loops"] = graph.activeLoops().size();
+    report["graph_noise_source"] = "current backend YAML; saved loop measurements retained";
+    double baseline_max = 0;
+    for (size_t i = 0; i < n; ++i)
+      baseline_max =
+          std::max(baseline_max, (baseline[i].translation() - saved[i].translation()).norm());
+    report["baseline_vs_saved_max_translation_m"] = baseline_max;
+    std::map<size_t, Cloud::Ptr> cache;
+    auto cloud = [&](size_t i) {
+      if (cache.count(i))
+        return cache.at(i);
+      Cloud::Ptr sensor(new Cloud), body(new Cloud);
+      require(pcl::io::loadPCDFile((session / "Scans" / (stem(i) + ".pcd")).string(), *sensor) == 0,
+              "Cannot load scan");
+      Cloud finite;
+      for (auto p : *sensor)
+        if (p.getVector3fMap().allFinite()) {
+          if (!std::isfinite(p.intensity))
+            p.intensity = 0;
+          finite.push_back(p);
+        }
+      pcl::transformPointCloud(finite, *body, s.body_from_sensor.matrix().cast<float>().eval());
+      return cache[i] = downsample(body, s.cloud_voxel_size, s.cloud_max_points);
+    };
+    auto window = [&](size_t anchor, bool forward, size_t query) {
+      SubmapWindow w(s.submap);
+      const size_t max = s.submap.max_frames,
+                   first = forward ? anchor : (anchor + 1 > max ? anchor + 1 - max : 0),
+                   last = forward ? anchor + std::min(max, query - anchor) - 1 : anchor;
+      double travel = 0;
+      for (size_t j = first; j <= last; ++j) {
+        if (forward && j > first) {
+          travel += (raw[j].translation() - raw[j - 1].translation()).norm();
+          if (travel > s.submap.max_travel ||
+              (times[j] - times[first]) * 1e-9 > s.submap.max_duration)
+            break;
+        }
+        w.append({j, (times[j] - times[0]) * 1e-9, raw[j], cloud(j)});
+      }
+      return w;
+    };
+    std::optional<size_t> last_loop;
+    for (const auto &e : old)
+      if (e.q < begin && (!last_loop || e.q > *last_loop))
+        last_loop = e.q;
+    std::vector<Attempt> attempts;
+    size_t processed_queries = 0, cooldown_skipped = 0;
+    for (size_t q : query_ids) {
+      std::cout << "Progress " << ++processed_queries << '/' << query_ids.size() << " query=" << q
+                << std::endl;
+      if (last_loop && q - *last_loop < size_t(s.loop_min_interval)) {
+        ++cooldown_skipped;
+        continue;
+      }
+      auto started = Clock::now();
+      struct Match {
+        size_t h;
+        double key, score, yaw;
+      };
+      std::vector<Match> matches;
+      auto &query = descriptors[q];
+      if (query.context.squaredNorm() == 0 ||
+          (s.descriptor == "solid" && query.key.squaredNorm() == 0))
+        continue;
+      for (size_t h = 0; h + 1 < q; ++h)
+        if ((long double)(times[q] - times[h]) > (long double)s.loop_min_time_separation_s * 1e9 &&
+            (raw[h].translation() - raw[q].translation()).norm() <= s.candidate_radius_m &&
+            (s.descriptor != "solid" || descriptors[h].key.squaredNorm() > 0) &&
+            descriptors[h].context.squaredNorm() > 0 && !measurements.count({h, q}))
+          matches.push_back({h, (descriptors[h].key - query.key).squaredNorm(), 0, 0});
+      auto less = [](const Match &a, const Match &b) {
+        return std::pair{a.key, a.h} < std::pair{b.key, b.h};
+      };
+      std::sort(matches.begin(), matches.end(), less);
+      matches.resize(std::min(
+          matches.size(),
+          size_t(s.descriptor == "solid" ? s.solid_candidate_count : s.sc_candidate_count)));
+      for (auto &m : matches) {
+        if (s.descriptor == "solid") {
+          m.score = 1 - solid::Extractor::loop_similarity(query.key, descriptors[m.h].key);
+          m.yaw = std::remainder(
+                      solid::Extractor::pose_yaw_deg(query.context, descriptors[m.h].context) -
+                          360. / s.solid_num_angle,
+                      360.) *
+                  std::acos(-1.) / 180;
+        } else {
+          auto [distance, shift] =
+              sc.distanceBtnScanContext(descriptors[m.h].context, query.context);
+          m.score = distance;
+          m.yaw = shift * (2 * std::acos(-1.) / s.sc_num_sectors);
+        }
+      }
+      std::erase_if(matches, [&](const Match &m) {
+        return !std::isfinite(m.score) || !std::isfinite(m.yaw) ||
+               (s.descriptor == "solid" ? m.score > 1 - s.solid_min_similarity
+                                        : m.score >= s.sc_distance_threshold);
+      });
+      std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
+        return std::pair{a.score, a.h} < std::pair{b.score, b.h};
+      });
+      if (matches.empty())
+        continue;
+      auto source_window = window(q, false, q + 1);
+      const auto source = source_window.cloud(s.registration.voxel, s.registration.max_source),
+                 current = downsample(cloud(q), s.registration.voxel, s.registration.max_source);
+      std::vector<size_t> chosen;
+      for (const auto &m : matches) {
+        if (chosen.size() >= size_t(s.registration_top_k))
+          break;
+        if (std::any_of(chosen.begin(), chosen.end(),
+                        [&](size_t h) { return std::max(h, m.h) - std::min(h, m.h) <= 2; }))
+          continue;
+        const auto relative =
+            (raw[m.h] * s.body_from_sensor).inverse() * (raw[q] * s.body_from_sensor);
+        const bool forward = s.target_window == "auto" && relative.linear()(0, 0) < 0;
+        auto target_window = window(m.h, forward, q);
+        if (source_window.sharesFrames(target_window))
+          continue;
+        chosen.push_back(m.h);
+        const auto target =
+            target_window.cloudAt(raw[m.h], s.registration.voxel, s.registration.max_target);
+        Attempt a{m.h, q, m.score, m.yaw, {}, {}, {}};
+        LoopRegistrationCallbacks cb;
+        cb.fine = [&](std::string_view initial, const Eigen::Matrix4d &seed,
+                      const RegistrationResult &r) {
+          a.initial = initial;
+          log << detail::formatRegistrationLog(
+                     {m.h, q, initial, seed, source->size(), target->size(), current->size()}, r,
+                     s.registration)
+              << '\n';
+        };
+        cb.coarse = [&](const RegistrationResult &r) {
+          a.coarse_reason = r.reason;
+          log << "TEASER++ " << m.h << " -> " << q << " Stage=" << r.reason << " Pairs=" << r.pairs
+              << " Inliers=" << r.coarse_inliers << " RMSE=" << r.coarse_rmse
+              << " TargetWindow=" << (forward ? "Forward" : "Past") << '\n';
+        };
+        a.result = registerLoopCandidate(source, target, current, s.registration,
+                                         (raw[m.h].inverse() * raw[q]).matrix(), m.yaw,
+                                         s.descriptor == "solid", s.body_from_sensor, cb);
+        if (a.result.accepted) {
+          graph.addLoop(m.h, q, a.result.transform);
+          measurements.emplace(std::pair{m.h, q}, a.result.transform);
+          a.inserted = true;
+          const auto active = graph.activeLoops();
+          a.selected = std::find(active.begin(), active.end(), std::pair{m.h, q}) != active.end();
+          log << "Loop " << m.h << " -> " << q
+              << " Stage=" << (a.selected ? "GraphSelected" : "PCMNotSelected") << '\n';
+          if (a.selected)
+            last_loop = q;
+        }
+        std::cout << "Query " << q << " <- " << m.h << " " << a.result.reason
+                  << " overlap=" << a.result.overlap << " current=" << a.result.current_overlap
+                  << " graph=" << (a.selected ? "selected" : "not_selected") << std::endl;
+        attempts.push_back(a);
+        log.flush();
+        if (a.selected || elapsed(started) > s.registration_budget_ms)
+          break;
+      }
+    }
+    const auto final = estimate();
+    const auto active = graph.activeLoops();
+    writePoses(output / "optimized_poses.txt", final, s.body_from_sensor);
+    fs::copy_file(session / "times.txt", output / "times.txt");
+    graphFile(output / "singlesession_posegraph.g2o", final, raw, measurements, active, s);
+    std::ofstream csv(output / "candidates.csv");
+    csv.exceptions(std::ios::badbit | std::ios::failbit);
+    csv << "historical,query,descriptor_distance,initial,coarse_stage,fine_stage,source_overlap,"
+           "current_overlap,mse,inserted,selected_at_insert,selected_final,before_translation_"
+           "residual_m,after_translation_residual_m\n";
+    csv << std::setprecision(12);
+    size_t geometric = 0, new_active = 0;
+    for (const auto &a : attempts) {
+      const bool selected =
+          std::find(active.begin(), active.end(), std::pair{a.h, a.q}) != active.end();
+      geometric += a.result.accepted;
+      new_active += selected;
+      const bool quality = a.result.accepted || a.result.reason == "low_overlap" ||
+                           a.result.reason == "high_inlier_mse" ||
+                           a.result.reason == "degenerate_geometry";
+      csv << a.h << ',' << a.q << ',' << a.distance << ',' << a.initial << ',' << a.coarse_reason
+          << ',' << a.result.reason << ',';
+      if (quality)
+        csv << a.result.overlap << ',' << a.result.current_overlap << ',' << a.result.mse;
+      else
+        csv << ",,";
+      csv << ',' << a.inserted << ',' << a.selected << ',' << selected << ',';
+      if (a.inserted) {
+        const auto before = Eigen::Isometry3d(a.result.transform).inverse() *
+                            baseline[a.h].inverse() * baseline[a.q];
+        const auto after =
+            Eigen::Isometry3d(a.result.transform).inverse() * final[a.h].inverse() * final[a.q];
+        csv << before.translation().norm() << ',' << after.translation().norm();
+      } else
+        csv << ',';
+      csv << '\n';
+    }
+    size_t original_retained = 0;
+    for (const auto &e : old)
+      original_retained +=
+          std::find(active.begin(), active.end(), std::pair{e.h, e.q}) != active.end();
+    report["original_loops_retained_final"] = original_retained;
+    report["original_loops_removed_final"] = old.size() - original_retained;
+    report["attempted_candidates"] = attempts.size();
+    report["cooldown_skipped_queries"] = cooldown_skipped;
+    report["geometric_passes"] = geometric;
+    report["new_final_selected_loops"] = new_active;
+    report["final_active_loops"] = active.size();
+    double shift = 0;
+    for (size_t i = 0; i < n; ++i)
+      shift = std::max(shift, (final[i].translation() - baseline[i].translation()).norm());
+    report["max_translation_change_m"] = shift;
+    if (save_map) {
+      std::cout << "Exporting full corrected map" << std::endl;
+      std::vector<OptimizedMapFrame> frames;
+      for (size_t i = 0; i < n; ++i)
+        frames.push_back({final[i], cloud(i)});
+      report["map_points"] =
+          writeOptimizedMap(frames, (output / "optimized_map.pcd").string(), map_voxel);
+      report["map_voxel_m"] = map_voxel;
+    }
+    report["scope"] =
+        "Offline loop supplementation with all original graph nodes and saved loop measurements; "
+        "current YAML noise; no LIO rerun and no ground-truth accuracy claim";
+    std::ofstream summary(output / "summary.yaml");
+    summary.exceptions(std::ios::badbit | std::ios::failbit);
+    summary << report;
+    summary.close();
+    fs::remove(output / "recheck.incomplete");
+    std::cout << "Completed: " << output << "; new selected loops=" << new_active
+              << "; geometric passes=" << geometric << std::endl;
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "ERROR: " << e.what() << std::endl;
+    return 1;
+  }
+}

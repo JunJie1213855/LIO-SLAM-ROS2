@@ -6,6 +6,7 @@ Optional sampling creates an intensity-preserving cache; the original PCD is not
 Open3D renders a static cloud without ROS. RViz remains available via --viewer.
 """
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -175,56 +176,97 @@ def set_cloud_colors(cloud, channels, color_by):
     return limits
 
 
-def show_open3d(cloud, channels, args):
-    import open3d as o3d
-    viewer = o3d.visualization.VisualizerWithKeyCallback()
-    if not viewer.create_window(window_name=f'Global map | {args.pcd.name} | {len(cloud.points):,} points',
-                                width=1440, height=900, visible=args.screenshot is None):
-        raise RuntimeError('Cannot create Open3D window; check DISPLAY and OpenGL support')
-    try:
-        if not viewer.add_geometry(cloud):
-            raise RuntimeError('Cannot upload the map to Open3D')
-        options = viewer.get_render_option()
-        options.background_color = np.zeros(3)
-        options.point_size = args.point_size
-        options.light_on = False
+@dataclass(frozen=True)
+class PoseTrack:
+    path: Path
+    matrices: np.ndarray
+    anchor_restored: bool = False
 
-        def reset(vis, top=False):
-            vis.reset_view_point(True)
-            control = vis.get_view_control()
-            control.set_front([0, 0, 1] if top else [0, -0.6, 0.8])
-            control.set_up([0, 1, 0] if top else [0, 0, 1])
-            control.set_zoom(0.65)
-            return False
+    @property
+    def positions(self):
+        return self.matrices[:, :3, 3]
 
-        def recolor(vis, mode):
-            if mode in channels:
-                limits = set_cloud_colors(cloud, channels, mode)
-                vis.update_geometry(cloud)
-                print(f'Color: {mode}, range {limits}', flush=True)
-            else:
-                print(f'This PCD has no {mode} field.', flush=True)
-            return False
 
-        viewer.register_key_callback(ord('R'), reset)
-        viewer.register_key_callback(ord('T'), lambda vis: reset(vis, top=True))
-        viewer.register_key_callback(ord('I'), lambda vis: recolor(vis, 'intensity'))
-        viewer.register_key_callback(ord('H'), lambda vis: recolor(vis, 'height'))
-        reset(viewer)
-        if args.screenshot is not None:
-            args.screenshot.parent.mkdir(parents=True, exist_ok=True)
-            viewer.poll_events()
-            viewer.update_renderer()
-            viewer.capture_screen_image(str(args.screenshot), do_render=True)
-            if not args.screenshot.is_file():
-                raise RuntimeError('Open3D did not save the screenshot')
-            print('Saved screenshot:', args.screenshot, flush=True)
+def read_pose_matrices(path, pose_format='auto'):
+    """Read map-from-sensor poses without guessing ambiguous quaternion order."""
+    from scipy.spatial.transform import Rotation
+    rows = np.loadtxt(path, ndmin=2)
+    if len(rows) == 0 or not np.isfinite(rows).all():
+        raise ValueError(f'Pose file must contain finite poses: {path}')
+    width = rows.shape[1]
+    if pose_format == 'auto':
+        if width in (12, 16):
+            pose_format = 'kitti'
+        elif width == 8:
+            pose_format = 'tum'
+        elif width == 7 and path.name in ('pose.json', 'pose_initial.json'):
+            pose_format = 'hba'
         else:
-            print('Drag: rotate; wheel: zoom; Ctrl+drag: pan; R: reset; T: top view; '
-                  'I: intensity; H: height; Q: close.', flush=True)
-            viewer.run()
-    finally:
-        viewer.destroy_window()
+            raise ValueError('Cannot infer pose format; specify --pose-format kitti, tum or hba')
+    matrices = np.tile(np.eye(4), (len(rows), 1, 1))
+    if pose_format == 'kitti' and width in (12, 16):
+        if width == 12:
+            matrices[:, :3, :] = rows.reshape(-1, 3, 4)
+        else:
+            matrices = rows.reshape(-1, 4, 4)
+            if not np.allclose(matrices[:, 3], [0, 0, 0, 1], atol=1e-6):
+                raise ValueError('Invalid homogeneous pose matrix')
+    elif (pose_format == 'tum' and width == 8) or (pose_format == 'hba' and width == 7):
+        xyz = rows[:, 1:4] if pose_format == 'tum' else rows[:, :3]
+        quaternions = rows[:, 4:8] if pose_format == 'tum' else rows[:, [4, 5, 6, 3]]
+        if np.any(np.linalg.norm(quaternions, axis=1) < 1e-12):
+            raise ValueError('Pose file contains a zero quaternion')
+        matrices[:, :3, :3] = Rotation.from_quat(quaternions).as_matrix()
+        matrices[:, :3, 3] = xyz
+    else:
+        raise ValueError(f'Wrong column count for {pose_format}: {width}')
+    rotations = matrices[:, :3, :3]
+    if (not np.allclose(rotations.transpose(0, 2, 1) @ rotations, np.eye(3), atol=1e-4)
+            or not np.allclose(np.linalg.det(rotations), 1, atol=1e-4)):
+        raise ValueError('Pose file contains an invalid rotation matrix')
+    return matrices
+
+
+def load_pose_track(source, explicit=None, pose_format='auto', disabled=False):
+    if disabled:
+        return None
+    if explicit is not None:
+        path = explicit.expanduser().resolve(strict=True)
+    else:
+        candidates = [source.parent / 'hba_optimized_poses_map.txt',
+                      source.parent / 'session' / 'optimized_poses.txt',
+                      source.parent / 'optimized_poses.txt']
+        if (source.parent / 'hba_input.json').is_file():
+            candidates.insert(1, source.parent / 'pose.json')
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            return None
+    matrices = read_pose_matrices(path, pose_format)
+    manifest = path.parent / 'session.yaml'
+    if manifest.is_file():
+        expected = yaml.safe_load(manifest.read_text()).get('keyframes')
+        if expected is not None and expected != len(matrices):
+            raise ValueError('Session pose count differs from session.yaml')
+    restored = False
+    metadata = path.parent / 'hba_input.json'
+    if path.name == 'pose.json' and metadata.is_file():
+        anchor = np.asarray(json.loads(metadata.read_text())['map_from_first_sensor'], dtype=float)
+        if anchor.shape != (4, 4) or not np.isfinite(anchor).all():
+            raise ValueError('Invalid HBA map anchor')
+        if np.allclose(matrices[0], np.eye(4), atol=1e-5):
+            matrices = anchor @ matrices
+            restored = True
+        elif not np.allclose(matrices[0], anchor, atol=1e-5):
+            raise ValueError('HBA pose gauge is ambiguous; provide map-frame KITTI poses with --poses')
+    return PoseTrack(path, matrices, restored)
+
+
+def show_open3d(cloud, channels, args, poses=None):
+    if __package__:
+        from .map_viewer_gui import show_map
+    else:
+        from map_viewer_gui import show_map
+    show_map(cloud, channels, args, poses, set_cloud_colors)
 
 
 def main():
@@ -238,6 +280,13 @@ def main():
     parser.add_argument('--frame', default='map')
     parser.add_argument('--interval-ms', type=int, default=5_000)
     parser.add_argument('--point-size', type=float, default=1.0)
+    parser.add_argument('--alpha', type=float, default=1.0, help='Point-cloud opacity, from 0 to 1')
+    pose_input = parser.add_mutually_exclusive_group()
+    pose_input.add_argument('--poses', type=Path, help='Map-frame poses; default finds matching Session/HBA poses')
+    pose_input.add_argument('--no-poses', action='store_true', help='Disable pose auto-detection')
+    parser.add_argument('--pose-format', choices=['auto', 'kitti', 'tum', 'hba'], default='auto')
+    parser.add_argument('--pose-radius', type=float, default=0.5, help='Pose sphere radius in metres')
+    parser.add_argument('--label-step', type=int, default=1, help='Show every Nth pose number; spheres remain complete')
     parser.add_argument('--voxel-size', type=float, default=0.0,
                         help='Optional preview voxel size in metres; default 0 (full cloud)')
     parser.add_argument('--max-points', type=int, default=0,
@@ -247,23 +296,30 @@ def main():
         parser.error('interval-ms and point-size must be positive')
     if not np.isfinite(args.voxel_size) or args.voxel_size < 0 or args.max_points < 0:
         parser.error('voxel-size and max-points must be nonnegative')
+    if (not np.isfinite(args.alpha) or not 0 <= args.alpha <= 1
+            or not np.isfinite(args.pose_radius) or args.pose_radius <= 0 or args.label_step < 1):
+        parser.error('Require 0 <= alpha <= 1, pose-radius > 0 and label-step >= 1')
     if args.screenshot is not None and (args.viewer != 'open3d' or args.check_only):
         parser.error('--screenshot requires --viewer open3d without --check-only')
     source = args.pcd.resolve(strict=True)
     count, lower, upper = cloud_bounds(source)
     preview, displayed_points, actual_voxel = prepare_preview(source, count, args.voxel_size, args.max_points)
     if args.viewer == 'open3d':
+        poses = load_pose_track(source, args.poses, args.pose_format, args.no_poses)
         cloud, channels = load_display_cloud(preview)
         limits = set_cloud_colors(cloud, channels, args.color_by)
         print(json.dumps({'viewer': 'open3d', 'source': str(source), 'points': count,
             'bounds': [lower.tolist(), upper.tolist()], 'display_source': str(preview),
             'display_points': len(cloud.points), 'preview_voxel_size': actual_voxel,
-            'color_by': args.color_by, 'color_range': limits}), flush=True)
+            'color_by': args.color_by, 'color_range': limits, 'alpha': args.alpha,
+            'pose_source': str(poses.path) if poses else None,
+            'pose_count': len(poses.matrices) if poses else 0,
+            'pose_anchor_restored': poses.anchor_restored if poses else False}), flush=True)
         if not args.check_only:
             desktop_environment()
             if not os.environ.get('DISPLAY'):
                 raise RuntimeError('A desktop DISPLAY is required to open Open3D')
-            show_open3d(cloud, channels, args)
+            show_open3d(cloud, channels, args, poses)
         return
     center = (lower + upper) / 2
     distance = max(10., float(np.linalg.norm(upper - lower)) * 1.8)

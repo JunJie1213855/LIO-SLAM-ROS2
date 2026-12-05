@@ -34,6 +34,10 @@ public:
   void append(WindowEntry entry);
   const std::deque<WindowEntry> &entries() const { return entries_; }
   RegistrationCloud::Ptr cloud(double voxel, std::size_t cap) const;
+  // A forward historical window still measures poses relative to its original
+  // candidate, rather than changing the loop endpoint to the last member.
+  RegistrationCloud::Ptr cloudAt(const Eigen::Isometry3d &anchor,
+                                 double voxel, std::size_t cap) const;
   bool sharesFrames(const SubmapWindow &other) const;
 
 private:
@@ -86,6 +90,7 @@ struct RegistrationSettings {
   double min_information_ratio = 1e-5;
   double max_translation = 5.0;
   double max_rotation_deg = 20.0;
+  bool enable_teaserpp = false; // Run only after the direct registration fails.
 };
 
 struct RegistrationResult {
@@ -115,9 +120,13 @@ struct DeviceInfo {
   std::string cuda_status;
 };
 DeviceInfo detectDevices();
+bool teaserppAvailable();
 void validateRegistrationSettings(const RegistrationSettings &settings);
 
 bool validRigidTransform(const Eigen::Matrix4d &transform);
+RegistrationResult teaserRegister(const RegistrationCloud::ConstPtr &source,
+                                 const RegistrationCloud::ConstPtr &target,
+                                 const RegistrationSettings &settings);
 RegistrationResult refineRegister(const RegistrationCloud::ConstPtr &source,
                                   const RegistrationCloud::ConstPtr &target,
                                   const RegistrationCloud::ConstPtr &current,

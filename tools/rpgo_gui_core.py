@@ -1,0 +1,156 @@
+"""GUI-independent Session inspection, projected selection and run snapshots."""
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+import copy
+import json
+import os
+import subprocess
+import uuid
+import numpy as np
+import yaml
+
+if __package__:
+    from .view_global_map import read_pose_matrices
+else:
+    from view_global_map import read_pose_matrices
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_FILES = {'backend': 'backend/nclt.yaml', 'registration': 'registration/nclt.yaml',
+                'adapter': 'adapter/se3_lio_nclt.yaml', 'descriptor': 'descriptor/nclt.yaml'}
+
+
+@dataclass
+class SessionInfo:
+    path: Path
+    manifest: dict
+    poses: np.ndarray
+    map_path: Path | None
+    descriptors: tuple
+
+
+def inspect_session(path):
+    path = Path(path).expanduser().resolve(strict=True)
+    if not (path / 'session.yaml').is_file() and (path / 'session/session.yaml').is_file():
+        path = path / 'session'
+    if (path / 'session.incomplete').exists():
+        raise ValueError('Session is not finalized (session.incomplete exists).')
+    for name in ['session.yaml', 'optimized_poses.txt', 'odom_poses.txt', 'times.txt', 'singlesession_posegraph.g2o']:
+        if not (path / name).is_file():
+            raise ValueError('Missing Session file: ' + name)
+    manifest = yaml.safe_load((path / 'session.yaml').read_text())
+    if (manifest.get('scan_frame') != 'sensor' or manifest.get('descriptor_frame') != 'sensor'
+            or manifest.get('pose_convention') != 'parent_from_sensor'):
+        raise ValueError('Expected sensor-frame scans/descriptors and parent_from_sensor poses.')
+    poses = read_pose_matrices(path / 'optimized_poses.txt')
+    if len(poses) != manifest.get('keyframes') or len(read_pose_matrices(path / 'odom_poses.txt')) != len(poses):
+        raise ValueError('Session pose counts do not match the manifest.')
+    if not (path / 'Scans').is_dir():
+        raise ValueError('Missing Scans directory.')
+    descriptors = tuple(kind for kind, folder in [('solid', 'SOLiDs'), ('sc', 'SCDs')]
+                        if (path / folder).is_dir())
+    if not descriptors:
+        raise ValueError('No cached SOLiDs or SCDs found.')
+    maps = [path.parent / 'optimized_map.pcd', path / 'optimized_map.pcd']
+    return SessionInfo(path, manifest, poses, next((p for p in maps if p.is_file()), None), descriptors)
+
+
+def projected_indices(positions, matrix, width, height, rectangle):
+    """Screen-space selection; all in-frustum depths, with screen y downward."""
+    if width <= 0 or height <= 0:
+        return np.empty(0, dtype=int)
+    points = np.asarray(positions, dtype=float)
+    matrix = np.asarray(matrix, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 3 or matrix.shape != (4, 4):
+        raise ValueError('Invalid projection inputs.')
+    clip = np.column_stack([points, np.ones(len(points))]) @ matrix.T
+    valid = np.isfinite(clip).all(axis=1) & (clip[:, 3] > 0)
+    ndc = clip[:, :3] / np.maximum(clip[:, 3:4], 1e-12)
+    valid &= (np.abs(ndc) <= 1).all(axis=1)
+    screen = np.column_stack([(ndc[:, 0]+1)*width/2, (1-ndc[:, 1])*height/2])
+    x0, y0, x1, y1 = rectangle
+    left, right = sorted([x0, x1]); top, bottom = sorted([y0, y1])
+    return np.flatnonzero(valid & (screen[:, 0] >= left) & (screen[:, 0] <= right)
+                         & (screen[:, 1] >= top) & (screen[:, 1] <= bottom))
+
+
+def apply_selection(previous, picked, mode, count):
+    picked = {int(i) for i in picked if 0 <= int(i) < count}
+    if mode == 'Add':
+        return set(previous) | picked
+    if mode == 'Remove':
+        return set(previous) - picked
+    if mode == 'Replace':
+        return picked
+    raise ValueError('Unknown selection mode: ' + mode)
+
+
+def find_binary(explicit=None):
+    candidates = [Path(explicit)] if explicit else [ROOT / 'install/rpgo/lib/rpgo/rpgo_session_recheck',
+                                                   ROOT / 'build/rpgo/rpgo_session_recheck']
+    return next((p.resolve() for p in candidates if p.is_file() and os.access(p, os.X_OK)), None)
+
+
+def capabilities(binary):
+    if binary is None:
+        return {}
+    try:
+        result = subprocess.run([str(binary), '--capabilities'], capture_output=True, text=True, timeout=10, check=True)
+        return json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+
+def load_profiles(config_root):
+    profiles = {}
+    for group, name in CONFIG_FILES.items():
+        node = yaml.safe_load((Path(config_root) / name).read_text())
+        profiles[group] = node['loop_backend_node']['ros__parameters']
+    return profiles
+
+
+def prepare_job(info, selected, profiles, output_root, binary, save_map=True, map_voxel=.2):
+    """Freeze exact selected IDs and effective YAMLs outside the input Session."""
+    ids = sorted(set(int(i) for i in selected))
+    if not ids or any(i < 0 or i >= len(info.poses) for i in ids):
+        raise ValueError('Select at least one valid query pose.')
+    output_root = Path(output_root).expanduser().resolve()
+    if output_root == info.path or info.path in output_root.parents:
+        raise ValueError('Output root must be outside the source Session.')
+    if not np.isfinite(map_voxel) or map_voxel < 0:
+        raise ValueError('Map voxel must be finite and nonnegative.')
+    config = copy.deepcopy(profiles)
+    descriptor = config['descriptor'].get('descriptor', 'solid')
+    if descriptor not in info.descriptors:
+        raise ValueError('Selected descriptor cache is absent: ' + descriptor)
+    for group, prefix in [('scan_context', 'sc'), ('solid', 'solid')]:
+        for key, value in info.manifest.get(group, {}).items():
+            config['descriptor'][prefix + '_' + key] = value
+    r = config['registration']
+    if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
+        raise ValueError('FPFH radius must be larger than normal radius.')
+    for key in ['quality_min_source_overlap', 'quality_min_current_frame_overlap']:
+        if not 0 < r.get(key, .8) < 1:
+            raise ValueError(key + ' must be between 0 and 1.')
+    if r.get('registration_device', 'cpu') == 'cpu' and r.get('registration_algorithm') == 'ndt':
+        raise ValueError('NDT requires the CUDA backend.')
+    adapter = np.asarray(config['adapter'].get('body_from_sensor', [0.]*6), dtype=float)
+    if adapter.shape != (6,) or not np.isfinite(adapter).all():
+        raise ValueError('Adapter requires six finite body_from_sensor values.')
+    output_root.mkdir(parents=True, exist_ok=True)
+    run = output_root / ('run_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '_' + uuid.uuid4().hex[:6])
+    run.mkdir()
+    for group, name in CONFIG_FILES.items():
+        p = run / 'config' / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(yaml.safe_dump({'loop_backend_node': {'ros__parameters': config[group]}}, sort_keys=False))
+    queries = run / 'query_ids.txt'
+    queries.write_text(''.join(f'{i}\n' for i in ids))
+    command = [str(binary), '--session', str(info.path), '--output', str(run / 'result'),
+               '--config-root', str(run / 'config'), '--query-ids', str(queries),
+               '--map-voxel', str(map_voxel)]
+    if save_map:
+        command.append('--save-map')
+    (run / 'job.json').write_text(json.dumps({'session': str(info.path), 'query_ids': ids,
+                                            'command': command, 'map_sampling': 'full display'}, indent=2))
+    return run, command

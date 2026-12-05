@@ -1,0 +1,657 @@
+#!/usr/bin/env python3
+"""Interactive Open3D frontend for cached-Session RPGO correction."""
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import signal
+import subprocess
+import threading
+from types import SimpleNamespace
+import numpy as np
+import open3d as o3d
+from open3d.visualization import gui, rendering
+import yaml
+
+if __package__:
+    from .map_viewer_gui import MapWindow, pose_spheres
+    from .view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
+    from .rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+else:
+    from map_viewer_gui import MapWindow, pose_spheres
+    from view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
+    from rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+
+# section, YAML group, key, label, type, lower bound / choices, upper bound
+PARAMETERS = [
+    ('Registration', 'registration', 'registration_algorithm', 'Algorithm', 'choice', ['gicp', 'gicp_st', 'vgicp'], None),
+    ('Registration', 'registration', 'registration_device', 'Device', 'choice', ['cpu'], None),
+    ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
+    ('Registration', 'backend', 'graph_solver', 'Graph solver', 'choice', ['kimera_pcm', 'isam2'], None),
+    ('Registration', 'registration', 'enable_teaserpp', 'Enable TEASER++', 'bool', None, None),
+    ('Registration', 'registration', 'registration_target_window', 'History window', 'choice', ['auto', 'past'], None),
+    ('Registration', 'registration', 'registration_num_threads', 'CPU threads', 'int', 1, 64),
+    ('Registration', 'registration', 'registration_voxel_size_m', 'Input voxel (m)', 'float', .01, 10),
+    ('Registration', 'registration', 'registration_soft_budget_ms', 'Query budget (ms)', 'float', 1, 600000),
+    ('Registration', 'registration', 'registration_top_k', 'Top K candidates', 'int', 1, 10),
+    ('Quality / GICP', 'registration', 'quality_min_source_overlap', 'Submap overlap >', 'float', .001, .999),
+    ('Quality / GICP', 'registration', 'quality_min_current_frame_overlap', 'Current overlap >', 'float', .001, .999),
+    ('Quality / GICP', 'registration', 'quality_max_inlier_mse_m2', 'Inlier MSE < (m2)', 'float', .000001, 100),
+    ('Quality / GICP', 'registration', 'quality_nn_radius_m', 'Quality NN radius (m)', 'float', .01, 20),
+    ('Quality / GICP', 'registration', 'quality_max_refinement_translation_m', 'Fine correction (m)', 'float', .01, 1000),
+    ('Quality / GICP', 'registration', 'quality_max_refinement_rotation_deg', 'Fine rotation (deg)', 'float', .01, 180),
+    ('Quality / GICP', 'registration', 'quality_min_inlier_count', 'Minimum inliers', 'int', 3, 100000),
+    ('Quality / GICP', 'registration', 'quality_min_information_ratio', 'Min. information ratio', 'float', .000001, 1),
+    ('Quality / GICP', 'registration', 'gicp_max_correspondence_distance_m', 'GICP NN distance (m)', 'float', .01, 100),
+    ('Quality / GICP', 'registration', 'gicp_max_iterations', 'GICP iterations', 'int', 1, 200),
+    ('Quality / GICP', 'registration', 'gicp_correspondence_randomness', 'Covariance neighbors', 'int', 4, 100),
+    ('Submaps', 'registration', 'registration_submap_max_keyframes', 'Maximum frames', 'int', 1, 20),
+    ('Submaps', 'registration', 'registration_submap_max_duration_s', 'Maximum time (s)', 'float', .01, 1000),
+    ('Submaps', 'registration', 'registration_submap_max_travel_distance_m', 'Maximum travel (m)', 'float', .01, 1000),
+    ('Submaps', 'registration', 'registration_max_source_points', 'Source point cap', 'int', 100, 100000),
+    ('Submaps', 'registration', 'registration_max_target_points', 'Target point cap', 'int', 100, 200000),
+    ('Retrieval / PCM', 'backend', 'loop_candidate_radius_m', 'Raw odom radius (m)', 'float', .1, 10000),
+    ('Retrieval / PCM', 'backend', 'loop_min_time_separation_s', 'Time separation (s)', 'float', 0, 100000),
+    ('Retrieval / PCM', 'backend', 'loop_min_interval', 'Loop cooldown (frames)', 'int', 0, 10000),
+    ('Retrieval / PCM', 'backend', 'pcm_lc_threshold', 'PCM loop threshold', 'float', .001, 10000),
+    ('Retrieval / PCM', 'backend', 'pcm_odom_threshold', 'PCM odom (-1 off)', 'float', -1, 10000),
+    ('Retrieval / PCM', 'descriptor', 'solid_min_similarity', 'SOLiD similarity >=', 'float', 0, 1),
+    ('Retrieval / PCM', 'descriptor', 'solid_candidate_count', 'SOLiD shortlist', 'int', 1, 100),
+    ('Retrieval / PCM', 'descriptor', 'sc_distance_threshold', 'SC distance <', 'float', .001, 2),
+    ('Retrieval / PCM', 'descriptor', 'sc_candidate_count', 'SC shortlist', 'int', 1, 100),
+    ('TEASER++', 'registration', 'fpfh_normal_radius_m', 'Normal radius (m)', 'float', .01, 100),
+    ('TEASER++', 'registration', 'fpfh_feature_radius_m', 'FPFH radius (m)', 'float', .01, 100),
+    ('TEASER++', 'registration', 'fpfh_matching_mode', 'FPFH matching', 'choice', ['mutual_ratio', 'nearest'], None),
+    ('TEASER++', 'registration', 'fpfh_distance_ratio_threshold', 'FPFH distance ratio', 'float', .001, .999),
+    ('TEASER++', 'registration', 'correspondence_max_unique', 'Correspondence cap', 'int', 6, 5000),
+    ('TEASER++', 'registration', 'teaser_noise_bound_m', 'Noise bound (m)', 'float', .001, 10),
+    ('TEASER++', 'registration', 'teaser_exact_clique', 'Exact clique', 'bool', None, None),
+    ('TEASER++', 'registration', 'teaser_max_clique_time_limit_s', 'Clique budget (s)', 'float', .001, 60),
+    ('TEASER++', 'registration', 'teaser_max_clique_num_threads', 'Clique threads', 'int', 1, 64),
+    ('TEASER++', 'registration', 'coarse_residual_threshold_m', 'Coarse radius (m)', 'float', .001, 100),
+    ('TEASER++', 'registration', 'coarse_min_inliers', 'Coarse min. inliers', 'int', 3, 5000),
+    ('TEASER++', 'registration', 'coarse_min_inlier_ratio', 'Coarse inlier ratio', 'float', .001, 1),
+    ('TEASER++', 'registration', 'coarse_max_inlier_rmse_m', 'Coarse RMSE (m)', 'float', .001, 100),
+]
+
+
+class OfflineRPGOWindow(MapWindow):
+    def __init__(self, config_root, binary=None, session=None, output_root=None):
+        self.config_root = Path(config_root).resolve()
+        self.profiles = load_profiles(self.config_root)
+        self.binary = find_binary(binary)
+        self.capabilities = capabilities(self.binary)
+        self.messages = queue.Queue()
+        self.session_info = None
+        self.selected = set()
+        self.undo_stack = []
+        self.closed = self.loading = self.running = False
+        self.load_token = 0
+        self.load_cancel = threading.Event()
+        self.job_cancel = threading.Event()
+        self.threads = []
+        self.process = None
+        self.latest_result = self.last_run = None
+        self.drag_start = None
+        self.drag_mode = None
+        self.fields = {}
+        self.run_controls = []
+        self.default_output = Path(output_root or ROOT / 'test_results/rpgo_gui_runs')
+        args = SimpleNamespace(pcd=Path('Offline RPGO'), alpha=1., point_size=1., pose_radius=.5,
+                               label_step=1, frame='map', color_by='intensity', screenshot=None)
+        super().__init__(o3d.geometry.PointCloud(), {'height': np.empty(0)}, args, None, set_cloud_colors)
+        self.window.title = 'Offline RPGO | Session correction'
+        self.window.add_child(self.scroll)
+        self.scene.set_on_mouse(self.on_mouse)
+        self.selected_material = rendering.MaterialRecord()
+        self.selected_material.shader = 'defaultUnlit'
+        self.selected_material.base_color = [1., .25, .02, 1.]
+        self.rectangle_material = rendering.MaterialRecord()
+        self.rectangle_material.shader = 'unlitLine'
+        self.rectangle_material.line_width = 3.
+        self.rectangle_material.base_color = [1., .8, .05, 1.]
+        self.update_run_controls()
+        if session:
+            self.load_session(session)
+
+    def make_panel(self):
+        em = self.window.theme.font_size
+        panel = gui.Vert(.3*em, gui.Margins(em*.5, em*.5, em*.5, em*.5))
+        panel.background_color = gui.Color(.07, .08, .1, .97)
+        self.settings_toggle = gui.Button('Hide settings [-]')
+        self.settings_toggle.set_on_clicked(self.toggle_settings)
+        panel.add_child(self.settings_toggle)
+        self.settings_body = gui.Vert(.3*em)
+        self.settings_body.add_child(gui.Label('Offline RPGO'))
+        row = gui.Horiz(.2*em)
+        self.session_edit = gui.TextEdit()
+        self.session_edit.placeholder_text = 'Session directory'
+        row.add_child(self.session_edit)
+        load = gui.Button('Load')
+        load.set_on_clicked(lambda: self.load_session(self.session_edit.text_value))
+        browse = gui.Button('Browse')
+        browse.set_on_clicked(self.choose_session)
+        row.add_child(load); row.add_child(browse)
+        self.settings_body.add_child(row)
+        self.run_controls.extend([load, browse, self.session_edit])
+        self.selection_label = gui.Label('Selected: 0 query poses')
+        self.settings_body.add_child(self.selection_label)
+        self.mode = gui.Combobox()
+        for name in ['Navigate', 'Box Add', 'Box Remove', 'Box Replace']:
+            self.mode.add_item(name)
+        self.settings_body.add_child(self.mode)
+        self.settings_body.add_child(gui.Label('Drag left to box-select; Shift+drag adds.'))
+        row = gui.Horiz(.2*em)
+        self.run_button = gui.Button('Run selected')
+        self.run_button.set_on_clicked(self.start_run)
+        self.cancel_button = gui.Button('Cancel')
+        self.cancel_button.set_on_clicked(self.cancel_work)
+        row.add_child(self.run_button); row.add_child(self.cancel_button)
+        self.settings_body.add_child(row)
+        self.progress = gui.ProgressBar()
+        self.progress.value = 0
+        self.settings_body.add_child(self.progress)
+        self.status_label = gui.Label('Choose a Session to begin.')
+        self.settings_body.add_child(self.status_label)
+        panel.add_child(self.settings_body)
+        self.scroll = gui.ScrollableVert(.3*em, gui.Margins(em*.5, em*.5, em*.5, em*.5))
+        self.scroll.background_color = panel.background_color
+        section = self.section('Selection', True)
+        section.add_child(gui.Label('Selected IDs are queries. History stays global.'))
+        section.add_child(gui.Label('Orange spheres = selected. Top [T] helps.'))
+        row = gui.Horiz(.2*em)
+        for label, callback in [('Clear', lambda: self.change_selection(set(), 'Replace')),
+                                ('Undo', self.undo_selection), ('All', self.select_all)]:
+            button = gui.Button(label); button.set_on_clicked(callback); row.add_child(button)
+            self.run_controls.append(button)
+        section.add_child(row)
+        grid = gui.VGrid(2, .2*em)
+        self.id_begin = gui.NumberEdit(gui.NumberEdit.INT)
+        self.id_end = gui.NumberEdit(gui.NumberEdit.INT)
+        for label, edit in [('From ID', self.id_begin), ('To ID', self.id_end)]:
+            edit.set_limits(0, 0); grid.add_child(gui.Label(label)); grid.add_child(edit)
+            self.run_controls.append(edit)
+        section.add_child(grid)
+        self.filter_ids = gui.Checkbox('Box selection only within ID range')
+        section.add_child(self.filter_ids)
+        add = gui.Button('Add ID range')
+        add.set_on_clicked(self.add_range)
+        section.add_child(add); self.run_controls.append(add)
+        self.id_preview = gui.Label('IDs: none')
+        section.add_child(self.id_preview)
+        sections = {}
+        for section_name, group, key, title, kind, low, high in PARAMETERS:
+            if section_name not in sections:
+                sections[section_name] = self.section(section_name, section_name == 'Registration')
+                sections[section_name].add_child(gui.VGrid(2, .2*em))
+            grid = sections[section_name].get_children()[0]
+            value = self.profiles[group].get(key)
+            if value is None:
+                value = {'coarse_min_inlier_ratio': .05}.get(key, low if kind in ('int', 'float') else False)
+            widget = self.parameter_widget(group, key, kind, value, low, high)
+            grid.add_child(gui.Label(title)); grid.add_child(widget)
+            self.fields[(group, key)] = (widget, kind)
+            self.run_controls.append(widget)
+        self.fields[('registration', 'enable_teaserpp')][0].set_on_checked(lambda _: self.update_teaser_controls())
+        io = self.section('Input / output', False)
+        io.add_child(gui.Label('Sensor-to-body adapter YAML:'))
+        self.adapter_edit = gui.TextEdit()
+        self.adapter_edit.text_value = str(self.config_root / 'adapter/se3_lio_nclt.yaml')
+        io.add_child(self.adapter_edit)
+        button = gui.Button('Choose adapter YAML')
+        button.set_on_clicked(lambda: self.file_dialog(False, 'Choose adapter', self.adapter_edit.text_value,
+                                                      lambda p: setattr(self.adapter_edit, 'text_value', p)))
+        io.add_child(button)
+        self.run_controls.extend([self.adapter_edit, button])
+        io.add_child(gui.Label('Output root (new run folder per test):'))
+        self.output_edit = gui.TextEdit(); self.output_edit.text_value = str(self.default_output)
+        io.add_child(self.output_edit)
+        button = gui.Button('Choose output root')
+        button.set_on_clicked(lambda: self.file_dialog(True, 'Choose output root', self.output_edit.text_value,
+                                                      lambda p: setattr(self.output_edit, 'text_value', p)))
+        io.add_child(button); self.run_controls.extend([button, self.output_edit])
+        self.load_cloud = gui.Checkbox('Load full cloud (no display sampling)'); self.load_cloud.checked = True
+        io.add_child(self.load_cloud); self.run_controls.append(self.load_cloud)
+        self.save_map = gui.Checkbox('Export full corrected map'); self.save_map.checked = True
+        io.add_child(self.save_map); self.run_controls.append(self.save_map)
+        self.auto_result = gui.Checkbox('Show corrected result when complete'); self.auto_result.checked = True
+        io.add_child(self.auto_result)
+        row = gui.Horiz(.3*em); row.add_child(gui.Label('Export voxel (m; 0 = all)'))
+        self.map_voxel = gui.NumberEdit(gui.NumberEdit.DOUBLE)
+        self.map_voxel.set_limits(0, 10); self.map_voxel.double_value = .2
+        row.add_child(self.map_voxel); io.add_child(row); self.run_controls.append(self.map_voxel)
+        display = self.section('View / comparison', False)
+        self.view_mode = gui.Combobox()
+        self.view_mode.add_item('Original'); self.view_mode.add_item('Corrected')
+        self.view_mode.set_on_selection_changed(lambda name, _: self.load_view(name))
+        display.add_child(self.view_mode)
+        display.add_child(self.make_display_panel())
+        log = self.section('Progress log', False)
+        self.log_label = gui.Label('No job yet.')
+        log.add_child(self.log_label)
+        button = gui.Button('Open last run folder')
+        button.set_on_clicked(self.open_last_run); log.add_child(button)
+        return panel
+
+    def section(self, title, opened):
+        section = gui.CollapsableVert(title, .2*self.window.theme.font_size,
+                                     gui.Margins(4, 4, 4, 4))
+        section.set_is_open(opened)
+        self.scroll.add_child(section)
+        return section
+
+    def parameter_widget(self, group, key, kind, value, low, high):
+        if kind == 'bool':
+            widget = gui.Checkbox('')
+            widget.checked = bool(value)
+            if key == 'enable_teaserpp' and not self.capabilities.get('teaserpp'):
+                widget.checked = False
+        elif kind == 'choice':
+            widget = gui.Combobox()
+            choices = list(low)
+            if key == 'registration_algorithm' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
+                choices.append('ndt')
+            if key == 'registration_device' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
+                choices.append('cuda')
+            for choice in choices:
+                widget.add_item(choice)
+            widget.selected_text = str(value) if value in choices else choices[0]
+        else:
+            widget = gui.NumberEdit(gui.NumberEdit.INT if kind == 'int' else gui.NumberEdit.DOUBLE)
+            widget.set_limits(low, high)
+            if kind == 'int':
+                widget.int_value = int(value)
+            else:
+                widget.decimal_precision = 6
+                widget.double_value = float(value)
+        widget.tooltip = key
+        return widget
+
+    def layout(self, context):
+        rect = self.window.content_rect
+        self.scene.frame = rect
+        width = min(int((28 if self.settings_visible else 13)*self.window.theme.font_size), max(250, rect.width-40))
+        height = self.panel.calc_preferred_size(context, gui.Widget.Constraints()).height
+        self.panel.frame = gui.Rect(rect.x+10, rect.y+10, width, height)
+        self.scroll.frame = gui.Rect(rect.x+10, rect.y+10+height, width, max(30, rect.height-height-20))
+        if not self.camera_ready:
+            self.reset_view(); self.camera_ready = True; self.refresh_labels()
+
+    def toggle_settings(self):
+        super().toggle_settings()
+        self.scroll.visible = self.settings_visible
+
+    def file_dialog(self, directory, title, path, callback):
+        dialog = gui.FileDialog(gui.FileDialog.OPEN_DIR if directory else gui.FileDialog.OPEN, title, self.window.theme)
+        p = Path(path).expanduser()
+        dialog.set_path(str(p if p.is_dir() else p.parent))
+        if not directory:
+            dialog.add_filter('.yaml .yml', 'YAML files')
+        dialog.set_on_cancel(self.window.close_dialog)
+        def done(value):
+            self.window.close_dialog(); callback(value)
+        dialog.set_on_done(done)
+        self.window.show_dialog(dialog)
+
+    def choose_session(self):
+        self.file_dialog(True, 'Choose Session or run directory',
+                         self.session_edit.text_value or str(ROOT / 'maps'), self.load_session)
+
+    def error(self, text):
+        self.status_label.text = ('Error: ' + str(text))[:140]
+        dialog = gui.Dialog('Offline RPGO')
+        body = gui.Vert(8, gui.Margins(12, 12, 12, 12))
+        for line in str(text).splitlines()[:12]:
+            body.add_child(gui.Label(line[:100]))
+        ok = gui.Button('OK'); ok.set_on_clicked(self.window.close_dialog)
+        body.add_child(ok); dialog.add_child(body); self.window.show_dialog(dialog)
+        self.redraw()
+
+    def launch_thread(self, target):
+        thread = threading.Thread(target=target, daemon=True)
+        self.threads.append(thread); thread.start()
+
+    def load_session(self, path):
+        if self.running:
+            return
+        self.load_cancel.set(); self.load_cancel = threading.Event()
+        self.load_token += 1; token = self.load_token; cancel = self.load_cancel
+        full_cloud = self.load_cloud.checked; color = self.args.color_by
+        self.loading = True; self.progress.value = 0
+        self.status_label.text = 'Loading Session and full map...'
+        self.update_run_controls()
+        def work():
+            try:
+                info = inspect_session(path)
+                data = self.read_view_data(info, info.poses, info.map_path, full_cloud, color, cancel, token)
+                if not cancel.is_set():
+                    self.messages.put(('session', token, info, data))
+            except Exception as exc:
+                self.messages.put(('load_error', token, str(exc)))
+        self.launch_thread(work)
+
+    def read_view_data(self, info, poses, map_path, full_cloud, color, cancel, token):
+        if not full_cloud:
+            return o3d.geometry.PointCloud(), {'height': np.empty(0)}, poses
+        if map_path and map_path.is_file():
+            cloud, channels = load_display_cloud(map_path)
+        else:
+            positions, intensities = [], []
+            for i, pose in enumerate(poses):
+                if cancel.is_set():
+                    return None
+                single = o3d.t.io.read_point_cloud(str(info.path / 'Scans' / f'{i:06d}.pcd'))
+                if single.is_empty():
+                    raise ValueError(f'Empty or unreadable scan {i}')
+                xyz = single.point.positions.numpy(); finite = np.isfinite(xyz).all(1)
+                positions.append(xyz[finite] @ pose[:3, :3].T + pose[:3, 3])
+                intensities.append(single.point.intensity.numpy().reshape(-1)[finite]
+                                   if 'intensity' in single.point else np.zeros(finite.sum()))
+                if i % 100 == 0:
+                    self.messages.put(('load_status', token, f'Building full map: {i+1}/{len(poses)}'))
+            xyz = np.concatenate(positions)
+            channels = {'height': xyz[:, 2].copy(), 'intensity': np.concatenate(intensities)}
+            cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
+        if cancel.is_set():
+            return None
+        set_cloud_colors(cloud, channels, color if color in channels else 'height')
+        return cloud, channels, poses
+
+    def load_view(self, name):
+        if self.running or self.session_info is None:
+            return
+        if name == 'Corrected' and self.latest_result is None:
+            return
+        self.load_cancel.set(); self.load_cancel = threading.Event()
+        self.load_token += 1; token = self.load_token; cancel = self.load_cancel
+        info = self.session_info
+        result = self.latest_result if name == 'Corrected' else None
+        full_cloud = self.load_cloud.checked; color = self.args.color_by
+        self.loading = True; self.update_run_controls(); self.status_label.text = 'Loading ' + name + '...'
+        def work():
+            try:
+                poses = read_pose_matrices(result / 'optimized_poses.txt') if result else info.poses
+                if len(poses) != len(info.poses):
+                    raise ValueError('Result pose count differs from the source Session.')
+                map_path = result / 'optimized_map.pcd' if result else info.map_path
+                data = self.read_view_data(info, poses, map_path, full_cloud, color, cancel, token)
+                if not cancel.is_set():
+                    self.messages.put(('view', token, data, name))
+            except Exception as exc:
+                self.messages.put(('load_error', token, str(exc)))
+        self.launch_thread(work)
+
+    def update_run_controls(self):
+        busy = self.running or self.loading
+        for widget in self.run_controls:
+            widget.enabled = not busy
+        self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities.get('query_ids'))
+        self.cancel_button.enabled = busy
+        self.mode.enabled = not busy and self.session_info is not None
+        self.view_mode.enabled = not busy and self.latest_result is not None
+        self.update_teaser_controls()
+        if not self.capabilities.get('query_ids') and not busy:
+            self.status_label.text = 'Build the latest rpgo_session_recheck first.'
+        self.redraw()
+
+    def update_teaser_controls(self):
+        toggle = self.fields[('registration', 'enable_teaserpp')][0]
+        toggle.enabled = not (self.running or self.loading) and bool(self.capabilities.get('teaserpp'))
+        if not self.capabilities.get('teaserpp'):
+            toggle.checked = False
+        keys = {p[2] for p in PARAMETERS if p[0] == 'TEASER++'}
+        for key in keys:
+            self.fields[('registration', key)][0].enabled = toggle.enabled and toggle.checked
+
+    def change_selection(self, picked, mode):
+        if self.running or self.loading or self.poses is None:
+            return
+        new = apply_selection(self.selected, picked, mode, len(self.poses.matrices))
+        if new != self.selected:
+            self.undo_stack.append(set(self.selected)); self.undo_stack = self.undo_stack[-20:]
+            self.selected = new
+        self.draw_selection(); self.update_run_controls()
+
+    def draw_selection(self):
+        if self.scene.scene.has_geometry('selected_poses'):
+            self.scene.scene.remove_geometry('selected_poses')
+        if self.poses and self.selected:
+            ids = np.array(sorted(self.selected), dtype=int)
+            self.scene.scene.add_geometry('selected_poses', pose_spheres(self.poses.positions[ids], self.radius*1.17), self.selected_material, False)
+        self.selection_label.text = f'Selected: {len(self.selected):,} query poses'
+        ids = sorted(self.selected)
+        self.id_preview.text = 'IDs: ' + (', '.join(map(str, ids[:10])) + (' ...' if len(ids)>10 else '') if ids else 'none')
+        self.redraw()
+
+    def undo_selection(self):
+        if self.undo_stack and not (self.running or self.loading):
+            self.selected = self.undo_stack.pop(); self.draw_selection(); self.update_run_controls()
+
+    def select_all(self):
+        if self.poses:
+            self.change_selection(range(len(self.poses.matrices)), 'Replace')
+
+    def add_range(self):
+        if self.id_begin.int_value > self.id_end.int_value:
+            self.error('From ID must not exceed To ID.'); return
+        self.change_selection(range(self.id_begin.int_value, self.id_end.int_value+1), 'Add')
+
+    def pick_rectangle(self, rectangle, mode):
+        if self.poses is None:
+            return
+        camera = self.scene.scene.camera
+        matrix = np.asarray(camera.get_projection_matrix()) @ np.asarray(camera.get_view_matrix())
+        ids = projected_indices(self.poses.positions, matrix, self.scene.frame.width, self.scene.frame.height, rectangle)
+        if self.filter_ids.checked:
+            ids = ids[(ids >= self.id_begin.int_value) & (ids <= self.id_end.int_value)]
+        self.change_selection(ids, mode)
+
+    def draw_rectangle(self, end):
+        if self.scene.scene.has_geometry('selection_rectangle'):
+            self.scene.scene.remove_geometry('selection_rectangle')
+        x0, y0 = self.drag_start; x1, y1 = end
+        camera = self.scene.scene.camera; w, h = self.scene.frame.width, self.scene.frame.height
+        points = [camera.unproject(float(x), float(y), .01, w, h) for x, y in [(x0,y0),(x1,y0),(x1,y1),(x0,y1)]]
+        lines = o3d.geometry.LineSet(o3d.utility.Vector3dVector(points), o3d.utility.Vector2iVector([[0,1],[1,2],[2,3],[3,0]]))
+        self.scene.scene.add_geometry('selection_rectangle', lines, self.rectangle_material, False)
+        self.redraw()
+
+    def on_mouse(self, event):
+        ignored, handled = gui.Widget.EventCallbackResult.IGNORED, gui.Widget.EventCallbackResult.HANDLED
+        if self.running or self.loading or self.poses is None:
+            return ignored
+        x, y = event.x-self.scene.frame.x, event.y-self.scene.frame.y
+        if event.type == gui.MouseEvent.Type.BUTTON_DOWN and event.is_button_down(gui.MouseButton.LEFT):
+            mode = self.mode.selected_text
+            if event.is_modifier_down(gui.KeyModifier.SHIFT):
+                mode = 'Box Remove' if event.is_modifier_down(gui.KeyModifier.CTRL) else 'Box Add'
+            if mode != 'Navigate':
+                self.drag_start = (x, y); self.drag_mode = mode.split()[-1]
+                self.draw_rectangle((x,y)); return handled
+        if self.drag_start is not None:
+            if event.type == gui.MouseEvent.Type.DRAG:
+                self.draw_rectangle((x,y)); return handled
+            if event.type == gui.MouseEvent.Type.BUTTON_UP:
+                start = self.drag_start
+                if self.scene.scene.has_geometry('selection_rectangle'):
+                    self.scene.scene.remove_geometry('selection_rectangle')
+                self.drag_start = None
+                self.pick_rectangle((*start, x, y), self.drag_mode)
+                self.redraw(); return handled
+        return ignored
+
+    def collect_profiles(self):
+        profiles = copy.deepcopy(self.profiles)
+        for (group, key), (widget, kind) in self.fields.items():
+            if kind == 'choice': value = widget.selected_text
+            elif kind == 'bool': value = widget.checked
+            elif kind == 'int': value = int(widget.int_value)
+            else: value = float(widget.double_value)
+            profiles[group][key] = value
+        profiles['adapter'] = yaml.safe_load(Path(self.adapter_edit.text_value).expanduser().read_text())['loop_backend_node']['ros__parameters']
+        return profiles
+
+    def start_run(self):
+        if self.running or self.loading:
+            return
+        try:
+            if self.session_info is None or not self.capabilities.get('query_ids'):
+                raise ValueError('Load a Session and build the current offline backend first.')
+            run, command = prepare_job(self.session_info, self.selected, self.collect_profiles(),
+                                       self.output_edit.text_value, self.binary,
+                                       self.save_map.checked, self.map_voxel.double_value)
+        except Exception as exc:
+            self.error(str(exc)); return
+        self.last_run = run; self.job_cancel = threading.Event(); cancel = self.job_cancel
+        self.running = True; self.progress.value = 0
+        self.status_label.text = 'Restoring graph and checking selected queries...'
+        self.log_label.text = 'Output: ' + run.name
+        self.update_run_controls()
+        def work():
+            process = None
+            try:
+                env = os.environ.copy(); env['OMP_NUM_THREADS'] = '2'
+                with (run/'backend.log').open('w') as log:
+                    if cancel.is_set():
+                        self.messages.put(('job_done', run, -1, True)); return
+                    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                               text=True, start_new_session=True, env=env)
+                    self.process = process
+                    if cancel.is_set():
+                        os.killpg(process.pid, signal.SIGINT)
+                    for line in process.stdout:
+                        log.write(line); log.flush(); self.messages.put(('log', line.strip()))
+                    returncode = process.wait()
+                self.messages.put(('job_done', run, returncode, cancel.is_set()))
+            except Exception as exc:
+                self.messages.put(('job_error', str(exc)))
+            finally:
+                if process and process.poll() is None:
+                    os.killpg(process.pid, signal.SIGTERM); process.wait()
+                self.process = None
+        self.launch_thread(work)
+
+    def cancel_work(self):
+        if self.running:
+            self.job_cancel.set(); process = self.process
+            if process and process.poll() is None:
+                try: os.killpg(process.pid, signal.SIGINT)
+                except ProcessLookupError: pass
+            self.status_label.text = 'Cancelling; incomplete output will be retained.'
+        elif self.loading:
+            self.load_cancel.set(); self.load_token += 1; self.loading = False
+            self.status_label.text = 'Map loading cancelled.'; self.update_run_controls()
+        self.redraw()
+
+    def open_last_run(self):
+        if self.last_run:
+            subprocess.Popen(['xdg-open', str(self.last_run)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def on_tick(self):
+        redraw = super().on_tick()
+        for _ in range(150):
+            try: message = self.messages.get_nowait()
+            except queue.Empty: break
+            kind = message[0]; redraw = True
+            if kind in ('session', 'view', 'load_error', 'load_status') and message[1] != self.load_token:
+                continue
+            if kind == 'session':
+                _, _, info, data = message
+                self.loading = False; self.session_info = info; self.latest_result = None
+                self.selected.clear(); self.undo_stack.clear(); self.session_edit.text_value = str(info.path)
+                self.fields[('descriptor','descriptor')][0].clear_items()
+                for descriptor in info.descriptors: self.fields[('descriptor','descriptor')][0].add_item(descriptor)
+                default = info.manifest.get('loop_descriptor', info.descriptors[0])
+                self.fields[('descriptor','descriptor')][0].selected_text = default if default in info.descriptors else info.descriptors[0]
+                self.id_begin.set_limits(0, len(info.poses)-1); self.id_end.set_limits(0, len(info.poses)-1)
+                self.id_begin.int_value = 0; self.id_end.int_value = len(info.poses)-1
+                cloud, channels, poses = data
+                self.replace_data(cloud, channels, PoseTrack(info.path/'optimized_poses.txt', poses), reset=True)
+                self.draw_selection(); self.view_mode.selected_text = 'Original'
+                self.status_label.text = f'Loaded {len(poses):,} poses, {len(cloud.points):,} points.'
+                self.progress.value = 1; self.update_run_controls()
+            elif kind == 'view':
+                self.loading = False; cloud, channels, poses = message[2]
+                path = (self.latest_result if message[3]=='Corrected' else self.session_info.path)/'optimized_poses.txt'
+                self.replace_data(cloud, channels, PoseTrack(path, poses), reset=False)
+                self.draw_selection(); self.status_label.text = message[3] + f': {len(cloud.points):,} points'
+                self.progress.value = 1; self.update_run_controls()
+            elif kind == 'load_error':
+                self.loading = False; self.update_run_controls(); self.error(message[2])
+            elif kind == 'load_status': self.status_label.text = message[2]
+            elif kind == 'log':
+                line = message[1]
+                self.log_label.text = '\n'.join((self.log_label.text.splitlines()+[line[:68]])[-8:])
+                progress = re.search(r'^Progress (\d+)/(\d+) query=(\d+)', line)
+                if progress:
+                    self.progress.value = .25 + .55*int(progress[1])/int(progress[2])
+                    self.status_label.text = f'Query {progress[3]} ({progress[1]}/{progress[2]})'
+                elif line.startswith('Restored loops'):
+                    self.status_label.text = line
+                elif line.startswith('Exporting'):
+                    self.status_label.text = 'Exporting full corrected map...'; self.progress.value = .85
+            elif kind == 'job_done':
+                self.running = False; _, run, code, cancelled = message
+                self.update_run_controls()
+                if cancelled:
+                    self.status_label.text = 'Cancelled. Partial output is not a finished result.'
+                elif code != 0:
+                    self.error('Backend failed. See ' + str(run/'backend.log'))
+                else:
+                    result = run/'result'
+                    if (result/'recheck.incomplete').exists() or not (result/'summary.yaml').is_file():
+                        self.error('Backend did not finalize its result.'); continue
+                    report = yaml.safe_load((result/'summary.yaml').read_text())
+                    self.latest_result = result; self.progress.value = 1
+                    self.status_label.text = f"Done: {report['new_final_selected_loops']} new / {report['final_active_loops']} total loops"
+                    self.update_run_controls()
+                    if self.auto_result.checked:
+                        self.view_mode.selected_text = 'Corrected'; self.load_view('Corrected')
+            elif kind == 'job_error':
+                self.running = False; self.update_run_controls(); self.error(message[1])
+        return redraw or self.loading or self.running
+
+    def set_radius(self, value):
+        super().set_radius(value)
+        if hasattr(self, 'selected_material'): self.draw_selection()
+
+    def on_key(self, event):
+        if event.type == gui.KeyEvent.Type.DOWN:
+            if event.key == gui.KeyName.B:
+                self.mode.selected_text = 'Box Add'; return gui.Widget.EventCallbackResult.HANDLED
+            if event.key == gui.KeyName.ESCAPE:
+                self.mode.selected_text = 'Navigate'; self.drag_start = None
+                if self.scene.scene.has_geometry('selection_rectangle'):
+                    self.scene.scene.remove_geometry('selection_rectangle')
+                self.redraw(); return gui.Widget.EventCallbackResult.HANDLED
+        return super().on_key(event)
+
+    def on_close(self):
+        self.closed = True; self.load_cancel.set(); self.job_cancel.set()
+        if self.process and self.process.poll() is None:
+            try: os.killpg(self.process.pid, signal.SIGINT)
+            except ProcessLookupError: pass
+        return super().on_close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--session', type=Path)
+    parser.add_argument('--config-root', type=Path, default=ROOT/'src/RPGO/config')
+    parser.add_argument('--binary', type=Path)
+    parser.add_argument('--output-root', type=Path)
+    args = parser.parse_args()
+    desktop_environment()
+    app = gui.Application.instance; app.initialize()
+    view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root)
+    print('Offline RPGO GUI ready. Box selection, exact query IDs, background correction.', flush=True)
+    app.run()
+    for thread in view.threads:
+        thread.join(timeout=2)
+
+
+if __name__ == '__main__':
+    main()
