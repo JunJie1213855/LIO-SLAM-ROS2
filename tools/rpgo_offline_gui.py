@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Interactive Open3D frontend for cached-Session RPGO correction."""
+"""Interactive frontend for cached-Session RPGO correction."""
 import argparse
 import copy
 import json
+from importlib.util import find_spec
+import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
@@ -10,6 +12,7 @@ import re
 import signal
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 import numpy as np
 import open3d as o3d
@@ -20,14 +23,14 @@ if __package__:
     from .rpgo_gui_log import LoopLog, wrap_log
     from .rpgo_gui_i18n import Translator, configure_font
     from .map_viewer_gui import MapWindow, pose_spheres
-    from .view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
-    from .rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+    from .view_global_map import PoseTrack, read_pose_matrices, set_cloud_colors, desktop_environment
+    from .rpgo_gui_core import ROOT, inspect_session, load_session_cloud, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
 else:
     from rpgo_gui_log import LoopLog, wrap_log
     from rpgo_gui_i18n import Translator, configure_font
     from map_viewer_gui import MapWindow, pose_spheres
-    from view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
-    from rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+    from view_global_map import PoseTrack, read_pose_matrices, set_cloud_colors, desktop_environment
+    from rpgo_gui_core import ROOT, inspect_session, load_session_cloud, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
 
 # section, YAML group, key, label, type, lower bound / choices, upper bound
 PARAMETERS = [
@@ -84,7 +87,7 @@ PARAMETERS = [
 
 class OfflineRPGOWindow(MapWindow):
     def __init__(self, config_root, binary=None, session=None, output_root=None, language='zh',
-                 lod=False, lod_max_points=500_000, lod_idle_ms=300.):
+                 lod=False, lod_max_points=500_000, lod_idle_ms=300., viewer='open3d'):
         self.translator = Translator(language)
         self.config_root = Path(config_root).resolve()
         self.profiles = load_profiles(self.config_root)
@@ -100,6 +103,12 @@ class OfflineRPGOWindow(MapWindow):
         self.job_cancel = threading.Event()
         self.threads = []
         self.process = None
+        self.iris_process = None
+        self.iris_frame = None
+        self.iris_last = None
+        self.iris_last_render = 0.
+        self.iris_scene_revision = 0
+        self.viewer_backend = 'open3d'
         self.latest_result = self.last_run = None
         self.drag_start = None
         self.drag_mode = None
@@ -130,6 +139,7 @@ class OfflineRPGOWindow(MapWindow):
             border.visible = False
             self.window.add_child(border)
             self.rectangle_widgets.append(border)
+        self.set_viewer(viewer)
         self.update_run_controls()
         self.apply_language()
         if session:
@@ -147,6 +157,15 @@ class OfflineRPGOWindow(MapWindow):
         self.language_choice.set_on_selection_changed(lambda _, index: self.set_language('zh' if index == 0 else 'en'))
         language_row.add_child(self.language_choice)
         panel.add_child(language_row)
+        backend_row = gui.Horiz(.3*em)
+        backend_row.add_child(gui.Label('Renderer'))
+        self.viewer_choice = gui.Combobox()
+        self.viewer_choice.add_item('Open3D')
+        self.viewer_choice.add_item('Iridescence')
+        self.viewer_choice.set_on_selection_changed(
+            lambda _, index: self.set_viewer(('open3d', 'iridescence')[index]))
+        backend_row.add_child(self.viewer_choice)
+        panel.add_child(backend_row)
         self.settings_toggle = gui.Button('Hide settings [-]')
         self.settings_toggle.set_on_clicked(self.toggle_settings)
         panel.add_child(self.settings_toggle)
@@ -454,27 +473,13 @@ class OfflineRPGOWindow(MapWindow):
     def read_view_data(self, info, poses, map_path, full_cloud, color, cancel, token):
         if not full_cloud:
             return o3d.geometry.PointCloud(), {'height': np.empty(0)}, poses
-        if map_path and map_path.is_file():
-            cloud, channels = load_display_cloud(map_path)
-        else:
-            positions, intensities = [], []
-            for i, pose in enumerate(poses):
-                if cancel.is_set():
-                    return None
-                single = o3d.t.io.read_point_cloud(str(info.path / 'Scans' / f'{i:06d}.pcd'))
-                if single.is_empty():
-                    raise ValueError(f'Empty or unreadable scan {i}')
-                xyz = single.point.positions.numpy(); finite = np.isfinite(xyz).all(1)
-                positions.append(xyz[finite] @ pose[:3, :3].T + pose[:3, 3])
-                intensities.append(single.point.intensity.numpy().reshape(-1)[finite]
-                                   if 'intensity' in single.point else np.zeros(finite.sum()))
-                if i % 100 == 0:
-                    self.messages.put(('load_status', token, f'Building full map: {i+1}/{len(poses)}'))
-            xyz = np.concatenate(positions)
-            channels = {'height': xyz[:, 2].copy(), 'intensity': np.concatenate(intensities)}
-            cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
-        if cancel.is_set():
+        data = load_session_cloud(
+            info.path, poses, map_path, cancel.is_set,
+            lambda count, total: self.messages.put(('load_status', token, f'Building full map: {count}/{total}')),
+        )
+        if data is None or cancel.is_set():
             return None
+        cloud, channels = data
         set_cloud_colors(cloud, channels, color if color in channels else 'height')
         return cloud, channels, poses
 
@@ -547,6 +552,115 @@ class OfflineRPGOWindow(MapWindow):
         self.id_preview.text = 'IDs: ' + (', '.join(map(str, ids[:10])) + (' ...' if len(ids)>10 else '') if ids else 'none')
         self.redraw()
 
+    def set_viewer(self, backend):
+        if backend == self.viewer_backend:
+            return
+        if backend == 'iridescence':
+            if find_spec('pyridescence') is None:
+                self.viewer_choice.selected_index = 0
+                self.error('Iridescence requires pyridescence.')
+                return
+            if __package__:
+                from .map_viewer_iridescence import render_rpgo_view
+            else:
+                from map_viewer_iridescence import render_rpgo_view
+            context = mp.get_context('spawn')
+            requests, frames = context.Queue(maxsize=1), context.Queue(maxsize=1)
+            requests.cancel_join_thread()
+            closing = context.Event()
+            process = context.Process(target=render_rpgo_view, args=(requests, frames, closing), daemon=True)
+            try:
+                process.start()
+            except (OSError, RuntimeError) as exc:
+                requests.close()
+                frames.close()
+                self.viewer_choice.selected_index = 0
+                self.error(str(exc))
+                return
+            self.iris_process = process, requests, frames, closing
+        else:
+            self.stop_iridescence()
+        self.viewer_backend = backend
+        self.viewer_choice.selected_index = int(backend == 'iridescence')
+        self.scene.scene.set_background([0, 0, 0, 1])
+        self.window.title = 'Offline RPGO | ' + self.viewer_choice.selected_text
+        self.update_viewer_geometry()
+        self.redraw()
+
+    def update_viewer_geometry(self):
+        visible = self.viewer_backend == 'open3d'
+        choices = {
+            'map': (visible and self.cloud_toggle.checked and self.alpha > 0 and not self.lod_active),
+            'map_lod': (visible and self.cloud_toggle.checked and self.alpha > 0 and self.lod_active),
+            'path': visible and self.path_toggle.checked,
+            'poses': visible and self.pose_toggle.checked,
+            'selected_poses': visible and self.pose_toggle.checked,
+        }
+        scene = self.scene.scene
+        for name, show in choices.items():
+            if scene.has_geometry(name) and scene.geometry_is_visible(name) != show:
+                scene.show_geometry(name, show)
+
+    def poll_iridescence(self):
+        process, requests, frames, _ = self.iris_process
+        if not process.is_alive():
+            self.set_viewer('open3d')
+            self.error('Iridescence renderer stopped. See the terminal for details.')
+            return False
+        self.update_viewer_geometry()
+        if self.poses is None or not self.camera_ready:
+            return False
+
+        session = self.session_info.path
+        pose_path = self.poses.path
+        map_path = self.session_info.map_path if pose_path.parent == session else pose_path.parent / 'optimized_map.pcd'
+        scene = (self.iris_scene_revision, session, pose_path, map_path, not self.cloud.is_empty())
+        draw = False
+        try:
+            scene_id, matrix, image = frames.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            if scene_id == self.iris_scene_revision:
+                self.iris_frame = matrix
+                self.scene.scene.set_background([0, 0, 0, 1], o3d.geometry.Image(image))
+                self.scene.force_redraw()
+                draw = True
+        width, height = self.scene.frame.width, self.scene.frame.height
+        now = time.monotonic()
+        if min(width, height) < 2 or now - self.iris_last_render < .04:
+            return draw
+        camera = self.scene.scene.camera
+        view, projection = camera.get_view_matrix(), camera.get_projection_matrix()
+        scale = min(1., 1600 / width, 1000 / height)
+        size = (max(2, round(width * scale)), max(2, round(height * scale)))
+        style = (self.args.color_by, float(self.point_size) * scale, self.radius, self.alpha,
+                 self.cloud_toggle.checked, self.pose_toggle.checked, self.path_toggle.checked,
+                 tuple(sorted(self.selected)))
+        signature = scene, style, size, view.tobytes(), projection.tobytes()
+        if signature != self.iris_last:
+            try:
+                requests.put_nowait((scene, style, size, view, projection))
+            except queue.Full:
+                pass
+            else:
+                self.iris_last = signature
+                self.iris_last_render = now
+        return draw
+
+    def stop_iridescence(self):
+        if self.iris_process is None:
+            return
+        process, requests, frames, closing = self.iris_process
+        closing.set()
+        process.join(timeout=.25)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=.5)
+        requests.close()
+        frames.close()
+        self.iris_process = self.iris_frame = self.iris_last = None
+
     def undo_selection(self):
         if self.undo_stack and not (self.running or self.loading):
             self.selected = self.undo_stack.pop(); self.draw_selection(); self.update_run_controls()
@@ -563,8 +677,13 @@ class OfflineRPGOWindow(MapWindow):
     def pick_rectangle(self, rectangle, mode):
         if self.poses is None:
             return
-        camera = self.scene.scene.camera
-        matrix = np.asarray(camera.get_projection_matrix()) @ np.asarray(camera.get_view_matrix())
+        if self.viewer_backend == 'iridescence':
+            if self.iris_frame is None:
+                return
+            matrix = self.iris_frame
+        else:
+            camera = self.scene.scene.camera
+            matrix = np.asarray(camera.get_projection_matrix()) @ np.asarray(camera.get_view_matrix())
         ids = projected_indices(self.poses.positions, matrix, self.scene.frame.width, self.scene.frame.height, rectangle)
         if self.filter_ids.checked:
             ids = ids[(ids >= self.id_begin.int_value) & (ids <= self.id_end.int_value)]
@@ -688,6 +807,8 @@ class OfflineRPGOWindow(MapWindow):
 
     def on_tick(self):
         redraw = super().on_tick()
+        if self.iris_process is not None:
+            redraw = self.poll_iridescence() or redraw
         for _ in range(150):
             try: message = self.messages.get_nowait()
             except queue.Empty: break
@@ -707,6 +828,9 @@ class OfflineRPGOWindow(MapWindow):
                 self.id_begin.int_value = 0; self.id_end.int_value = len(info.poses)-1
                 cloud, channels, poses = data
                 self.replace_data(cloud, channels, PoseTrack(info.path/'optimized_poses.txt', poses), reset=True)
+                self.iris_frame = None
+                self.iris_scene_revision += 1
+                self.update_viewer_geometry()
                 self.draw_selection(); self.view_mode.selected_index = 0
                 self.status_label.text = f'Loaded {len(poses):,} poses, {len(cloud.points):,} points.'
                 self.progress.value = 1; self.update_run_controls()
@@ -714,6 +838,9 @@ class OfflineRPGOWindow(MapWindow):
                 self.loading = False; cloud, channels, poses = message[2]
                 path = (self.latest_result if message[3]=='Corrected' else self.session_info.path)/'optimized_poses.txt'
                 self.replace_data(cloud, channels, PoseTrack(path, poses), reset=False)
+                self.iris_frame = None
+                self.iris_scene_revision += 1
+                self.update_viewer_geometry()
                 self.draw_selection(); self.status_label.text = message[3] + f': {len(cloud.points):,} points'
                 self.progress.value = 1; self.update_run_controls()
             elif kind == 'load_error':
@@ -773,6 +900,7 @@ class OfflineRPGOWindow(MapWindow):
         return super().on_key(event)
 
     def on_close(self):
+        self.stop_iridescence()
         self.closed = True; self.load_cancel.set(); self.job_cancel.set()
         if self.process and self.process.poll() is None:
             try: os.killpg(self.process.pid, signal.SIGINT)
@@ -783,6 +911,8 @@ class OfflineRPGOWindow(MapWindow):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--session', type=Path)
+    parser.add_argument('--viewer', choices=['open3d', 'iridescence'], default='open3d',
+                        help='Initial 3D renderer; switch in the main window at any time')
     parser.add_argument('--config-root', type=Path, default=ROOT/'src/RPGO/config')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--output-root', type=Path)
@@ -797,9 +927,12 @@ def main():
     app = gui.Application.instance; app.initialize()
     configure_font(app)
     view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root, args.language,
-                             args.lod, args.lod_max_points, args.lod_idle_ms)
+                             args.lod, args.lod_max_points, args.lod_idle_ms, args.viewer)
     print('Offline RPGO GUI ready. Box selection, exact query IDs, background correction.', flush=True)
-    app.run()
+    try:
+        app.run()
+    finally:
+        view.stop_iridescence()
     for thread in view.threads:
         thread.join(timeout=2)
 
