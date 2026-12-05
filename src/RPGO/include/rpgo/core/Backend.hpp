@@ -51,6 +51,7 @@ namespace rpgo
     double loop_min_time_separation_s = 30.0;
     int loop_min_interval = 20;
     SubmapLimits submap;
+    std::string target_window = "past"; // past or auto (forward for opposite headings)
     RegistrationSettings registration;
     int registration_top_k = 3;
     double registration_budget_ms = 500.0;

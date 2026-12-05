@@ -42,12 +42,19 @@ void SubmapWindow::append(WindowEntry entry) {
 }
 RegistrationCloud::Ptr SubmapWindow::cloud(double voxel,
                                            std::size_t cap) const {
+  return cloudAt(entries_.empty() ? Eigen::Isometry3d::Identity()
+                                : entries_.back().odom_pose, voxel, cap);
+}
+RegistrationCloud::Ptr SubmapWindow::cloudAt(const Eigen::Isometry3d &anchor,
+                                            double voxel, std::size_t cap) const {
   RegistrationCloud::Ptr merged(new RegistrationCloud);
   if (entries_.empty())
     return merged;
   // 以队尾关键帧 A 的 IMU 系为子图坐标系：T_A_i = T_world_A^-1 * T_world_i。
   // 因而队尾自身位姿为 I；源/目标各自锚定后，配准结果就是两个锚点间的相对测量。
-  const auto anchor_inverse = entries_.back().odom_pose.inverse();
+  if (!validRigidTransform(anchor.matrix()))
+    throw std::invalid_argument("invalid submap anchor");
+  const auto anchor_inverse = anchor.inverse();
   // 先按原始 LIO
   // 相对位姿对齐所有成员，再统一降采样，不能直接拼接各自机体系中的点。
   for (const auto &entry : entries_) {

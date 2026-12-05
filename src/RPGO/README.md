@@ -51,11 +51,15 @@ WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 git submodule update --init --recursive -- src/Location/SuperLIO/third_party/fast_gicp
+python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential --packages-select rpgo
 source "$WS_DIR/install/setup.bash"
 ```
 
-只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。只构建 RPGO 不需要 Livox 或 TEASER++。
+只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。工作区的 `colcon.meta` 为 RPGO 启用 TEASER++ 编译，因此首次构建先运行上面的依赖构建命令。
+只需要直接 GICP 时可追加 `--cmake-args -DRPGO_WITH_TEASERPP=OFF`；独立 CMake 构建默认 OFF。
+运行时是否使用粗配准由 `enable_teaserpp` 单独控制，默认 false；编译 OFF 却在运行时启用会明确报错。
+离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
 
 PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`，不再生成或链接 `librpgo_kimera.so`，也不使用 `RPGO_KIMERA_DIR`。原 `third_party/Kimera-RPGO/` 暂时保留，作为上游参考，不参与构建，删除与否由用户决定。
 
@@ -400,6 +404,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
 | `descriptor` | 检索描述子，`sc` 或 `solid` |
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
+| `enable_teaserpp` | 可选 TEASER++ 补救分支，默认 false；关闭时不计算 FPFH，NCLT 配置中为 true，可用 Launch 覆盖 |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
 | `pcm_odom_threshold` / `pcm_lc_threshold` | 里程计一致性/回环两两一致性 Mahalanobis 门槛，非米/度；前者负值关闭对应检查 |
@@ -431,6 +436,15 @@ ros2 launch rpgo rpgo.launch.py \
 | `loop_min_interval` | 上次已接受回环之后的关键帧冷却间隔，抑制过密重复检测 |
 | `loop_min_time_separation_s` | 候选与当前关键帧的最少时间间隔，秒，排除时间近邻 |
 | `registration_voxel_size_m` | 配准输入的预采样体素尺寸，米 |
+| `registration_target_window` | `past` 仅取历史锚点及之前的帧；`auto` 在相对传感器朝向超过 90° 时取锚点及之后已经录入的历史帧，仍以原锚点计量 |
+| `registration_soft_budget_ms` | 每个查询的软预算；超时后不再尝试后续候选，不中断正在执行的 GICP/TEASER++；NCLT 为 4000 ms |
+| `fpfh_normal_radius_m` / `fpfh_feature_radius_m` | 法向与 FPFH 邻域半径，米；特征半径应更大 |
+| `fpfh_matching_mode` / `fpfh_distance_ratio_threshold` | `mutual_ratio` 双向一致匹配加距离比检查；`nearest` 单向最近邻；比例阈值位于 (0,1) |
+| `correspondence_min_unique` / `correspondence_max_unique` / `correspondence_min_baseline_m` | 对应点数量下限、上限及几何跨度，默认 NCLT 为 6 / 500 / 2 m |
+| `teaser_noise_bound_m` | TEASER++ 对应点噪声界，米；只估计刚体旋转和平移，固定尺度 |
+| `teaser_exact_clique` / `teaser_max_clique_time_limit_s` / `teaser_max_clique_num_threads` | 精确/启发式最大团、团搜索时间预算及线程数；NCLT 为 false / 0.1 s / 2；该预算不涵盖特征计算与整个粗配准 |
+| `teaser_rotation_max_iterations` / `teaser_rotation_gnc_factor` / `teaser_rotation_cost_threshold` | 鲁棒旋转估计的迭代上限、GNC 因子和终止阈值 |
+| `coarse_residual_threshold_m` / `coarse_min_inliers` / `coarse_min_inlier_ratio` / `coarse_max_inlier_rmse_m` | 独立验证粗解的残差半径、内点数、内点比例和 RMSE；与最终 GICP 的 MSE/覆盖率门限分别检查 |
 | `registration_submap_max_keyframes` / `registration_submap_max_duration_s` / `registration_submap_max_travel_distance_m` | 配准子图帧数、时间、路程范围 |
 | `gicp_max_correspondence_distance_m` / `gicp_max_iterations` | 最大对应距离（米）及配准迭代上限 |
 | `quality_min_source_overlap` / `quality_min_current_frame_overlap` | 子图/当前帧覆盖率下限，取值为比例 |
@@ -464,7 +478,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 | `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 原始里程计候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
 | `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
 | `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
-| `registration_config` | [registration/outdoor.yaml](config/registration/outdoor.yaml) | CPU GICP 4 线程、0.5 m 预采样、3 m 对应距离；源子图与当前帧均须通过覆盖率检查 |
+| `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | CPU GICP 2 线程、TEASER++ 补救、反向历史窗口；0.5 m 预采样、3 m 对应距离，双覆盖率 >80% |
 
 **不能只按文件名选择四份 outdoor。** `adapter/outdoor.yaml` 使用 UrbanNav 外参，
 `descriptor/outdoor.yaml` 的上下视场也不对应当前 NCLT 发布器的输出坐标。
@@ -478,9 +492,8 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
 新配置不会改写旧 Session 中已保存的描述子。跨日期合并时，两期应采用一致的描述子几何；
 旧结果需要按新配置从局部扫描重新提取描述子，或重新录制，不能只修改 session.yaml。
 
-保守的起始检索设置为 `solid_min_similarity=0.99`，而非通用 outdoor 的 `0.80`。
-这优先限制送入后续配准的弱候选，可能减少召回；不是经过完整序列搜索得到的最优门槛。
-备选 SC 保留 20×60、80 m、距离门槛 0.13，保持现有 LT-SLAM 导出格式兼容。
+当前 NCLT 检索配置为 `solid_min_similarity=0.85`；备选 SC 保留 20×60、80 m、距离门槛 0.20。
+这些值以实际加载的 YAML 为准，并非完整序列精度/召回率优化的结论。
 
 长序列设置与限制：
 
@@ -493,16 +506,41 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
 - 25 m 候选门槛使用原始 LIO 位姿，累计漂移过大可能在描述子比较前排除真回访。
   既有 2012-02-18 优化轨迹中，距离 3 m 内且相隔 30 秒以上的位姿对，原始位姿距离最大约 17.4 m，
   因此先保留 25 m，不据此宣称所有长序列都足够。该检查基于优化轨迹，不是真值准确率评估。
-- 室外配准仍沿用公共配置的双覆盖率 >0.80、内点 MSE <0.2 m²、细化平移 ≤8 m。
+- NCLT 配准要求双覆盖率 >0.80、内点 MSE <0.2 m²、相对初值的细化平移 ≤10 m。
   其中 180° 细化旋转上限很宽，不能充当有效的强旋转拒绝条件；
   这套新描述子几何与公共配准门槛尚未完成全序列精度验证，须结合 accepted/PCM 日志和地图重合检查。
+
+
+### 可选 TEASER++ 初值补救
+
+先尝试描述子偏航及连续里程计初值的直接配准，全部未通过且 `enable_teaserpp=true` 时，
+才计算 FPFH 对应、运行 TEASER++，用得到的完整旋转和平移再次精配准。
+对应点匹配不使用漂移的里程计做空间截断，最终仍须通过 GICP 双覆盖率、MSE、修正幅度和几何退化验收，再交给 PCM。
+`quality_max_refinement_translation_m` 衡量的是相对当前初值的 GICP 修正；TEASER++ 分支相对粗配准初值计算。
+
+NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点之后已经存在的帧，
+遵守同一帧数/时间/路程上限，并排除与当前源窗口共享的帧。所有点仍变换到原历史锚点，图中回环端点不改变。
+
+```bash
+# 下面参数追加到完整 RPGO launch 命令即可，优先于 YAML：
+# 关闭额外粗配准以减少开销
+# enable_teaserpp:=false
+# 开启（需编译 TEASER++ 支持）
+# enable_teaserpp:=true
+```
+
+启动日志会输出 `enable_teaserpp`、编译状态、窗口策略和查询预算。
+`TEASER++ h -> q CoarsePass` 只表示粗解通过，接着检查 `GICP ... Initial=TEASER++`；
+只有 `Loop ... Stage=GraphSelected` 才表示被图优化器选中。
+NCLT 每次查询软预算为 4000 ms，最多三个候选；队列仍有界。若出现队列丢弃，可降低发布速率（如 `--rate 0.5`）。
+局部 4 组失败帧对与 4 组不同地点对照已验证；这不是完整序列的精度或 PCM 接受率保证。
 
 启动后端（先启动前端，等后端 ready 后再发布数据）：
 
 ```bash
 cd /home/ros/ros_ws/LIO-SLAM-ROS2
 source install/setup.bash
-DATE=2012-02-18
+DATE=2012-02-02
 mkdir -p "$PWD/maps/nclt"
 RUN="$(mktemp -d "$PWD/maps/nclt/${DATE}_solid_XXXXXX")"
 CONFIG="$PWD/src/RPGO/config"
@@ -511,7 +549,7 @@ ros2 launch rpgo rpgo.launch.py \
   backend_config:="$CONFIG/backend/nclt.yaml" \
   adapter_config:="$CONFIG/adapter/se3_lio_nclt.yaml" \
   descriptor_config:="$CONFIG/descriptor/nclt.yaml" \
-  registration_config:="$CONFIG/registration/outdoor.yaml" \
+  registration_config:="$CONFIG/registration/nclt.yaml" \
   descriptor:=solid enable_loop_closing:=true graph_solver:=kimera_pcm \
   use_sim_time:=true rviz:=false \
   session_dir:="$RUN/session" \
@@ -520,6 +558,66 @@ ros2 launch rpgo rpgo.launch.py \
 
 只比较 SC 时将 `descriptor:=solid` 改为 `descriptor:=sc`，继续加载同一份 NCLT 描述子配置，
 以免导出的 SOLiD 又回到默认 KITTI 视场。
-新文件可通过绝对路径传入，无需因为增加 YAML 重编译；若安装的二进制仍早于本次描述子配置接口改动，
-需先重新构建 `rpgo`。完整三终端命令见 [Quickstart](../../docs/quickstart.md)，
+首次使用 TEASER++ 分支需按构建小节重新编译 `rpgo`；之后仅修改 YAML 无需重编译。
+完整三终端命令见 [Quickstart](../../docs/quickstart.md)，
 保存后的大地图见 [全量 Open3D 显示](../../docs/6.visualization.md)。
+
+## 现有 Session 离线回环补检与校正
+
+`rpgo_session_recheck` 读取已有 Session 的逐帧 PCD、缓存描述子、`odom_poses.txt`、
+`optimized_poses.txt` 和 `singlesession_posegraph.g2o`。恢复全部图节点和已有回环测量后，
+对指定查询区间重新检索、配准并交给 PCM/PGO。配准与在线后端共用 `registerLoopCandidate`。
+无需重新运行 LIO、播放原始数据或启动 ROS 节点。
+
+以 02-02 的局部重访段为例：
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source install/setup.bash
+SESSION="$PWD/maps/nclt/2012-02-02_solid_bGRCTo/session"
+OUT="$PWD/test_results/nclt_session_recheck_01"
+
+ros2 run rpgo rpgo_session_recheck \
+  --session "$SESSION" --output "$OUT" \
+  --config-root "$PWD/src/RPGO/config" \
+  --query-begin 3697 --query-end 3727 \
+  --enable-teaserpp true --save-map --map-voxel 0.2
+```
+
+`OUT` 必须尚不存在，且不能在源 Session 内；工具拒绝覆盖已有输出。
+省略 `--query-begin` / `--query-end` 会补检全序列，耗时随候选数量增加。
+范围为闭区间，只限制新回环的查询帧；历史检索仍覆盖之前符合门限的所有帧，位姿图保留全部节点。
+已有的同一帧对不重复添加，冷却间隔和候选软预算仍然生效。
+
+| 参数 | 意义 |
+| --- | --- |
+| `--session` | 完成录制的源 Session，必填；`session.incomplete` 存在时拒绝读取 |
+| `--output` | 新输出目录，必填 |
+| `--config-root` | 包含 `backend/nclt.yaml`、`registration/nclt.yaml`、`adapter/se3_lio_nclt.yaml`、`descriptor/nclt.yaml` 的配置根目录，必填；实际使用的配置写入报告 |
+| `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
+| `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
+| `--enable-teaserpp` | `true` / `false`，覆盖 YAML 开关，适合做消融对照 |
+| `--save-map` | 输出全部关键帧组成的校正后地图；省略时只保存轨迹、图和诊断数据 |
+| `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |
+
+输出包括：
+
+- `baseline_poses.txt`：恢复已有图后的基线轨迹；当前 YAML 的图噪声用于重建，报告给出它与原保存轨迹的最大平移差。
+- `optimized_poses.txt`：补检后的全量轨迹，KITTI 格式、`parent_from_sensor`，可与原 `Scans/` 对应。
+- `singlesession_posegraph.g2o`、`times.txt`：最终选中的图约束及时间。
+- `candidates.csv`：描述子分数、初始化分支、粗/精配准原因、几何指标、插入时及最终的 PCM 选边、约束平移残差前后对比。未计算的指标留空。
+- `registration.log`、`summary.yaml`：配准诊断、有效开关、配置快照、旧/新回环保留数量及轨迹变化。
+- `optimized_map.pcd`：仅 `--save-map` 时生成，保留强度。
+
+输出中残留 `recheck.incomplete` 表示运行未完成。源 Session 始终按只读方式使用，不改写扫描、描述子或旧位姿。
+配准初值只来自原始里程计和描述子；已有优化位姿用于图初始化和基线对照，不作为 TEASER++ 输入。
+这是几何与图一致性校正测试，不能代替有真值的轨迹精度评估。
+
+查看输出地图及对应轨迹：
+
+```bash
+python3 tools/view_global_map.py "$OUT/optimized_map.pcd"
+```
+
+查看器自动读取输出目录的 `optimized_poses.txt`。若只查看局部重影，可放大到对应路段；
+完整操作见 [可视化指南](../../docs/6.visualization.md)。

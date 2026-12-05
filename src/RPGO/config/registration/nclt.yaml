@@ -1,0 +1,56 @@
+# NCLT long-session profile: direct GICP, then optional global FPFH/TEASER++ fallback.
+loop_backend_node:
+  ros__parameters:
+    enable_teaserpp: true  # Optional FPFH/TEASER++ fallback
+    registration_target_window: auto  # Forward history window for opposite headings
+    # 配准方法设置
+    registration_algorithm: gicp
+    registration_device: cpu
+    registration_num_threads: 2
+    registration_voxel_resolution_m: 1.0
+
+    # gicp 方法
+    gicp_correspondence_randomness: 20
+    gicp_max_correspondence_distance_m: 3.0  # 配准建立对应点的距离上限，米
+    gicp_max_iterations: 40
+
+    # 质量阈值
+    quality_max_inlier_mse_m2: 0.20
+    quality_max_refinement_rotation_deg: 180.0
+    quality_max_refinement_translation_m: 10.0
+    quality_min_current_frame_overlap: 0.8  # 严格下限：当前扫描也须单独满足
+    quality_min_information_ratio: 1.0e-05
+    quality_min_inlier_count: 100
+    quality_min_source_overlap: 0.8  # 严格下限：室内 >90%，室外 >80%
+    quality_nn_radius_m: 1.0  # 质量验证中计为内点的最近邻距离，米
+
+    # 配准限制
+    registration_max_source_points: 10000
+    registration_max_target_points: 50000
+    registration_min_points: 100
+    registration_soft_budget_ms: 4000.0
+    registration_submap_max_duration_s: 6.0
+    registration_submap_max_keyframes: 4
+    registration_submap_max_travel_distance_m: 6.0
+    registration_voxel_size_m: 0.5
+    registration_top_k: 3
+
+    # Coarse fallback; no raw-odometry spatial gate on FPFH correspondences.
+    fpfh_normal_radius_m: 1.0
+    fpfh_feature_radius_m: 2.5
+    fpfh_matching_mode: mutual_ratio
+    fpfh_distance_ratio_threshold: 0.9
+    correspondence_min_unique: 6
+    correspondence_max_unique: 500
+    correspondence_min_baseline_m: 2.0
+    teaser_noise_bound_m: 0.3
+    teaser_rotation_max_iterations: 100
+    teaser_exact_clique: false
+    teaser_max_clique_time_limit_s: 0.1
+    teaser_max_clique_num_threads: 2
+    teaser_rotation_gnc_factor: 1.4
+    teaser_rotation_cost_threshold: 0.000001
+    coarse_residual_threshold_m: 0.6
+    coarse_min_inliers: 6
+    coarse_min_inlier_ratio: 0.05
+    coarse_max_inlier_rmse_m: 0.5

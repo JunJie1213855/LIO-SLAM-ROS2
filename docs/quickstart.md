@@ -354,8 +354,14 @@ Table 4、Table 8–9 和 Section 7.3。
 本机旧同步发布器的 IMU 使用了不同的轴变换，不能混用它的 IMU 与这里的配置。
 
 以下三个终端都从本工作区根目录加载 `install/setup.bash`，只启动一套数据发布器。
-本次新增的是 Python 工具和 YAML，现有已编译的 `se3_lio`、`rpgo` 可直接使用；无需编译
-数据目录中的 ROS 1 工具。
+首次使用 TEASER++ 补救分支时先构建依赖和 RPGO：
+
+```bash
+python3 tools/build_teaserpp.py --jobs 1
+colcon build --executor sequential --packages-select rpgo --cmake-args -DRPGO_WITH_TEASERPP=ON
+```
+
+无需编译数据目录中的 ROS 1 工具。
 
 终端 1：
 
@@ -368,7 +374,7 @@ ros2 launch se3_lio run.launch.py \
   use_sim_time:=true rviz:=false
 ```
 
-终端 2，长时间室外建图选择 NCLT 专用后端、适配器和描述子，配准使用新版室外配置。
+终端 2，长时间室外建图选择 NCLT 专用后端、适配器和描述子，配准使用 NCLT 专用配置。
 选择依据、当前坐标下的视场以及保守门槛见 [RPGO 的 NCLT 配置说明](../src/RPGO/README.md#nclt)。
 
 ```bash
@@ -381,7 +387,7 @@ RUN="$(mktemp -d "$PWD/maps/nclt/${DATE}_solid_XXXXXX")"
 ros2 launch rpgo rpgo.launch.py \
   backend_config:="$PWD/src/RPGO/config/backend/nclt.yaml" \
   adapter_config:="$PWD/src/RPGO/config/adapter/se3_lio_nclt.yaml" \
-  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/nclt.yaml" \
   descriptor_config:="$PWD/src/RPGO/config/descriptor/nclt.yaml" \
   descriptor:=solid enable_loop_closing:=true graph_solver:=kimera_pcm \
   use_sim_time:=true rviz:=false \
@@ -390,8 +396,14 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
 ```
 
+NCLT 配准配置开启 `enable_teaserpp: true`，直接配准失败后尝试 TEASER++；同时启用反向历史窗口，
+查询软预算 4000 ms。需要减少开销时，在后端命令末尾追加 `enable_teaserpp:=false`。
+参数及日志含义见 [RPGO 的 TEASER++ 说明](../src/RPGO/README.md#可选-teaser-初值补救)。
 默认不启动在线 RViz；保存地图后使用 [Open3D 全量查看](6.visualization.md)。
 只对比 SC 时追加 `descriptor:=sc`，继续加载 NCLT 描述子文件，以保留两种导出描述子的正确几何。
+
+已有 Session 可直接使用缓存 PCD、描述子和原始位姿做离线补检与图校正，保留已有回环；
+命令及前后对比输出见 [RPGO 离线 Session 校正](../src/RPGO/README.md#现有-session-离线回环补检与校正)。
 
 终端 3，在 `Loop backend ready` 后发布：
 
@@ -465,7 +477,8 @@ python3 tools/view_global_map.py /absolute/path/to/optimized_map.pcd
 默认黑色背景、强度着色，直接加载 PCD 全部点，不降采样、不限制显示点数。
 `T` 俯视、`R` 恢复视角、`I` 强度着色、`H` 高度着色、`Q` 关闭。
 需要采样预览时才追加 `--voxel-size 1 --max-points 500000`。
-全量地图命令、NCLT/HBA 示例、快捷键和 RViz/TF 配置见 [可视化指南](6.visualization.md)。
+Open3D 自动叠加对应的优化位姿、编号圆球及轨迹；左上角可实时调节点尺寸和不透明度。
+全量地图命令、位姿格式、控件、NCLT/HBA 示例和 RViz/TF 配置见 [可视化指南](6.visualization.md)。
 
 ## 七、旧版命令迁移
 

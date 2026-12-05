@@ -1,6 +1,8 @@
 # RPGO outdoor 配准；源子图与当前扫描的覆盖率须同时通过。
 loop_backend_node:
   ros__parameters:
+    enable_teaserpp: false  # Optional FPFH/TEASER++ fallback
+    registration_target_window: past
     # 配准方法设置
     registration_algorithm: gicp
     registration_device: cpu
@@ -13,9 +15,9 @@ loop_backend_node:
     gicp_max_iterations: 40
 
     # 质量阈值
-    quality_max_inlier_mse_m2: 0.2
+    quality_max_inlier_mse_m2: 0.35
     quality_max_refinement_rotation_deg: 180.0
-    quality_max_refinement_translation_m: 10.0
+    quality_max_refinement_translation_m: 15.0
     quality_min_current_frame_overlap: 0.8  # 严格下限：当前扫描也须单独满足
     quality_min_information_ratio: 1.0e-05
     quality_min_inlier_count: 100

@@ -7,6 +7,10 @@ find_package(PCL REQUIRED COMPONENTS common io filters kdtree registration featu
 find_package(GTSAM REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenMP REQUIRED)
+option(RPGO_WITH_TEASERPP "Build optional FPFH/TEASER++ loop fallback" OFF)
+if(RPGO_WITH_TEASERPP)
+  find_package(teaserpp REQUIRED CONFIG HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../install/teaserpp")
+endif()
 
 get_filename_component(RPGO_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
 set(RPGO_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../Location/SuperLIO/third_party" CACHE PATH "Third-party source root")
@@ -89,6 +93,8 @@ add_library(rpgo_core SHARED
   src/core/RobustSolver.cpp
   src/core/Devices.cpp
   src/core/GicpRegistration.cpp
+  src/core/TeaserRegistration.cpp
+  src/core/LoopRegistration.cpp
   src/core/SubmapWindow.cpp
   src/core/MapWriter.cpp
   src/utils/Logger.cpp
@@ -112,11 +118,18 @@ target_include_directories(rpgo_core PUBLIC
 target_include_directories(rpgo_core PRIVATE ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
 target_link_libraries(rpgo_core PUBLIC Eigen3::Eigen ${PCL_LIBRARIES}
   PRIVATE gtsam rpgo_fast_gicp Threads::Threads OpenMP::OpenMP_CXX)
+if(RPGO_WITH_TEASERPP)
+  target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_TEASERPP)
+  target_link_libraries(rpgo_core PRIVATE teaserpp::teaser_registration)
+endif()
 if(RPGO_HAS_CUDA)
   target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_CUDA)
   target_link_libraries(rpgo_core PRIVATE CUDA::cudart)
 endif()
 set_target_properties(rpgo_core PROPERTIES OUTPUT_NAME rpgo EXPORT_NAME rpgo INSTALL_RPATH "$ORIGIN;$<TARGET_FILE_DIR:gtsam>")
+if(RPGO_WITH_TEASERPP)
+  set_property(TARGET rpgo_core APPEND PROPERTY INSTALL_RPATH "$<TARGET_FILE_DIR:teaserpp::teaser_registration>")
+endif()
 install(TARGETS rpgo_core EXPORT rpgoTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(TARGETS rpgo_fast_gicp EXPORT rpgoTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -159,6 +172,9 @@ if(RPGO_BUILD_TESTING)
   add_executable(rpgo_submap_registration_test test/submap_registration_test.cpp)
   target_link_libraries(rpgo_submap_registration_test PRIVATE rpgo::rpgo)
   add_test(NAME rpgo_submap_registration_test COMMAND rpgo_submap_registration_test)
+  add_executable(rpgo_teaser_registration_test test/teaser_registration_test.cpp)
+  target_link_libraries(rpgo_teaser_registration_test PRIVATE rpgo::rpgo)
+  add_test(NAME rpgo_teaser_registration_test COMMAND rpgo_teaser_registration_test)
 endif()
 
 # ROS is optional; ordinary CMake consumers can force OFF even in a sourced shell.
@@ -187,7 +203,11 @@ if(RPGO_BUILD_ROS2)
     find_library(JEMALLOC_LIBRARY NAMES jemalloc REQUIRED)
     target_link_libraries(rpgo_backend_node "-Wl,--push-state,--no-as-needed" ${JEMALLOC_LIBRARY} "-Wl,--pop-state")
   endif()
-  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt" CONTENT "$<TARGET_FILE_DIR:gtsam>\n$<TARGET_FILE_DIR:rpgo_core>\n")
+  set(rpgo_runtime_dirs "$<TARGET_FILE_DIR:gtsam>\n$<TARGET_FILE_DIR:rpgo_core>\n")
+  if(RPGO_WITH_TEASERPP)
+    string(APPEND rpgo_runtime_dirs "$<TARGET_FILE_DIR:teaserpp::teaser_registration>\n")
+  endif()
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt" CONTENT "${rpgo_runtime_dirs}")
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt DESTINATION share/${PROJECT_NAME}/config)
   install(TARGETS rpgo_backend_node DESTINATION lib/${PROJECT_NAME})
   install(DIRECTORY ros2/launch/ DESTINATION share/${PROJECT_NAME}/launch)
@@ -206,4 +226,18 @@ if(RPGO_BUILD_ROS2)
   ament_export_targets(rpgoTargets HAS_LIBRARY_TARGET NAMESPACE rpgo::)
   ament_export_dependencies(Eigen3 PCL GTSAM Threads OpenMP rosidl_default_runtime)
   ament_package()
+endif()
+
+option(RPGO_BUILD_SESSION_RECHECK "Build offline cached-session correction tool" ON)
+if(RPGO_BUILD_SESSION_RECHECK)
+  find_package(yaml-cpp REQUIRED)
+  add_executable(rpgo_session_recheck tools/session_recheck.cpp)
+  target_include_directories(rpgo_session_recheck PRIVATE ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
+  target_link_libraries(rpgo_session_recheck PRIVATE rpgo::rpgo gtsam yaml-cpp)
+  set_target_properties(rpgo_session_recheck PROPERTIES INSTALL_RPATH "$ORIGIN/..;$ORIGIN/../${CMAKE_INSTALL_LIBDIR};$<TARGET_FILE_DIR:gtsam>")
+  if(RPGO_BUILD_ROS2)
+    install(TARGETS rpgo_session_recheck DESTINATION lib/${PROJECT_NAME})
+  else()
+    install(TARGETS rpgo_session_recheck DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
 endif()

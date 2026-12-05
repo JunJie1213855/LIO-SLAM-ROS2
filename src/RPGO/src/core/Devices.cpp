@@ -8,6 +8,13 @@
 #endif
 
 namespace rpgo {
+bool teaserppAvailable() {
+#ifdef RPGO_HAS_TEASERPP
+  return true;
+#else
+  return false;
+#endif
+}
 DeviceInfo detectDevices() {
   DeviceInfo result;
   result.cpu_threads = std::max(1u, std::thread::hardware_concurrency());
@@ -26,6 +33,25 @@ DeviceInfo detectDevices() {
   return result;
 }
 void validateRegistrationSettings(const RegistrationSettings &s) {
+  if (s.enable_teaserpp) {
+    if (!teaserppAvailable())
+      throw std::invalid_argument("enable_teaserpp=true requires RPGO_WITH_TEASERPP=ON at build time");
+    if ((s.feature_matching != "mutual_ratio" && s.feature_matching != "nearest") ||
+        s.min_pairs < 3 || s.max_pairs < s.min_pairs || s.max_pairs > 10000 ||
+        s.coarse_min_inliers < 3 || s.coarse_min_inliers > s.max_pairs ||
+        s.rotation_iterations < 1 || s.threads < 1)
+      throw std::invalid_argument("Invalid TEASER++ matching/point/thread limits");
+    for (double v : {s.normal_radius, s.feature_radius, s.min_baseline,
+                     s.noise_bound, s.clique_seconds, s.coarse_radius,
+                     s.coarse_max_rmse, s.rotation_cost_threshold})
+      if (!std::isfinite(v) || v <= 0)
+        throw std::invalid_argument("TEASER++ scales must be finite and positive");
+    if (s.feature_radius <= s.normal_radius || !std::isfinite(s.feature_ratio) ||
+        s.feature_ratio <= 0 || s.feature_ratio >= 1 ||
+        !std::isfinite(s.rotation_gnc_factor) || s.rotation_gnc_factor <= 1 ||
+        !std::isfinite(s.coarse_min_ratio) || s.coarse_min_ratio <= 0 || s.coarse_min_ratio > 1)
+      throw std::invalid_argument("Invalid TEASER++ feature radii/ratios/GNC factor");
+  }
   if (s.algorithm != "gicp" && s.algorithm != "gicp_st" &&
       s.algorithm != "vgicp" && s.algorithm != "ndt")
     throw std::invalid_argument(

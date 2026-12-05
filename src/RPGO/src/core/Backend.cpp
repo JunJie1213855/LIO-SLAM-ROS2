@@ -2,6 +2,7 @@
 #include "Scancontext.h"
 #include "SessionRecorder.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
+#include "rpgo/core/LoopRegistration.hpp"
 #include "rpgo/core/MapWriter.hpp"
 #include "rpgo/utils/RegistrationLog.hpp"
 #include <algorithm>
@@ -34,6 +35,8 @@ namespace rpgo
     void validate(const Settings &s)
     {
       validateRegistrationSettings(s.registration);
+      if (s.target_window != "past" && s.target_window != "auto")
+        throw std::invalid_argument("registration_target_window must be past or auto");
       if ((s.descriptor != "sc" && s.descriptor != "solid") ||
           s.sc_num_rings < 1 || s.sc_num_sectors < 1 ||
           !std::isfinite(s.sc_max_radius) || s.sc_max_radius <= 0 ||
@@ -126,6 +129,9 @@ namespace rpgo
       log(LogLevel::Info, "Graph solver=%s PCM odom_threshold=%.3f lc_threshold=%.3f",
           settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
           settings_.pcm_lc_threshold);
+      log(LogLevel::Info, "Loop registration: enable_teaserpp=%s compiled=%s TargetWindow=%s BudgetMs=%.0f",
+          settings_.registration.enable_teaserpp ? "true" : "false",
+          teaserppAvailable() ? "true" : "false", settings_.target_window.c_str(), settings_.registration_budget_ms);
       // ！！！！ 工作线程 ！！！！
       worker_ = std::thread(&Impl::worker, this);
     }
@@ -378,17 +384,29 @@ namespace rpgo
           // 子图窗口
           SubmapWindow target(settings_.submap);
           const auto max = static_cast<std::size_t>(settings_.submap.max_frames);
-          const auto first = m.index + 1 > max ? m.index + 1 - max : 0;
+          const auto anchor = snapshot_.frames[m.index].odom_pose;
+          const auto relative = (anchor * settings_.body_from_sensor).inverse() *
+                                (input.odom_from_body * settings_.body_from_sensor);
+          const bool forward = settings_.target_window == "auto" && relative.linear()(0, 0) < 0;
+          const auto first = forward ? m.index : (m.index + 1 > max ? m.index + 1 - max : 0);
+          const auto last = forward ? m.index + std::min(max, index - m.index) - 1 : m.index;
+          double travel = 0;
           // 收集窗口内的数据
-          for (std::size_t j = first; j <= m.index; ++j)
+          for (std::size_t j = first; j <= last; ++j)
           {
             const auto &f = snapshot_.frames[j];
+            if (forward && j > first) {
+              travel += (f.odom_pose.translation() - snapshot_.frames[j-1].odom_pose.translation()).norm();
+              if (travel > settings_.submap.max_travel ||
+                  (f.stamp_ns - snapshot_.frames[first].stamp_ns)*1e-9 > settings_.submap.max_duration)
+                break;
+            }
             target.append(
                 {j, (f.stamp_ns - origin) * 1e-9, f.odom_pose, f.cloud});
           }
           if (source.sharesFrames(target))
             continue;
-          task.candidates.push_back({m.index, std::move(target), m.yaw});
+          task.candidates.push_back({m.index, std::move(target), m.yaw, anchor, forward});
           log(LogLevel::Info,
               "%s %zu -> %zu matched: %s=%.4f yaw=%.1f deg "
               "time_gap=%.3f s distance=%.2f m",
@@ -485,6 +503,8 @@ namespace rpgo
       std::size_t historical;
       SubmapWindow target;
       double yaw;
+      Eigen::Isometry3d anchor_odom;
+      bool forward;
     };
     struct Task
     {
@@ -502,55 +522,31 @@ namespace rpgo
       const auto &s = settings_.registration;
       
       const auto source = task.source.cloud(s.voxel, s.max_source); // 源点云
-      const auto target = c.target.cloud(s.voxel, s.max_target);    // 目标点云
+      const auto target = c.target.cloudAt(c.anchor_odom, s.voxel, s.max_target);
       const auto current = downsample(task.cloud, s.voxel, s.max_source);
 
       // 计算源点云和目标点云相对位姿
       const Eigen::Matrix4d odom =
-          (c.target.entries().back().odom_pose.inverse() *
+          (c.anchor_odom.inverse() *
            task.source.entries().back().odom_pose)
               .matrix();
-      const bool use_solid = settings_.descriptor == "solid";
-      const auto &body_from_sensor = settings_.body_from_sensor;
-      const Eigen::Isometry3d odom_body(odom);
-      // Both descriptors and their yaw estimates now use the sensor frame.
-      const Eigen::Isometry3d odom_local(
-          body_from_sensor.inverse() * odom_body * body_from_sensor);
-      auto with_yaw = [&](double yaw)
-      {
-        auto guess = odom_local;
-        const double odom_yaw = std::atan2(guess.linear()(1, 0), guess.linear()(0, 0));
-        guess.linear() = (Eigen::AngleAxisd(yaw - odom_yaw, Eigen::Vector3d::UnitZ()) *
-                          odom_local.linear()).eval();
-        guess = body_from_sensor * guess * body_from_sensor.inverse();
-        return guess.matrix().eval();
+      LoopRegistrationCallbacks callbacks;
+      callbacks.fine = [&](std::string_view initial, const Eigen::Matrix4d &seed,
+                           const RegistrationResult &result) {
+        const detail::RegistrationLogContext diagnostic{
+            c.historical, task.index, initial, seed,
+            source->size(), target->size(), current->size()};
+        log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
       };
-
-      auto initial_pose = with_yaw(c.yaw);
-      const char *initial = use_solid ? "solid_yaw" : "sc_yaw";
-      auto result = registerSubmaps(source, target, current, s, initial_pose);
-      if (use_solid && !result.accepted && result.reason != "few_gicp_points")
-      {
-        const auto reversed = with_yaw(-c.yaw);
-        if ((reversed - initial_pose).norm() > 1e-6)
-        {
-          initial = "solid_reverse_yaw";
-          initial_pose = reversed;
-          result = registerSubmaps(source, target, current, s, initial_pose);
-        }
-      }
-      if (!result.accepted && (initial_pose - odom).norm() > 1e-6 &&
-          result.reason != "few_gicp_points")
-      {
-        initial = "odom";
-        initial_pose = odom;
-        result = registerSubmaps(source, target, current, s, initial_pose);
-      }
-      const detail::RegistrationLogContext diagnostic{
-          c.historical, task.index, initial,
-          initial_pose,
-          source->size(), target->size(), current->size()};
-      log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
+      callbacks.coarse = [&](const RegistrationResult &coarse) {
+        log(LogLevel::Info,
+            "TEASER++ %zu -> %zu %s: Pairs=%zu CoarseInliers=%zu CoarseRMSE=%.4fm(<=%.4f) CoarseMs=%.1f Stage=%s TargetWindow=%s TargetFrames=%zu",
+            c.historical, task.index, coarse.accepted ? "CoarsePass" : "Rejected",
+            coarse.pairs, coarse.coarse_inliers, coarse.coarse_rmse, s.coarse_max_rmse,
+            coarse.coarse_ms, coarse.reason.c_str(), c.forward ? "Forward" : "Past", c.target.entries().size());
+      };
+      const auto result = registerLoopCandidate(source, target, current, s, odom, c.yaw,
+          settings_.descriptor == "solid", settings_.body_from_sensor, callbacks);
       // 没有接受该回环直接返回 nullopt
       if (!result.accepted)
         return std::nullopt;

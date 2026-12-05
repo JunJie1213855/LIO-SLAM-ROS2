@@ -19,7 +19,7 @@ def _backend(context):
     overrides = {}
     for name, kind in [('use_sim_time', bool), ('registration_algorithm', str), ('registration_device', str),
                        ('registration_num_threads', int), ('registration_voxel_resolution_m', float),
-                       ('descriptor', str), ('session_dir', str), ('enable_loop_closing', bool), ('graph_solver', str), ('pcm_odom_threshold', float), ('pcm_lc_threshold', float),
+                       ('descriptor', str), ('session_dir', str), ('enable_loop_closing', bool), ('enable_teaserpp', bool), ('graph_solver', str), ('pcm_odom_threshold', float), ('pcm_lc_threshold', float),
                        ('input_mode', str), ('cloud_topic', str), ('odom_topic', str),
                        ('cloud_coordinates', str), ('map_frame_id', str), ('odom_frame_id', str),
                        ('body_frame_id', str), ('sensor_frame_id', str), ('save_map_path', str),
@@ -52,7 +52,7 @@ def generate_launch_description():
                                  description='Descriptor YAML; empty preserves legacy backend YAML/defaults'),
             DeclareLaunchArgument('log_level', default_value='info'),
             DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false'])]
-    for name in ['descriptor', 'session_dir', 'enable_loop_closing', 'graph_solver', 'pcm_odom_threshold', 'pcm_lc_threshold', 'registration_algorithm', 'registration_device', 'registration_num_threads',
+    for name in ['descriptor', 'session_dir', 'enable_loop_closing', 'enable_teaserpp', 'graph_solver', 'pcm_odom_threshold', 'pcm_lc_threshold', 'registration_algorithm', 'registration_device', 'registration_num_threads',
                  'registration_voxel_resolution_m', 'input_mode', 'cloud_topic', 'odom_topic',
                  'cloud_coordinates', 'map_frame_id', 'odom_frame_id', 'body_frame_id', 'sensor_frame_id',
                  'save_map_path', 'save_map_voxel_size', 'save_map_on_shutdown']:

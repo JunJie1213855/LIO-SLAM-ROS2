@@ -21,8 +21,10 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 | 测试 | 验证内容 |
 | --- | --- |
 | `test_nclt_se3_publisher.py` | 原始包解码、点字段及时间、IMU 坐标轴、发送顺序、前后端标定一致性 |
+| `test_session_recheck.py` | 已有描述子读取、全量轨迹/地图导出、源数据不变、拒绝覆盖/写入源目录、拒绝未完成或几何不匹配的 Session；需先编译 RPGO 离线工具 |
 | `test_session_hba.py` | HBA 四元数和地图坐标恢复、强度保留、原始输入保护、拒绝覆盖输出 |
-| `test_view_global_map.py` | 剔除无效坐标后强度仍与点对应、强度/高度着色、缺失及非有限属性处理 |
+| `test_view_global_map.py` | 点与强度对齐、着色、Session/HBA 位姿识别及坐标恢复、格式校验、圆球位置和半径、序号视锥过滤和避让及数量上限 |
 
 依赖 NumPy、SciPy、PyYAML、Open3D，以及 ROS 2 Humble 的 `rclpy` 和标准消息。
 测试使用临时小数据，不需要真实数据集，不启动 RViz、Open3D 窗口或整段建图。
+离线补检测试默认执行 `build/rpgo/rpgo_session_recheck`，可用 `RPGO_SESSION_RECHECK_BIN` 指定其他二进制。
