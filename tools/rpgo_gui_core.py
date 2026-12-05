@@ -11,9 +11,9 @@ import numpy as np
 import yaml
 
 if __package__:
-    from .view_global_map import read_pose_matrices
+    from .view_global_map import load_display_cloud, read_pose_matrices
 else:
-    from view_global_map import read_pose_matrices
+    from view_global_map import load_display_cloud, read_pose_matrices
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_FILES = {'backend': 'backend/nclt.yaml', 'registration': 'registration/nclt.yaml',
@@ -53,6 +53,48 @@ def inspect_session(path):
         raise ValueError('No cached SOLiDs or SCDs found.')
     maps = [path.parent / 'optimized_map.pcd', path / 'optimized_map.pcd']
     return SessionInfo(path, manifest, poses, next((p for p in maps if p.is_file()), None), descriptors)
+
+
+def load_session_cloud(session, poses, map_path, cancelled, progress=None):
+    """Load the saved map or transform all sensor-local scans into map coordinates."""
+    if map_path and map_path.is_file():
+        return load_display_cloud(map_path)
+    import open3d as o3d
+
+    positions, intensities = [], []
+    for index, pose in enumerate(poses):
+        if cancelled():
+            return None
+        path = session / 'Scans' / f'{index:06d}.pcd'
+        scan = o3d.t.io.read_point_cloud(str(path))
+        if scan.is_empty():
+            raise ValueError(f'Empty or unreadable scan {index}')
+        xyz = scan.point.positions.numpy()
+        finite = np.isfinite(xyz).all(1)
+        positions.append(xyz[finite] @ pose[:3, :3].T + pose[:3, 3])
+        intensities.append(scan.point.intensity.numpy().reshape(-1)[finite]
+                           if 'intensity' in scan.point else np.zeros(finite.sum()))
+        if progress is not None and index % 100 == 0:
+            progress(index + 1, len(poses))
+    xyz = np.concatenate(positions)
+    channels = {'height': xyz[:, 2].copy(), 'intensity': np.concatenate(intensities)}
+    return o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz)), channels
+
+
+def read_loop_edges(graph_path, pose_count):
+    """Identify loop edges using the same non-consecutive vertex rule as session_recheck."""
+    edges = []
+    with graph_path.open() as graph:
+        for line in graph:
+            columns = line.split(maxsplit=3)
+            if not columns or columns[0] != 'EDGE_SE3:QUAT':
+                continue
+            first, second = map(int, columns[1:3])
+            if not 0 <= first < second < pose_count:
+                raise ValueError(f'Invalid edge {first}, {second} in {graph_path}')
+            if second > first + 1:
+                edges.append((first, second))
+    return np.asarray(edges, dtype=int).reshape(-1, 2)
 
 
 def projected_indices(positions, matrix, width, height, rectangle):

@@ -1,7 +1,22 @@
-"""Iridescence renderer for view_global_map.py (no independent CLI)."""
+"""Iridescence rendering for saved maps and offline RPGO previews."""
 import json
+from queue import Empty, Full
 import time
 import numpy as np
+
+
+def screen_points(glk, buffer):
+    class ScreenPoints(glk.Drawable):
+        def __init__(self):
+            super().__init__()
+
+        def draw(self, shader):
+            # Explicit integers avoid enum/uniform mismatches in some wheels.
+            shader.set_uniform('point_scale_mode', 0)
+            shader.set_uniform('point_shape_mode', 0)
+            buffer.draw(shader)
+
+    return ScreenPoints()
 
 
 def show_map(cloud, channels, args, poses):
@@ -31,15 +46,7 @@ def show_map(cloud, channels, args, poses):
     material.set_alpha(args.alpha)
     material.set_point_scale(0.)
     material.add('point_size_offset', args.point_size)
-    class ScreenPoints(glk.Drawable):
-        def __init__(self):
-            super().__init__()
-        def draw(self, shader):
-            # Explicit integers avoid enum/uniform mismatches in some wheels.
-            shader.set_uniform('point_scale_mode', 0)
-            shader.set_uniform('point_shape_mode', 0)
-            buffer.draw(shader)
-    map_drawable = ScreenPoints()
+    map_drawable = screen_points(glk, buffer)
     viewer.update_drawable('map', map_drawable, material)
     positions = np.asarray(poses.positions, dtype=np.float32) if poses else np.empty((0,3), np.float32)
     if len(positions):
@@ -118,3 +125,125 @@ def show_map(cloud, channels, args, poses):
         viewer.register_ui_callback('map_controls', None)
         viewer.register_ui_callback('pose_numbers', None)
         viewer.clear_drawable_filters(); viewer.clear_drawables(); viewer.close()
+
+
+def render_rpgo_view(requests, frames, closing):
+    """Render into a hidden OpenGL framebuffer for the main RPGO window."""
+    from pyridescence import glk, guik
+    if __package__:
+        from .map_viewer_gui import pose_spheres
+        from .rpgo_gui_core import load_session_cloud, read_loop_edges
+        from .view_global_map import read_pose_matrices, scalar_colors
+    else:
+        from map_viewer_gui import pose_spheres
+        from rpgo_gui_core import load_session_cloud, read_loop_edges
+        from view_global_map import read_pose_matrices, scalar_colors
+
+    viewer = guik.LightViewer.instance([640, 480], background=True)
+    viewer.disable_vsync()
+    viewer.set_clear_color([0., 0., 0., 1.])
+    viewer.set_draw_xy_grid(False)
+    viewer.disable_partial_rendering()
+    frames.cancel_join_thread()
+    camera = [np.eye(4, dtype=np.float32), np.eye(4, dtype=np.float32)]
+    visible = {}
+    drawables = {}
+    previous_scene = previous_style = previous_size = None
+    buffer = None
+    channels = {}
+    material = guik.VertexColor()
+    material.set_point_scale(0.)
+    viewer.register_drawable_filter('rpgo_visibility', lambda name: visible.get(name, True))
+
+    def update(name, drawable, settings):
+        class CameraDrawable(glk.Drawable):
+            def __init__(self):
+                super().__init__()
+
+            def draw(self, shader):
+                shader.set_uniform('view_matrix', camera[0])
+                shader.set_uniform('projection_matrix', camera[1])
+                drawable.draw(shader)
+
+        wrapped = CameraDrawable()
+        viewer.update_drawable(name, wrapped, settings)
+        drawables[name] = wrapped
+
+    def spheres(name, xyz, radius, color):
+        viewer.remove_drawable(name)
+        drawables.pop(name, None)
+        if len(xyz):
+            mesh = pose_spheres(xyz, radius)
+            drawable = glk.Mesh(np.asarray(mesh.vertices, dtype=np.float32),
+                                np.asarray(mesh.triangles, dtype=np.int32),
+                                normals=np.asarray(mesh.vertex_normals, dtype=np.float32))
+            update(name, drawable, guik.FlatColor(*color))
+
+    try:
+        while not closing.is_set():
+            try:
+                scene, style, size, view, projection = requests.get(timeout=.1)
+            except Empty:
+                continue
+            color, point_size, radius, alpha, show_map, show_poses, show_path, selected = style
+            visible.update(map=show_map and alpha > 0, trajectory=show_path,
+                           poses=show_poses, selected=show_poses, loops=show_poses)
+            scene_changed = scene != previous_scene
+            if scene_changed:
+                _, session, pose_path, map_path, with_cloud = scene
+                poses = read_pose_matrices(pose_path)
+                positions = np.ascontiguousarray(poses[:, :3, 3], dtype=np.float32)
+                edges = read_loop_edges(pose_path.parent / 'singlesession_posegraph.g2o', len(positions))
+                cloud_data = load_session_cloud(session, poses, map_path, closing.is_set) if with_cloud else None
+                if closing.is_set():
+                    break
+                viewer.clear_drawables()
+                drawables.clear()
+                buffer, channels = None, {}
+                if cloud_data is not None:
+                    cloud, channels = cloud_data
+                    if not cloud.is_empty():
+                        buffer = glk.PointCloudBuffer(np.asarray(cloud.points, dtype=np.float32))
+                    del cloud, cloud_data
+                if len(positions) > 1:
+                    update('trajectory', glk.ThinLines(positions, line_strip=True, line_width=1.5),
+                           guik.FlatColor(1., .65, .1, 1.))
+                if len(edges):
+                    segments = np.ascontiguousarray(positions[edges].reshape(-1, 3))
+                    update('loops', glk.ThinLines(segments, line_width=2.), guik.FlatColor(1., .12, .1, 1.))
+            if buffer is not None:
+                if scene_changed or color != previous_style[0] or alpha != previous_style[3]:
+                    rgb, _ = scalar_colors(channels[color if color in channels else 'height'])
+                    rgba = np.empty((len(rgb), 4), dtype=np.float32)
+                    rgba[:, :3], rgba[:, 3] = rgb, alpha
+                    buffer.add_color(rgba)
+                    material.set_alpha(alpha)
+                if scene_changed or style[:4] != previous_style[:4]:
+                    material.add('point_size_offset', point_size)
+                    update('map', screen_points(glk, buffer), material)
+            if scene_changed or radius != previous_style[2]:
+                spheres('poses', positions, radius, (.1, .85, .65, 1.))
+            if scene_changed or radius != previous_style[2] or selected != previous_style[-1]:
+                spheres('selected', positions[list(selected)], radius * 1.17, (1., .3, .03, 1.))
+            camera[:] = view, projection
+            if size != previous_size:
+                viewer.resize(size)
+                # The hidden window may deliver its framebuffer resize one frame later.
+                viewer.spin_once()
+                viewer.spin_once()
+            if not viewer.spin_once():
+                break
+            pixels = viewer.color_buffer().read_pixels()
+            frame = scene[0], projection @ view, np.ascontiguousarray(pixels[::-1, :, :3])
+            while not closing.is_set():
+                try:
+                    frames.put(frame, timeout=.1)
+                except Full:
+                    continue
+                break
+            previous_scene, previous_style, previous_size = scene, style, size
+    finally:
+        viewer.clear_drawable_filters()
+        viewer.clear_drawables()
+        drawables.clear()
+        viewer.close()

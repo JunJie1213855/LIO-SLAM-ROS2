@@ -166,6 +166,7 @@ python3 tools/rpgo_offline_gui.py \
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
 | `--session` | 空 | 启动后直接加载的 Session；空时通过界面选择 |
+| `--viewer` | `open3d` | 主窗口初始渲染后端，可在界面切换到 `iridescence`（需要 `pyridescence`） |
 | `--language` | `zh` | 初始语言 `zh` / `en`，运行中也可切换 |
 | `--config-root` | `src/RPGO/config` | 配置根目录 |
 | `--binary` | 自动查找 | 指定原生 `rpgo_session_recheck` 二进制 |
