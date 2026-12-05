@@ -8,7 +8,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-script = Path(__file__).resolve().parents[4] / "tools" / "plot_observation_count.py"
+script = Path(__file__).resolve().parents[1] / "scripts" / "plot_observation_count.py"
 spec = importlib.util.spec_from_file_location("count_plot", script)
 plotter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plotter)

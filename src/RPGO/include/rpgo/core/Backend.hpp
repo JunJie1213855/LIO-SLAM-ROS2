@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +13,7 @@ namespace rpgo
 {
 
   using Cloud = RegistrationCloud;
+  using PoseCovariance = Eigen::Matrix<double, 6, 6>;
 
   // T_A_B maps points in B into A. Both the pose and deskewed body cloud must
   // describe the same sensor instant. Input odometry must remain continuous.
@@ -21,6 +23,9 @@ namespace rpgo
     std::int64_t stamp_ns = 0;
     Eigen::Isometry3d odom_from_body = Eigen::Isometry3d::Identity();
     Cloud::ConstPtr cloud;
+    // Odom pose marginal, expressed as a right perturbation in the body
+    // frame, with GTSAM ordering [rotation, translation].
+    std::optional<PoseCovariance> odom_pose_covariance = std::nullopt;
   };
 
   struct Frame
@@ -62,6 +67,7 @@ namespace rpgo
     double prior_rotation_sigma = 0.001;
     double odom_translation_sigma = 0.10;
     double odom_rotation_sigma = 0.03;
+    std::string odom_covariance_mode = "fixed";  // fixed or pose_marginals
     double loop_translation_sigma = 0.25;
     double loop_rotation_sigma = 0.05;
     double loop_huber_k = 1.5;  // Legacy isam2 mode only.

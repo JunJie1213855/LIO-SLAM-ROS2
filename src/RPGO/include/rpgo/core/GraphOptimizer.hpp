@@ -12,9 +12,12 @@ class GraphOptimizer {
   ~GraphOptimizer();
 
   // 添加里程计前后节点和对应的里程计边
-  void addNode(std::size_t index, const Eigen::Isometry3d& raw,
-               const Eigen::Isometry3d& previous_raw,
-               const Eigen::Isometry3d& previous_optimized);
+  // Returns the covariance of the newly added edge when using pose marginals.
+  std::optional<PoseCovariance> addNode(
+      std::size_t index, const Eigen::Isometry3d& raw,
+      const Eigen::Isometry3d& previous_raw,
+      const Eigen::Isometry3d& previous_optimized,
+      const std::optional<PoseCovariance>& raw_covariance = std::nullopt);
   // 添加回环节点和边
   void addLoop(std::size_t historical, std::size_t current,
                const Eigen::Matrix4d& transform);

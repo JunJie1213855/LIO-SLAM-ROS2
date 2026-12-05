@@ -18,6 +18,7 @@ loop_backend_node:
     graph_prior_rotation_sigma: 0.001
     graph_odom_translation_sigma: 0.1
     graph_odom_rotation_sigma: 0.05
+    graph_odom_covariance_mode: fixed  # pose_marginals 使用前端协方差近似计算里程计边权重
     graph_loop_translation_sigma: 0.2
     graph_loop_rotation_sigma: 0.1
     graph_loop_huber_k: 1.345

@@ -215,6 +215,26 @@ backend.saveMap("optimized.pcd", 0.2);
 
 公式、数值示例与代码对应见 [关键帧与里程计图的建立](docs/loop_pgo_path.md#3-关键帧与里程计图的建立) 和 [最新 map→world 修正和前端输出](docs/loop_pgo_path.md#18-最新-mapworld-修正和前端输出)。
 
+### 使用前端协方差为里程计边赋权
+
+C++ SE(3)-LIO 将当前位姿的 $6\times6$ 边缘协方差随 `/local/odometry` 发布在
+`pose.covariance` 中。对照实验可在原有 RPGO 启动命令追加 `graph_odom_covariance_mode:=pose_marginals`，
+或在 `backend_config` 的 `ros__parameters` 中设置 `graph_odom_covariance_mode: pose_marginals`。
+基线使用 `fixed`（默认）。
+
+`pose_marginals` 在 `topics` 模式按点云时间戳读取前端协方差，转换为 GTSAM 的
+机体系右扰动和旋转在前的分量顺序。相邻入图关键帧的边测量仍是
+$Z_{ij}=O_i^{-1}O_j$，权重使用 $\Sigma_j+\operatorname{Ad}_{Z_{ij}^{-1}}\Sigma_i\operatorname{Ad}_{Z_{ij}^{-1}}^\top$。
+这是忽略两帧互协方差的近似，轨迹共同漂移可能使后段的边被过度降权。
+
+两个端点都需要同时间戳的有效正定协方差。任一端使用插值位姿、协方差缺失、全零或无效时，
+该边使用 `graph_odom_translation_sigma` 和 `graph_odom_rotation_sigma`。输入的
+`rpgo/msg/KeyFrame` 暂无协方差字段，因此 `keyframes` 模式也使用固定权重。
+启动日志中的 `Odometry covariance mode` 显示当前配置的赋权模式。
+
+此选项用于在线 PGO 和 PCM 的里程计边。首帧先验、GICP/VGICP 回环权重和 Session G2O
+导出的边信息矩阵继续使用各自的固定 YAML 噪声设置。
+
 ## 输出与保存
 
 沿用 `/lio_slam/odom`、`/lio_slam/path`、`/lio_slam/map`、`/lio_slam/loop_markers`。`/lio_slam/keyframe` 由 RPGO 发布已接收关键帧，类型改为 `rpgo/msg/KeyFrame`，可供 GLIM 导出工具录制。
@@ -280,7 +300,7 @@ SC 距离越小越严格，SOLiD 相似度越高越严格。源码使用 `distan
 不是整个环境地图的覆盖百分比；MSE 也不是描述子距离。
 
 室内描述子沿用 Unitree L1 的视场/量程；室外 SOLiD 沿用已有
-[`config/solid/urbannav.yaml`](../../config/solid/urbannav.yaml) 的视场 `[-30.67, 10.67]`°
+[独立 SOLiD 的 UrbanNav 配置](../Descriptor/SOLID/slam/config/urbannav.yaml) 的视场 `[-30.67, 10.67]`°
 和 `3–60` m 量程。SC 分箱保持 20×60，保留现有 LT-SLAM 读取格式。
 这些是按要求区分严格程度的起始配置，仍需用实际回环和公共结构验证效果；外参和
 视场属于具体传感器，不能作为所有室内/室外数据的通用标定。
@@ -407,6 +427,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `enable_teaserpp` | 可选 TEASER++ 补救分支，默认 false；关闭时不计算 FPFH，NCLT 配置中为 true，可用 Launch 覆盖 |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
+| `graph_odom_covariance_mode` | `fixed`（默认）或 `pose_marginals`，从同步的前端位姿协方差近似计算在线里程计边权重 |
 | `pcm_odom_threshold` / `pcm_lc_threshold` | 里程计一致性/回环两两一致性 Mahalanobis 门槛，非米/度；前者负值关闭对应检查 |
 | `registration_algorithm` | `gicp`、`gicp_st`、`vgicp` 或 `ndt`；设备支持矩阵见上文 |
 | `registration_device` | `cpu`、`cuda`（别名 `gpu`）；需满足编译与运行条件 |
@@ -422,7 +443,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `save_map_on_shutdown` | 正常退出时是否保存地图 |
 | `use_sim_time` | 默认 `false`；回放时设置 `true` 并发布 `/clock` |
 | `rviz` / `rviz_config` | 默认 `false` / `slam.rviz`；是否打开窗口及显示配置路径 |
-| `log_level` | 默认 `info`，后端节点日志级别 |
+| `log_level` | 默认 `info`，支持 `warn`、`error` 和 `fatal`；旧命令中的 `debug` 按 `info` 运行 |
 
 以下在对应 YAML 中配置，不是新增 Launch 参数：
 

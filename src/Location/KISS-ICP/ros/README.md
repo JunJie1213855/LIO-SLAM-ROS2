@@ -2,7 +2,15 @@
 
 ### How to build
 
-You should not need any extra dependency, just clone and build:
+In LIO-SLAM-ROS2, KISS-ICP is an optional build. Run the following from the workspace root.
+
+```bash
+source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+colcon build --executor sequential --packages-select kiss_icp --packages-skip
+source install/setup.bash
+```
+
+For a separate upstream checkout:
 
 ```sh
 git clone https://github.com/PRBonn/kiss-icp

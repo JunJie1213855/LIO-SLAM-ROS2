@@ -129,6 +129,7 @@ namespace rpgo
       log(LogLevel::Info, "Graph solver=%s PCM odom_threshold=%.3f lc_threshold=%.3f",
           settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
           settings_.pcm_lc_threshold);
+      log(LogLevel::Info, "Odometry covariance mode=%s", settings_.odom_covariance_mode.c_str());
       log(LogLevel::Info, "Loop registration: enable_teaserpp=%s compiled=%s TargetWindow=%s BudgetMs=%.0f",
           settings_.registration.enable_teaserpp ? "true" : "false",
           teaserppAvailable() ? "true" : "false", settings_.target_window.c_str(), settings_.registration_budget_ms);
@@ -448,7 +449,7 @@ namespace rpgo
           snapshot_.frames.push_back(std::move(frame));
           try
           {
-            addGraphNode(index); // 因子图添加当前关键帧的节点（可以不添加边，但是必须添加节点）
+            addGraphNode(index, input.odom_pose_covariance);
           }
           catch (...)
           {
@@ -487,11 +488,11 @@ namespace rpgo
       }
       return {true, index, {}};
     }
-    void addGraphNode(std::size_t i)
+    void addGraphNode(std::size_t i, const std::optional<PoseCovariance>& raw_covariance)
     {
       const auto& frame = snapshot_.frames[i];
       const auto& previous = snapshot_.frames[i ? i - 1 : 0];
-      graph_.addNode(i, frame.odom_pose, previous.odom_pose, previous.map_pose);
+      graph_.addNode(i, frame.odom_pose, previous.odom_pose, previous.map_pose, raw_covariance);
       snapshot_.frames[i].map_pose =
           Eigen::Isometry3d(graph_.estimate().at<gtsam::Pose3>(i).matrix());
       // 计算回环地图位姿和 odom 位姿的差值

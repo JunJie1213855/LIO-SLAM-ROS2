@@ -4,13 +4,13 @@
 
 ## 构建
 
-在工作区根目录、已加载 ROS 2 环境的终端执行：
+独立提取器是可选包。需要时在工作区根目录显式构建。
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-colcon build --executor sequential --packages-select scancontext_ros2
+colcon build --executor sequential --packages-select scancontext_ros2 --packages-skip
 source "$WS_DIR/install/setup.bash"
 ```
 

@@ -54,7 +54,15 @@ source install/setup.bash
 
 首次拉取源码时初始化子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。
 
-`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令。实际可发现的包以 `colcon list` 为准；可用 `--packages-select` 单独构建对应模块。
+`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令，使用 `colcon list` 查看工作区可发现的包。
+
+默认构建跳过 `solid_ros`（独立 SOLiD 录制）、`scancontext_ros2`（独立 SC 提取）和 `kiss_icp`（纯 LiDAR 里程计）。RPGO 的 SC 和 SOLiD 描述子以及 `solid_multi_session` 仍由默认构建提供。需要可选包时，在同一工作区按需保留 `--packages-select` 后的包名。末尾不带包名的 `--packages-skip` 会清空默认跳过列表。
+
+```bash
+colcon build --executor sequential \
+  --packages-select solid_ros scancontext_ros2 kiss_icp --packages-skip
+source install/setup.bash
+```
 
 每个运行终端先加载本工作区。
 
@@ -458,7 +466,7 @@ ros2 topic echo /lio/relocation/status \
 
 ## 五、独立查看 Scan Context
 
-话题、输出目录及 RViz 配置参数见 [Scan Context README](../src/Descriptor/SC/README.md#parameters)。
+先按[一、环境与构建](#一环境与构建)显式构建 `scancontext_ros2`。话题、输出目录及 RViz 配置参数见 [Scan Context README](../src/Descriptor/SC/README.md#parameters)。
 
 ```bash
 ros2 launch scancontext_ros2 visualize_descriptors.launch.py \
@@ -548,8 +556,7 @@ ros2 launch hba hba.launch.py data_path:="$HBA_DATA" \
 
 ### KISS-ICP：纯 LiDAR 前端
 
-输入话题、TF 方向、YAML 优先级和算法参数见
-[KISS-ICP ROS 2 README](../src/Location/KISS-ICP/ros/README.md#parameters)。
+先按[一、环境与构建](#一环境与构建)显式构建 `kiss_icp`。输入话题、TF 方向、YAML 优先级和算法参数见 [KISS-ICP ROS 2 README](../src/Location/KISS-ICP/ros/README.md#parameters)。
 
 ```bash
 ros2 launch kiss_icp odometry.launch.py \

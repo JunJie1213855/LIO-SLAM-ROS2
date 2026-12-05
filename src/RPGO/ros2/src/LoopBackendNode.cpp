@@ -136,6 +136,7 @@ namespace rpgo_ros
     tf_publish_rate_hz_ = declare_parameter<double>("tf_publish_rate_hz", 20.0);
 
     settings.graph_solver = declare_parameter<std::string>("graph_solver", "kimera_pcm");
+    settings.odom_covariance_mode = declare_parameter<std::string>("graph_odom_covariance_mode", "fixed");
     settings.pcm_odom_threshold = declare_parameter<double>("pcm_odom_threshold", -1.0);
     settings.pcm_lc_threshold = declare_parameter<double>("pcm_lc_threshold", 5.0);
 
@@ -275,7 +276,6 @@ namespace rpgo_ros
       switch (level)
       {
       case rpgo::LogLevel::Debug:
-        RCLCPP_DEBUG(get_logger(), "%s", message.c_str());
         break;
       case rpgo::LogLevel::Info:
         RCLCPP_INFO(get_logger(), "%s", message.c_str());
