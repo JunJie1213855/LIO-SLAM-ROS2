@@ -192,3 +192,28 @@ ros2 launch hba MME_evaluate.launch.py file_path:=/absolute/path/to/map.pcd THR_
 
 完整地图默认按 [Open3D 全量显示](../../../docs/6.visualization.md) 查看；
 原生 visualize 会拼接扫描并发布 ROS 地图。
+
+
+## 直接读取 RPGO Session
+
+无需转换：指定 `session_dir`，自动读取 `Scans/000000.pcd ...` 与 `optimized_poses.txt`。
+位姿每行 12 个数（KITTI 3×4，传感器到地图），点云必须是对应的传感器局部扫描。
+`times.txt` 可选；也支持包含 `session/` 的运行目录。
+
+```bash
+ros2 launch hba hba.launch.py \
+  session_dir:=/absolute/path/to/session \
+  output_dir:=/absolute/path/to/new_hba_result \
+  total_layer_num:=2 thread_num:=2 rviz:=false
+```
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `session_dir` | 空 | RPGO Session 或含 `session/` 的运行目录；指定后优先于旧输入路径 |
+| `output_dir` | 空 | Session 模式的结果目录，必须在输入目录外且尚不存在；空时自动生成同级目录 |
+| `save_map` | `true` | Session 模式下流式导出全量 XYZI 地图；`false` 只保存优化位姿 |
+
+输出 `optimized_poses.txt`（恢复原地图坐标系）、`initial_poses.txt`、指向原扫描的 `Scans/`，
+以及可选 `optimized_map.pcd`，原 Session 不修改。失败或中断的输出保留 `.ba_incomplete`。
+`data_path` 也可自动识别 Session；旧 `pcd/` + `pose.json` 输入方式保留。
+两层至少需要 55 帧，长时间 NCLT 的四层与低内存参数见 [BA 指南](../../../docs/4.lidar_mapba.md)。

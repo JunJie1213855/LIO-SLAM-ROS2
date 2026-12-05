@@ -74,11 +74,18 @@ class GUIJobTest(unittest.TestCase):
         self.assertFalse(out.exists())
 
     def test_incompatible_thresholds_do_not_write_run(self):
+        self.profiles['registration']['enable_teaserpp']=True
         self.profiles['registration']['fpfh_normal_radius_m']=3
         self.profiles['registration']['fpfh_feature_radius_m']=2
         with self.assertRaisesRegex(ValueError,'FPFH radius'):
             prepare_job(self.info,[0],self.profiles,self.fixture.root/'jobs',BINARY)
         self.assertFalse((self.fixture.root/'jobs').exists())
+
+    def test_disabled_teaser_ignores_its_unused_thresholds(self):
+        self.profiles['registration'].update(enable_teaserpp=False, fpfh_normal_radius_m=3,
+                                             fpfh_feature_radius_m=2)
+        run, _ = prepare_job(self.info,[0],self.profiles,self.fixture.root/'jobs',BINARY,False)
+        self.assertTrue((run/'query_ids.txt').is_file())
 
 
 if __name__ == '__main__':

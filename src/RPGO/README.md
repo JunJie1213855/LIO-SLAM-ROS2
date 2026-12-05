@@ -562,6 +562,19 @@ ros2 launch rpgo rpgo.launch.py \
 完整三终端命令见 [Quickstart](../../docs/quickstart.md)，
 保存后的大地图见 [全量 Open3D 显示](../../docs/6.visualization.md)。
 
+## 交互式 Python GUI
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+python3 tools/rpgo_offline_gui.py \
+  --session "$PWD/maps/nclt/2012-02-02_solid_bGRCTo/session"
+```
+
+左上角选择 Session，矩形添加/移除多个查询位姿，调整 GICP/VGICP、描述子、TEASER++、PCM 及质量门限，
+再点 `Run selected`。后台原生程序保留已有图，读取精确帧号文件补检；完成后可切换原始/校正视图。
+默认全量显示点云，面板支持收起；每轮的 YAML 快照、查询帧、日志和结果分别保存，适合参数对照。
+操作、ID 过滤及全部控件说明见 [可视化指南](../../docs/6.visualization.md#交互式离线-rpgo-gui)。
+
 ## 现有 Session 离线回环补检与校正
 
 `rpgo_session_recheck` 读取已有 Session 的逐帧 PCD、缓存描述子、`odom_poses.txt`、
@@ -594,6 +607,7 @@ ros2 run rpgo rpgo_session_recheck \
 | `--session` | 完成录制的源 Session，必填；`session.incomplete` 存在时拒绝读取 |
 | `--output` | 新输出目录，必填 |
 | `--config-root` | 包含 `backend/nclt.yaml`、`registration/nclt.yaml`、`adapter/se3_lio_nclt.yaml`、`descriptor/nclt.yaml` 的配置根目录，必填；实际使用的配置写入报告 |
+| `--query-ids` | 精确查询帧号文件，空白分隔的非负整数，可离散、多区间；空列表会拒绝，不能与范围参数同时使用；GUI 自动生成此文件 |
 | `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
 | `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
 | `--enable-teaserpp` | `true` / `false`，覆盖 YAML 开关，适合做消融对照 |

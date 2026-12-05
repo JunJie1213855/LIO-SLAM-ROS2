@@ -26,8 +26,10 @@ cd "$WS_DIR"
 | [plot_observation_count.py](plot_observation_count.py) | 实时显示 SuperLIO 每次 ESKF 增量求解的有效观测数和输入点数 | `/lio/observation/count` → matplotlib 曲线 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 直接发布 NCLT 原始包及 MS25 IMU，供 SE(3)-LIO 使用 | `velodyne_hits.bin` + `ms25.csv` → `/nclt/velodyne_points`、`/nclt/imu`、`/clock` |
 | [view_global_map.py](view_global_map.py) | 在 Open3D 全量查看已保存地图，自动居中并按强度着色 | 全局 PCD → 黑色背景、默认不降采样；可选 RViz |
+| [rpgo_offline_gui.py](rpgo_offline_gui.py) | 交互选择 Session、矩形选择查询位姿、调参并后台离线校正 | 原 Session → 配置/选区快照 → 新校正地图与图 |
+| [rpgo_gui_core.py](rpgo_gui_core.py) | GUI 内部的投影选择、Session 检查和运行快照逻辑，无独立命令 | 位姿和选区 → 精确查询帧列表 |
 | [map_viewer_gui.py](map_viewer_gui.py) | `view_global_map.py` 的内部 Open3D GUI 模块，无独立命令入口 | 点云和优化位姿 → 编号圆球、轨迹及交互控件 |
-| [session_hba.py](session_hba.py) | 将单个 RPGO Session 准备为 HBA 输入，并重建优化后的地图 | `Scans/` + `optimized_poses.txt` → HBA 工作副本 → 全局 PCD |
+| [session_hba.py](session_hba.py) | 旧版 HBA 手动格式转换与地图导出；当前 HBA/BALM2 已可原生读取 Session | `Scans/` + `optimized_poses.txt` → 旧 HBA 格式 → 全局 PCD |
 | [solid2ba.py](solid2ba.py) | 将 SOLiD 对齐结果转换为 HBA、BALM2 输入 | 原 session 局部点云 + 对齐轨迹 → BA 数据目录 |
 | [view_ltmapper.py](view_ltmapper.py) | 离线查看统一对齐或旧 LT-SLAM 结果 | 对齐清单或 LT-SLAM YAML、原扫描 → 点云与轨迹窗口 |
 | [export_superlio.py](export_superlio.py) | 导出 SuperLIO + RPGO 结果 bag 中的关键帧 | 结果 bag → 世界系 PCD 序列 + TUM 位姿 |
@@ -76,6 +78,20 @@ Open3D 需要 Python `open3d`、NumPy、SciPy、PyYAML 及支持图形渲染的�
 
 前端的 100 秒累积视图仅是局部预览；
 本工具读取保存的全局地图，不受该时间窗口及 RPGO 在线地图显示帧数上限影响。
+
+## rpgo_offline_gui.py：交互式离线 RPGO
+
+```bash
+python3 tools/rpgo_offline_gui.py
+# 可选：直接加载 Session
+python3 tools/rpgo_offline_gui.py --session /absolute/path/to/session
+```
+
+选择 Session 后，用 `Box Add / Remove / Replace` 矩形选择多个查询位姿，在左上角折叠面板调整
+算法、TEASER++、检索、GICP 质量和 PCM 门限，再点 `Run selected`。后台运行支持取消，完成后切换原始/校正结果。
+默认全量显示点云；选区只限制查询帧，历史检索仍覆盖整个 Session。
+`--config-root` 指定配置根目录，`--binary` 指定原生补检程序，`--output-root` 指定运行根目录。
+每轮独立生成配置和帧号快照，不修改源 Session。完整操作见 [可视化指南](../docs/6.visualization.md#交互式离线-rpgo-gui)。
 
 ## plot_observation_count.py：实时观测数量
 
@@ -244,7 +260,7 @@ GLIM 子图内的点云已经合并、降采样，此工具无法恢复原始逐
 ## 数据处理入口
 
 - NCLT 原始数据：`nclt_se3_publisher.py` → SE(3)-LIO + RPGO → Session 与全局地图。
-- 单个 RPGO Session：`session_hba.py` → HBA → 保留强度的优化地图。
+- 单个 RPGO Session：HBA/BALM2 launch 的 `session_dir` 原生读取 → 新目录中的优化位姿与 XYZI 地图，见 [BA 指南](../docs/4.lidar_mapba.md)。`session_hba.py` 保留为旧流程兼容工具。
 - 多会话对齐、Removert 更新及 BA：使用 `ros2 launch session_align` 的阶段入口。
 - 已保存的大地图：`view_global_map.py` → Open3D 全量显示。
 - 旧 SuperLIO 结果 bag 或已有 GLIM dump：分别通过 `export_superlio.py`、`glim2lio.py` 导出。

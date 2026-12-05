@@ -25,11 +25,20 @@
 #include "hba.hpp"
 #include "tools.hpp"
 #include "mypcl.hpp"
+#include "session_input.hpp"
 
 using namespace std;
 using namespace Eigen;
 
 int pcd_name_fill_num = 0;
+
+void load_input_scan(LAYER& layer, pcl::PointCloud<PointType>::Ptr& cloud, int index)
+{
+  if (layer.scan_files.empty())
+    mypcl::loadPCD(layer.data_path, pcd_name_fill_num, cloud, index, "pcd/");
+  else
+    pcl::io::loadPCDFile(layer.scan_files.at(index), *cloud);
+}
 
 void cut_voxel(unordered_map<VOXEL_LOC, OCTO_TREE_ROOT*>& feat_map,
                 pcl::PointCloud<PointType>& feat_pt,
@@ -106,7 +115,7 @@ void parallel_comp(LAYER& layer, int thread_id, LAYER& next_layer)
           if(loop == 0)
           {
             pcl::PointCloud<PointType>::Ptr pc(new pcl::PointCloud<PointType>);
-            mypcl::loadPCD(layer.data_path, pcd_name_fill_num, pc, j, "pcd/");
+            load_input_scan(layer, pc, j);
             raw_pc[j-i*GAP] = pc;
           }
           src_pc[j-i*GAP] = (*raw_pc[j-i*GAP]).makeShared();
@@ -211,7 +220,7 @@ void parallel_tail(LAYER& layer, int thread_id, LAYER& next_layer)
           if(loop == 0)
           {
             pcl::PointCloud<PointType>::Ptr pc(new pcl::PointCloud<PointType>);
-            mypcl::loadPCD(layer.data_path, pcd_name_fill_num, pc, j, "pcd/");
+            load_input_scan(layer, pc, j);
             raw_pc[j-i*GAP] = pc;
           }
           src_pc[j-i*GAP] = (*raw_pc[j-i*GAP]).makeShared();
@@ -321,7 +330,7 @@ void parallel_tail(LAYER& layer, int thread_id, LAYER& next_layer)
           if(loop == 0)
           {
             pcl::PointCloud<PointType>::Ptr pc(new pcl::PointCloud<PointType>);
-            mypcl::loadPCD(layer.data_path, pcd_name_fill_num, pc, j, "pcd/");
+            load_input_scan(layer, pc, j);
             raw_pc[j-i*GAP] = pc;
           }
           src_pc[j-i*GAP] = (*raw_pc[j-i*GAP]).makeShared();          
@@ -508,20 +517,43 @@ int main(int argc, char** argv)
   const double downsample_size = nh->declare_parameter("downsample_size", 0.1);
   const double global_downsample_size = nh->declare_parameter("global_downsample_size", 0.1);
   const double merged_downsample_size = nh->declare_parameter("merged_downsample_size", 0.05);
+  const auto session_dir = nh->declare_parameter("session_dir", std::string(""));
+  const auto output_dir = nh->declare_parameter("output_dir", std::string(""));
+  const bool save_map = nh->declare_parameter("save_map", true);
+  const bool session_mode = !session_dir.empty() || ba_session::detected(data_path);
 
   if (total_layer_num < 2 || thread_num < 1 || pcd_name_fill_num < 0 ||
       !std::isfinite(downsample_size) || downsample_size < 0 ||
       !std::isfinite(global_downsample_size) || global_downsample_size < 0 ||
       !std::isfinite(merged_downsample_size) || merged_downsample_size < 0 ||
-      !hba_ros::data_directory(data_path, nh->get_logger())) {
+      (!session_mode && !hba_ros::data_directory(data_path, nh->get_logger()))) {
     RCLCPP_ERROR(nh->get_logger(), "Require total_layer_num >= 2, thread_num >= 1, pcd_name_fill_num >= 0 and finite nonnegative downsample sizes");
     rclcpp::shutdown();
     return 1;
   }
   try {
+  std::unique_ptr<ba_session::Input> input;
+  std::vector<mypcl::pose> session_poses;
+  std::filesystem::path result_dir;
+  if (session_mode) {
+    input = std::make_unique<ba_session::Input>(session_dir.empty() ? data_path : session_dir);
+    size_t minimum = WIN_SIZE;
+    for (int i = 1; i < total_layer_num; ++i) {
+      if (minimum > input->poses.size()) break;
+      minimum = WIN_SIZE + (minimum-1)*GAP;
+    }
+    if (input->poses.size() < minimum)
+      throw std::runtime_error("Too few session poses for requested HBA layers; reduce total_layer_num");
+    for (const auto& pose : input->poses)
+      session_poses.emplace_back(Eigen::Quaterniond(pose.block<3,3>(0,0)), pose.block<3,1>(0,3));
+    result_dir = ba_session::new_output(*input, output_dir, "hba");
+    data_path = result_dir.string() + "/";
+    RCLCPP_INFO(nh->get_logger(), "Direct RPGO session: %s; output: %s", input->root.c_str(), result_dir.c_str());
+  }
   thd_num = thread_num;
   HBA hba(total_layer_num, data_path, thread_num,
-          downsample_size, global_downsample_size, merged_downsample_size);
+          downsample_size, global_downsample_size, merged_downsample_size,
+          input ? &session_poses : nullptr, input ? &input->scans : nullptr);
   RCLCPP_INFO(nh->get_logger(),
     "HBA: %d input poses, %d layers, %d global poses; local/global/merged sampling: %.3f/%.3f/%.3f m",
     hba.layers.front().pose_size, total_layer_num, hba.layers.back().pose_size,
@@ -537,6 +569,17 @@ int main(int argc, char** argv)
   }
   global_ba(hba.layers[total_layer_num-1]);
   hba.pose_graph_optimization();
+  if (input) {
+    ba_session::Poses poses;
+    for (const auto& pose : hba.optimized_pose_vec) {
+      Eigen::Matrix4d matrix = Eigen::Matrix4d::Identity();
+      matrix.block<3,3>(0,0) = pose.q.normalized().toRotationMatrix();
+      matrix.block<3,1>(0,3) = pose.t;
+      poses.push_back(matrix);
+    }
+    ba_session::finish(*input, poses, result_dir, save_map);
+    RCLCPP_INFO(nh->get_logger(), "Session optimization completed: %s", result_dir.c_str());
+  }
   printf("iteration complete\n");
   } catch (const std::exception& error) {
     RCLCPP_ERROR(nh->get_logger(), "%s", error.what());

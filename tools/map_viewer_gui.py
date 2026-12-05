@@ -108,6 +108,11 @@ class MapWindow:
         half = np.maximum(bounds.get_half_extent(), 0.1)
         self.bounds = o3d.geometry.AxisAlignedBoundingBox(center-half, center+half)
 
+    def add_checkbox(self, panel, title):
+        checkbox = gui.Checkbox(title)
+        panel.add_child(checkbox)
+        return checkbox
+
     def make_display_panel(self):
         em = self.window.theme.font_size
         panel = gui.Vert(0.35*em, gui.Margins(em, em, em, em))
@@ -133,22 +138,18 @@ class MapWindow:
         self.alpha_slider.double_value = self.alpha
         self.alpha_slider.set_on_value_changed(self.set_alpha)
         panel.add_child(self.alpha_slider)
-        self.cloud_toggle = gui.Checkbox('Point cloud')
+        self.cloud_toggle = self.add_checkbox(panel, 'Point cloud')
         self.cloud_toggle.checked = True
         self.cloud_toggle.set_on_checked(lambda _: self.update_point_material())
-        panel.add_child(self.cloud_toggle)
-        self.pose_toggle = gui.Checkbox('Pose spheres')
+        self.pose_toggle = self.add_checkbox(panel, 'Pose spheres')
         self.pose_toggle.checked = self.pose_toggle.enabled = bool(self.poses)
         self.pose_toggle.set_on_checked(lambda checked: self.show_geometry('poses', checked))
-        panel.add_child(self.pose_toggle)
-        self.path_toggle = gui.Checkbox('Trajectory')
+        self.path_toggle = self.add_checkbox(panel, 'Trajectory')
         self.path_toggle.checked = self.path_toggle.enabled = bool(self.poses and len(self.poses.matrices) > 1)
         self.path_toggle.set_on_checked(lambda checked: self.show_geometry('path', checked))
-        panel.add_child(self.path_toggle)
-        self.label_toggle = gui.Checkbox('Pose numbers')
+        self.label_toggle = self.add_checkbox(panel, 'Pose numbers')
         self.label_toggle.checked = self.label_toggle.enabled = bool(self.poses)
         self.label_toggle.set_on_checked(lambda _: self.refresh_labels())
-        panel.add_child(self.label_toggle)
         panel.add_child(gui.Label('Numbers declutter as you zoom.'))
         grid = gui.VGrid(2, 0.3*em)
         grid.add_child(gui.Label('Sphere radius (m)'))
@@ -177,7 +178,7 @@ class MapWindow:
         self.color_buttons = {}
         for title, mode in [('Intensity [I]', 'intensity'), ('Height [H]', 'height')]:
             button = gui.Button(title)
-            button.enabled = mode in self.channels
+            button.enabled = mode in self.channels and not self.cloud.is_empty()
             button.set_on_clicked(lambda mode=mode: self.set_color(mode))
             self.color_buttons[mode] = button
             row.add_child(button)
@@ -222,7 +223,7 @@ class MapWindow:
         if not had_poses and poses:
             self.pose_toggle.checked = self.label_toggle.checked = self.path_toggle.checked = True
         for mode, button in self.color_buttons.items():
-            button.enabled = mode in channels
+            button.enabled = mode in channels and not cloud.is_empty()
         self.cloud_count_label.text = f'Cloud: {len(cloud.points):,} points'
         self.pose_count_label.text = f'Poses: {count:,} (IDs start at 0)'
         for control in [self.pose_toggle, self.label_toggle, self.radius_edit,
@@ -370,7 +371,7 @@ class MapWindow:
         self.redraw()
 
     def set_color(self, mode):
-        if mode not in self.channels:
+        if mode not in self.channels or self.cloud.is_empty():
             return
         self.args.color_by = mode
         self.recolor(self.cloud, self.channels, mode)

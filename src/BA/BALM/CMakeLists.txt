@@ -36,7 +36,7 @@ add_executable(EF_test src/compare_test/EF_test.cpp
   src/compare_test/SE3/SO3.cpp src/compare_test/SE3/SE3.cpp)
 set(balm_targets consistency benchmark_virtual benchmark_realworld PA_test BAREG_test BALM1_test EF_test)
 foreach(target ${balm_targets})
-  target_include_directories(${target} PRIVATE include ${PCL_INCLUDE_DIRS})
+  target_include_directories(${target} PRIVATE include ../common ${PCL_INCLUDE_DIRS})
   target_link_libraries(${target} Eigen3::Eigen ${PCL_LIBRARIES} Threads::Threads)
   ament_target_dependencies(${target} rclcpp ament_index_cpp sensor_msgs geometry_msgs pcl_conversions tf2_ros)
 endforeach()

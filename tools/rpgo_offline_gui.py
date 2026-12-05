@@ -17,10 +17,14 @@ from open3d.visualization import gui, rendering
 import yaml
 
 if __package__:
+    from .rpgo_gui_log import LoopLog, wrap_log
+    from .rpgo_gui_i18n import Translator, configure_font
     from .map_viewer_gui import MapWindow, pose_spheres
     from .view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
     from .rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
 else:
+    from rpgo_gui_log import LoopLog, wrap_log
+    from rpgo_gui_i18n import Translator, configure_font
     from map_viewer_gui import MapWindow, pose_spheres
     from view_global_map import PoseTrack, read_pose_matrices, load_display_cloud, set_cloud_colors, desktop_environment
     from rpgo_gui_core import ROOT, inspect_session, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
@@ -79,7 +83,8 @@ PARAMETERS = [
 
 
 class OfflineRPGOWindow(MapWindow):
-    def __init__(self, config_root, binary=None, session=None, output_root=None):
+    def __init__(self, config_root, binary=None, session=None, output_root=None, language='zh'):
+        self.translator = Translator(language)
         self.config_root = Path(config_root).resolve()
         self.profiles = load_profiles(self.config_root)
         self.binary = find_binary(binary)
@@ -99,21 +104,32 @@ class OfflineRPGOWindow(MapWindow):
         self.drag_mode = None
         self.fields = {}
         self.run_controls = []
+        self.loop_log = LoopLog()
+        self.log_dirty = True
         self.default_output = Path(output_root or ROOT / 'test_results/rpgo_gui_runs')
         args = SimpleNamespace(pcd=Path('Offline RPGO'), alpha=1., point_size=1., pose_radius=.5,
                                label_step=1, frame='map', color_by='intensity', screenshot=None)
         super().__init__(o3d.geometry.PointCloud(), {'height': np.empty(0)}, args, None, set_cloud_colors)
         self.window.title = 'Offline RPGO | Session correction'
         self.window.add_child(self.scroll)
+        self.window.add_child(self.log_panel)
+        self.window.add_child(self.log_rows)
         self.scene.set_on_mouse(self.on_mouse)
         self.selected_material = rendering.MaterialRecord()
         self.selected_material.shader = 'defaultUnlit'
         self.selected_material.base_color = [1., .25, .02, 1.]
-        self.rectangle_material = rendering.MaterialRecord()
-        self.rectangle_material.shader = 'unlitLine'
-        self.rectangle_material.line_width = 3.
-        self.rectangle_material.base_color = [1., .8, .05, 1.]
+        # Screen-space borders stay visible independently of scene depth and
+        # do not upload/re-render the full point cloud on each drag event.
+        self.rectangle_widgets = []
+        for _ in range(4):
+            border = gui.ImageWidget()
+            border.background_color = gui.Color(0, 0, 0, 0)
+            border.set_on_mouse(self.on_mouse)
+            border.visible = False
+            self.window.add_child(border)
+            self.rectangle_widgets.append(border)
         self.update_run_controls()
+        self.apply_language()
         if session:
             self.load_session(session)
 
@@ -121,6 +137,14 @@ class OfflineRPGOWindow(MapWindow):
         em = self.window.theme.font_size
         panel = gui.Vert(.3*em, gui.Margins(em*.5, em*.5, em*.5, em*.5))
         panel.background_color = gui.Color(.07, .08, .1, .97)
+        language_row = gui.Horiz(.3*em)
+        language_row.add_child(gui.Label('语言 / Language'))
+        self.language_choice = gui.Combobox()
+        self.language_choice.add_item('中文'); self.language_choice.add_item('English')
+        self.language_choice.selected_index = 0 if self.translator.language == 'zh' else 1
+        self.language_choice.set_on_selection_changed(lambda _, index: self.set_language('zh' if index == 0 else 'en'))
+        language_row.add_child(self.language_choice)
+        panel.add_child(language_row)
         self.settings_toggle = gui.Button('Hide settings [-]')
         self.settings_toggle.set_on_clicked(self.toggle_settings)
         panel.add_child(self.settings_toggle)
@@ -150,12 +174,17 @@ class OfflineRPGOWindow(MapWindow):
         self.cancel_button = gui.Button('Cancel')
         self.cancel_button.set_on_clicked(self.cancel_work)
         row.add_child(self.run_button); row.add_child(self.cancel_button)
+        self.open_button = gui.Button('Open result folder')
+        self.open_button.set_on_clicked(self.open_last_run)
+        row.add_child(self.open_button)
         self.settings_body.add_child(row)
         self.progress = gui.ProgressBar()
         self.progress.value = 0
         self.settings_body.add_child(self.progress)
         self.status_label = gui.Label('Choose a Session to begin.')
         self.settings_body.add_child(self.status_label)
+        self.summary_label = gui.Label('No correction run yet.')
+        self.settings_body.add_child(self.summary_label)
         panel.add_child(self.settings_body)
         self.scroll = gui.ScrollableVert(.3*em, gui.Margins(em*.5, em*.5, em*.5, em*.5))
         self.scroll.background_color = panel.background_color
@@ -175,8 +204,7 @@ class OfflineRPGOWindow(MapWindow):
             edit.set_limits(0, 0); grid.add_child(gui.Label(label)); grid.add_child(edit)
             self.run_controls.append(edit)
         section.add_child(grid)
-        self.filter_ids = gui.Checkbox('Box selection only within ID range')
-        section.add_child(self.filter_ids)
+        self.filter_ids = self.add_checkbox(section, 'Box selection only within ID range')
         add = gui.Button('Add ID range')
         add.set_on_clicked(self.add_range)
         section.add_child(add); self.run_controls.append(add)
@@ -213,12 +241,11 @@ class OfflineRPGOWindow(MapWindow):
         button.set_on_clicked(lambda: self.file_dialog(True, 'Choose output root', self.output_edit.text_value,
                                                       lambda p: setattr(self.output_edit, 'text_value', p)))
         io.add_child(button); self.run_controls.extend([button, self.output_edit])
-        self.load_cloud = gui.Checkbox('Load full cloud (no display sampling)'); self.load_cloud.checked = True
-        io.add_child(self.load_cloud); self.run_controls.append(self.load_cloud)
-        self.save_map = gui.Checkbox('Export full corrected map'); self.save_map.checked = True
-        io.add_child(self.save_map); self.run_controls.append(self.save_map)
-        self.auto_result = gui.Checkbox('Show corrected result when complete'); self.auto_result.checked = True
-        io.add_child(self.auto_result)
+        self.load_cloud = self.add_checkbox(io, 'Load full cloud (no display sampling)'); self.load_cloud.checked = True
+        self.run_controls.append(self.load_cloud)
+        self.save_map = self.add_checkbox(io, 'Export full corrected map'); self.save_map.checked = True
+        self.run_controls.append(self.save_map)
+        self.auto_result = self.add_checkbox(io, 'Show corrected result when complete'); self.auto_result.checked = True
         row = gui.Horiz(.3*em); row.add_child(gui.Label('Export voxel (m; 0 = all)'))
         self.map_voxel = gui.NumberEdit(gui.NumberEdit.DOUBLE)
         self.map_voxel.set_limits(0, 10); self.map_voxel.double_value = .2
@@ -226,14 +253,33 @@ class OfflineRPGOWindow(MapWindow):
         display = self.section('View / comparison', False)
         self.view_mode = gui.Combobox()
         self.view_mode.add_item('Original'); self.view_mode.add_item('Corrected')
-        self.view_mode.set_on_selection_changed(lambda name, _: self.load_view(name))
+        self.view_mode.set_on_selection_changed(lambda _, index: self.load_view(('Original', 'Corrected')[index]))
         display.add_child(self.view_mode)
         display.add_child(self.make_display_panel())
-        log = self.section('Progress log', False)
-        self.log_label = gui.Label('No job yet.')
-        log.add_child(self.log_label)
+        self.log_panel = gui.Vert(.3*em, gui.Margins(em*.5, em*.5, em*.5, em*.5))
+        self.log_panel.background_color = panel.background_color
+        self.log_toggle = gui.Button('Hide log [-]')
+        self.log_toggle.set_on_clicked(self.toggle_log)
+        self.log_panel.add_child(self.log_toggle)
+        self.log_body = gui.Vert(.3*em)
+        self.log_body.add_child(gui.Label('Optimization log (newest first)'))
+        self.accept_count = gui.Label('')
+        self.accept_count.text_color = gui.Color(.25, 1., .4)
+        self.reject_count = gui.Label('')
+        self.reject_count.text_color = gui.Color(1., .3, .3)
+        self.final_count = gui.Label('')
+        self.final_count.text_color = gui.Color(.25, 1., .4)
+        for widget in (self.accept_count, self.reject_count, self.final_count):
+            self.log_body.add_child(widget)
+        self.log_rows = gui.ScrollableVert(.6*em)
+        self.log_rows.background_color = panel.background_color
+        self.log_labels = []
+        for _ in range(50):
+            label = gui.Label(''); label.visible = False
+            self.log_rows.add_child(label); self.log_labels.append(label)
         button = gui.Button('Open last run folder')
-        button.set_on_clicked(self.open_last_run); log.add_child(button)
+        button.set_on_clicked(self.open_last_run); self.log_body.add_child(button)
+        self.log_panel.add_child(self.log_body)
         return panel
 
     def section(self, title, opened):
@@ -242,6 +288,68 @@ class OfflineRPGOWindow(MapWindow):
         section.set_is_open(opened)
         self.scroll.add_child(section)
         return section
+
+    def add_checkbox(self, panel, title):
+        # Open3D checkbox captions cannot be changed after construction.
+        row = gui.Horiz(.2*self.window.theme.font_size)
+        checkbox = gui.Checkbox('')
+        row.add_child(checkbox); row.add_child(gui.Label(title))
+        panel.add_child(row)
+        return checkbox
+
+    def set_language(self, language):
+        self.translator.language = language
+        self.log_dirty = True
+        self.apply_language()
+        self.redraw()
+
+    def apply_language(self):
+        changed = self.translator.apply([self.panel, self.scroll, self.log_panel],
+                                        skip=(self.log_rows, self.accept_count, self.reject_count, self.final_count))
+        if self.log_dirty:
+            self.render_log()
+            changed = True
+        for combo, names in [(self.mode, ('Navigate', 'Box Add', 'Box Remove', 'Box Replace')),
+                             (self.view_mode, ('Original', 'Corrected'))]:
+            selected = combo.selected_index
+            for index, name in enumerate(names):
+                value = self.translator.text(name)
+                if combo.get_item(index) != value:
+                    combo.change_item(index, value); changed = True
+            combo.selected_index = selected
+        self.session_edit.placeholder_text = self.translator.text('Session directory')
+        if changed:
+            self.window.set_needs_layout()
+            self.window.post_redraw()
+        return changed
+
+    def toggle_log(self):
+        self.log_body.visible = not self.log_body.visible
+        self.log_rows.visible = self.log_body.visible
+        self.log_toggle.text = 'Hide log [-]' if self.log_body.visible else 'Show log [+]'
+        self.window.set_needs_layout(); self.redraw()
+
+    def render_log(self):
+        zh = self.translator.language == 'zh'
+        self.accept_count.text = (f'接收（插入时）：{self.loop_log.accepted}' if zh else
+                                  f'Accepted at insertion: {self.loop_log.accepted}')
+        self.reject_count.text = (f'拒绝候选：{self.loop_log.rejected}' if zh else
+                                  f'Rejected candidates: {self.loop_log.rejected}')
+        new = self.loop_log.final_new
+        total = self.loop_log.final_total
+        self.final_count.text = ((f'最终新增接收：{new}  |  全部有效回环：{total}' if zh else
+                                  f'Final new: {new}  |  All active loops: {total}') if new is not None else
+                                 ('最终接收数：等待本次运行完成' if zh else 'Final counts: awaiting run completion'))
+        entries = list(reversed(self.loop_log.entries))
+        for index, label in enumerate(self.log_labels):
+            label.visible = index < len(entries)
+            if label.visible:
+                entry = entries[index]
+                label.text = wrap_log(entry.text(self.translator.language))
+                label.tooltip = entry.raw
+                label.text_color = {'accepted': gui.Color(.25, 1., .4),
+                                    'rejected': gui.Color(1., .3, .3)}.get(entry.kind, gui.Color(.85, .87, .9))
+        self.log_dirty = False
 
     def parameter_widget(self, group, key, kind, value, low, high):
         if kind == 'bool':
@@ -277,6 +385,13 @@ class OfflineRPGOWindow(MapWindow):
         height = self.panel.calc_preferred_size(context, gui.Widget.Constraints()).height
         self.panel.frame = gui.Rect(rect.x+10, rect.y+10, width, height)
         self.scroll.frame = gui.Rect(rect.x+10, rect.y+10+height, width, max(30, rect.height-height-20))
+        log_width = min(31*self.window.theme.font_size, max(230, rect.width-width-30))
+        log_height = min(max(260, rect.height*.70), rect.height-20) if self.log_body.visible else 50
+        log_top = self.log_panel.calc_preferred_size(context, gui.Widget.Constraints()).height
+        log_x = int(rect.get_right()-log_width-10)
+        self.log_panel.frame = gui.Rect(log_x, rect.y+10, int(log_width), log_top)
+        self.log_rows.frame = gui.Rect(log_x, rect.y+10+log_top, int(log_width),
+                                       max(30, int(log_height)-log_top))
         if not self.camera_ready:
             self.reset_view(); self.camera_ready = True; self.refresh_labels()
 
@@ -285,11 +400,11 @@ class OfflineRPGOWindow(MapWindow):
         self.scroll.visible = self.settings_visible
 
     def file_dialog(self, directory, title, path, callback):
-        dialog = gui.FileDialog(gui.FileDialog.OPEN_DIR if directory else gui.FileDialog.OPEN, title, self.window.theme)
+        dialog = gui.FileDialog(gui.FileDialog.OPEN_DIR if directory else gui.FileDialog.OPEN, self.translator.text(title), self.window.theme)
         p = Path(path).expanduser()
         dialog.set_path(str(p if p.is_dir() else p.parent))
         if not directory:
-            dialog.add_filter('.yaml .yml', 'YAML files')
+            dialog.add_filter('.yaml .yml', self.translator.text('YAML files'))
         dialog.set_on_cancel(self.window.close_dialog)
         def done(value):
             self.window.close_dialog(); callback(value)
@@ -302,11 +417,11 @@ class OfflineRPGOWindow(MapWindow):
 
     def error(self, text):
         self.status_label.text = ('Error: ' + str(text))[:140]
-        dialog = gui.Dialog('Offline RPGO')
+        dialog = gui.Dialog(self.translator.text('Offline RPGO'))
         body = gui.Vert(8, gui.Margins(12, 12, 12, 12))
         for line in str(text).splitlines()[:12]:
-            body.add_child(gui.Label(line[:100]))
-        ok = gui.Button('OK'); ok.set_on_clicked(self.window.close_dialog)
+            body.add_child(gui.Label(self.translator.text(line[:100])))
+        ok = gui.Button(self.translator.text('OK')); ok.set_on_clicked(self.window.close_dialog)
         body.add_child(ok); dialog.add_child(body); self.window.show_dialog(dialog)
         self.redraw()
 
@@ -317,6 +432,7 @@ class OfflineRPGOWindow(MapWindow):
     def load_session(self, path):
         if self.running:
             return
+        self.clear_rectangle()
         self.load_cancel.set(); self.load_cancel = threading.Event()
         self.load_token += 1; token = self.load_token; cancel = self.load_cancel
         full_cloud = self.load_cloud.checked; color = self.args.color_by
@@ -365,6 +481,7 @@ class OfflineRPGOWindow(MapWindow):
             return
         if name == 'Corrected' and self.latest_result is None:
             return
+        self.clear_rectangle()
         self.load_cancel.set(); self.load_cancel = threading.Event()
         self.load_token += 1; token = self.load_token; cancel = self.load_cancel
         info = self.session_info
@@ -390,6 +507,7 @@ class OfflineRPGOWindow(MapWindow):
             widget.enabled = not busy
         self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities.get('query_ids'))
         self.cancel_button.enabled = busy
+        self.open_button.enabled = self.last_run is not None
         self.mode.enabled = not busy and self.session_info is not None
         self.view_mode.enabled = not busy and self.latest_result is not None
         self.update_teaser_controls()
@@ -421,6 +539,7 @@ class OfflineRPGOWindow(MapWindow):
         if self.poses and self.selected:
             ids = np.array(sorted(self.selected), dtype=int)
             self.scene.scene.add_geometry('selected_poses', pose_spheres(self.poses.positions[ids], self.radius*1.17), self.selected_material, False)
+            self.scene.scene.show_geometry('selected_poses', self.pose_toggle.checked)
         self.selection_label.text = f'Selected: {len(self.selected):,} query poses'
         ids = sorted(self.selected)
         self.id_preview.text = 'IDs: ' + (', '.join(map(str, ids[:10])) + (' ...' if len(ids)>10 else '') if ids else 'none')
@@ -450,22 +569,36 @@ class OfflineRPGOWindow(MapWindow):
         self.change_selection(ids, mode)
 
     def draw_rectangle(self, end):
-        if self.scene.scene.has_geometry('selection_rectangle'):
-            self.scene.scene.remove_geometry('selection_rectangle')
         x0, y0 = self.drag_start; x1, y1 = end
-        camera = self.scene.scene.camera; w, h = self.scene.frame.width, self.scene.frame.height
-        points = [camera.unproject(float(x), float(y), .01, w, h) for x, y in [(x0,y0),(x1,y0),(x1,y1),(x0,y1)]]
-        lines = o3d.geometry.LineSet(o3d.utility.Vector3dVector(points), o3d.utility.Vector2iVector([[0,1],[1,2],[2,3],[3,0]]))
-        self.scene.scene.add_geometry('selection_rectangle', lines, self.rectangle_material, False)
-        self.redraw()
+        left, right = sorted([int(x0), int(x1)]); top, bottom = sorted([int(y0), int(y1)])
+        left, right = max(0, left), min(self.scene.frame.width, right)
+        top, bottom = max(0, top), min(self.scene.frame.height, bottom)
+        x, y = self.scene.frame.x, self.scene.frame.y
+        frames = [(x+left,y+top,max(1,right-left),3),
+                  (x+left,y+bottom-3,max(1,right-left),3),
+                  (x+left,y+top,3,max(1,bottom-top)),
+                  (x+right-3,y+top,3,max(1,bottom-top))]
+        for widget, frame in zip(self.rectangle_widgets, frames):
+            image = np.full((max(1, frame[3]), max(1, frame[2]), 3), [255, 204, 13], dtype=np.uint8)
+            widget.update_image(o3d.geometry.Image(image))
+            widget.frame = gui.Rect(*frame)
+            widget.visible = right-left >= 1 and bottom-top >= 1
+        self.pending_redraws = 2
+        self.window.post_redraw()
+
+    def clear_rectangle(self):
+        self.drag_start = None
+        for widget in self.rectangle_widgets:
+            widget.visible = False
+        self.window.post_redraw()
 
     def on_mouse(self, event):
-        ignored, handled = gui.Widget.EventCallbackResult.IGNORED, gui.Widget.EventCallbackResult.HANDLED
+        ignored, handled = gui.Widget.EventCallbackResult.IGNORED, gui.Widget.EventCallbackResult.CONSUMED
         if self.running or self.loading or self.poses is None:
             return ignored
         x, y = event.x-self.scene.frame.x, event.y-self.scene.frame.y
         if event.type == gui.MouseEvent.Type.BUTTON_DOWN and event.is_button_down(gui.MouseButton.LEFT):
-            mode = self.mode.selected_text
+            mode = ('Navigate', 'Box Add', 'Box Remove', 'Box Replace')[self.mode.selected_index]
             if event.is_modifier_down(gui.KeyModifier.SHIFT):
                 mode = 'Box Remove' if event.is_modifier_down(gui.KeyModifier.CTRL) else 'Box Add'
             if mode != 'Navigate':
@@ -476,11 +609,10 @@ class OfflineRPGOWindow(MapWindow):
                 self.draw_rectangle((x,y)); return handled
             if event.type == gui.MouseEvent.Type.BUTTON_UP:
                 start = self.drag_start
-                if self.scene.scene.has_geometry('selection_rectangle'):
-                    self.scene.scene.remove_geometry('selection_rectangle')
-                self.drag_start = None
+                self.clear_rectangle()
                 self.pick_rectangle((*start, x, y), self.drag_mode)
                 self.redraw(); return handled
+            return handled
         return ignored
 
     def collect_profiles(self):
@@ -508,7 +640,9 @@ class OfflineRPGOWindow(MapWindow):
         self.last_run = run; self.job_cancel = threading.Event(); cancel = self.job_cancel
         self.running = True; self.progress.value = 0
         self.status_label.text = 'Restoring graph and checking selected queries...'
-        self.log_label.text = 'Output: ' + run.name
+        self.loop_log = LoopLog()
+        self.loop_log.append('Output: ' + run.name)
+        self.log_dirty = True
         self.update_run_controls()
         def work():
             process = None
@@ -562,6 +696,7 @@ class OfflineRPGOWindow(MapWindow):
                 _, _, info, data = message
                 self.loading = False; self.session_info = info; self.latest_result = None
                 self.selected.clear(); self.undo_stack.clear(); self.session_edit.text_value = str(info.path)
+                self.summary_label.text = 'No correction run yet.'
                 self.fields[('descriptor','descriptor')][0].clear_items()
                 for descriptor in info.descriptors: self.fields[('descriptor','descriptor')][0].add_item(descriptor)
                 default = info.manifest.get('loop_descriptor', info.descriptors[0])
@@ -570,7 +705,7 @@ class OfflineRPGOWindow(MapWindow):
                 self.id_begin.int_value = 0; self.id_end.int_value = len(info.poses)-1
                 cloud, channels, poses = data
                 self.replace_data(cloud, channels, PoseTrack(info.path/'optimized_poses.txt', poses), reset=True)
-                self.draw_selection(); self.view_mode.selected_text = 'Original'
+                self.draw_selection(); self.view_mode.selected_index = 0
                 self.status_label.text = f'Loaded {len(poses):,} poses, {len(cloud.points):,} points.'
                 self.progress.value = 1; self.update_run_controls()
             elif kind == 'view':
@@ -584,7 +719,7 @@ class OfflineRPGOWindow(MapWindow):
             elif kind == 'load_status': self.status_label.text = message[2]
             elif kind == 'log':
                 line = message[1]
-                self.log_label.text = '\n'.join((self.log_label.text.splitlines()+[line[:68]])[-8:])
+                self.loop_log.append(line); self.log_dirty = True
                 progress = re.search(r'^Progress (\d+)/(\d+) query=(\d+)', line)
                 if progress:
                     self.progress.value = .25 + .55*int(progress[1])/int(progress[2])
@@ -605,27 +740,33 @@ class OfflineRPGOWindow(MapWindow):
                     if (result/'recheck.incomplete').exists() or not (result/'summary.yaml').is_file():
                         self.error('Backend did not finalize its result.'); continue
                     report = yaml.safe_load((result/'summary.yaml').read_text())
+                    self.loop_log.finalize(report); self.log_dirty = True
                     self.latest_result = result; self.progress.value = 1
-                    self.status_label.text = f"Done: {report['new_final_selected_loops']} new / {report['final_active_loops']} total loops"
+                    self.summary_label.text = f"Result: {report['new_final_selected_loops']} new / {report['final_active_loops']} active loops"
+                    self.status_label.text = 'Correction completed.'
                     self.update_run_controls()
                     if self.auto_result.checked:
-                        self.view_mode.selected_text = 'Corrected'; self.load_view('Corrected')
+                        self.view_mode.selected_index = 1; self.load_view('Corrected')
             elif kind == 'job_error':
                 self.running = False; self.update_run_controls(); self.error(message[1])
-        return redraw or self.loading or self.running
+        localized = self.apply_language()
+        return redraw or localized or self.loading or self.running
 
     def set_radius(self, value):
         super().set_radius(value)
         if hasattr(self, 'selected_material'): self.draw_selection()
 
+    def show_geometry(self, name, visible):
+        super().show_geometry(name, visible)
+        if name == 'poses' and self.scene.scene.has_geometry('selected_poses'):
+            super().show_geometry('selected_poses', visible)
+
     def on_key(self, event):
         if event.type == gui.KeyEvent.Type.DOWN:
             if event.key == gui.KeyName.B:
-                self.mode.selected_text = 'Box Add'; return gui.Widget.EventCallbackResult.HANDLED
+                self.mode.selected_index = 1; return gui.Widget.EventCallbackResult.HANDLED
             if event.key == gui.KeyName.ESCAPE:
-                self.mode.selected_text = 'Navigate'; self.drag_start = None
-                if self.scene.scene.has_geometry('selection_rectangle'):
-                    self.scene.scene.remove_geometry('selection_rectangle')
+                self.mode.selected_index = 0; self.clear_rectangle()
                 self.redraw(); return gui.Widget.EventCallbackResult.HANDLED
         return super().on_key(event)
 
@@ -643,10 +784,12 @@ def main():
     parser.add_argument('--config-root', type=Path, default=ROOT/'src/RPGO/config')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--output-root', type=Path)
+    parser.add_argument('--language', choices=['zh', 'en'], default='zh', help='Initial UI language (switchable in the window)')
     args = parser.parse_args()
     desktop_environment()
     app = gui.Application.instance; app.initialize()
-    view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root)
+    configure_font(app)
+    view = OfflineRPGOWindow(args.config_root, args.binary, args.session, args.output_root, args.language)
     print('Offline RPGO GUI ready. Box selection, exact query IDs, background correction.', flush=True)
     app.run()
     for thread in view.threads:

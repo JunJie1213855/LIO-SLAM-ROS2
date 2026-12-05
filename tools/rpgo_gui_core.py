@@ -127,13 +127,18 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
         for key, value in info.manifest.get(group, {}).items():
             config['descriptor'][prefix + '_' + key] = value
     r = config['registration']
-    if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
-        raise ValueError('FPFH radius must be larger than normal radius.')
+    if r.get('enable_teaserpp', False):
+        if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
+            raise ValueError('FPFH radius must be larger than normal radius.')
+        cap = r.get('correspondence_max_unique', 500)
+        if r.get('coarse_min_inliers', 6) > cap or r.get('correspondence_min_unique', 6) > cap:
+            raise ValueError('Coarse inliers / minimum pairs must not exceed the correspondence cap.')
     for key in ['quality_min_source_overlap', 'quality_min_current_frame_overlap']:
         if not 0 < r.get(key, .8) < 1:
             raise ValueError(key + ' must be between 0 and 1.')
-    if r.get('registration_device', 'cpu') == 'cpu' and r.get('registration_algorithm') == 'ndt':
-        raise ValueError('NDT requires the CUDA backend.')
+    device, algorithm = r.get('registration_device', 'cpu'), r.get('registration_algorithm', 'gicp')
+    if (device == 'cpu' and algorithm == 'ndt') or (device != 'cpu' and algorithm not in ('vgicp', 'ndt')):
+        raise ValueError('Unsupported algorithm/device pair: ' + algorithm + '/' + device)
     adapter = np.asarray(config['adapter'].get('body_from_sensor', [0.]*6), dtype=float)
     if adapter.shape != (6,) or not np.isfinite(adapter).all():
         raise ValueError('Adapter requires six finite body_from_sensor values.')

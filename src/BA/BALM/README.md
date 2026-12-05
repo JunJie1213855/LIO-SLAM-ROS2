@@ -188,3 +188,28 @@ ros2 launch balm2 benchmark_realworld.launch.py \
 合成与对比入口用于算法实验，不能把真实扫描目录直接当作其输入。
 统一稳定观测流程使用 [SessionAlign](../../Lifelong/SessionAlign/README.md#parameters) 的
 `method: balm2`；实时迭代预览用 `visualization: live`，最终大地图用 Open3D。
+
+
+## 直接读取 RPGO Session
+
+无需转换：指定 `session_dir`，自动读取 `Scans/000000.pcd ...` 与 `optimized_poses.txt`。
+位姿每行 12 个数（KITTI 3×4，传感器到地图），点云必须是对应的传感器局部扫描。
+`times.txt` 可选；也支持包含 `session/` 的运行目录。
+
+```bash
+ros2 launch balm2 benchmark_realworld.launch.py \
+  session_dir:=/absolute/path/to/session \
+  output_dir:=/absolute/path/to/new_balm2_result \
+  voxel_size:=2.0 interactive:=false keep_alive:=false rviz:=false
+```
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `session_dir` | 空 | RPGO Session 或含 `session/` 的运行目录；指定后优先于旧输入路径 |
+| `output_dir` | 空 | Session 模式的结果目录，必须在输入目录外且尚不存在；空时自动生成同级目录 |
+| `save_map` | `true` | Session 模式下流式导出全量 XYZI 地图；`false` 只保存优化位姿 |
+
+输出 `optimized_poses.txt`（恢复原地图坐标系）、`initial_poses.txt`、指向原扫描的 `Scans/`，
+以及可选 `optimized_map.pcd`，原 Session 不修改。失败或中断的输出保留 `.ba_incomplete`。
+`file_path` 也可自动识别 Session；旧 `datas/benchmark_realworld/` 输入方式保留。
+此入口联合优化全部帧，长时间大规模数据建议使用 HBA 分层入口。
