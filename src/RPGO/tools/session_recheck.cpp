@@ -221,7 +221,8 @@ std::vector<Edge> loops(const fs::path &p, size_t count, const Eigen::Isometry3d
   require(bool(f), "Missing saved pose graph");
   std::vector<Edge> out;
   std::vector<bool> seen(count);
-  std::set<std::pair<size_t, size_t>> unique;
+  std::map<std::pair<size_t, size_t>, std::vector<double>> saved_loops;
+  size_t duplicate_records = 0;
   std::string line;
   while (std::getline(f, line)) {
     if (line.empty() || line[0] == '#')
@@ -247,7 +248,25 @@ std::vector<Edge> loops(const fs::path &p, size_t count, const Eigen::Isometry3d
       t.translation() << x, y, z;
       require(validRigidTransform(t.matrix()), "Invalid edge transform");
       if (q > h + 1) {
-        require(unique.insert({h, q}).second, "Duplicate saved loop");
+        // Compare the full saved measurement, including the information matrix,
+        // even though graph restoration applies the noise from the current YAML.
+        std::vector<double> record{x, y, z, qx, qy, qz, qw};
+        std::string information;
+        std::getline(in, information, '#');
+        std::istringstream fields(information);
+        const auto pair = std::to_string(h) + " -> " + std::to_string(q);
+        while (fields >> std::ws && !fields.eof()) {
+          double value;
+          require(bool(fields >> value) && std::isfinite(value), "Invalid saved loop information for " + pair);
+          record.push_back(value);
+        }
+        const auto [first, inserted] = saved_loops.try_emplace({h, q}, std::move(record));
+        if (!inserted) {
+          require(first->second == record, "Conflicting saved loop " + pair +
+                                             ": repeated edge has different measurement or information");
+          ++duplicate_records;
+          continue;
+        }
         out.push_back({h, q, (ext * t * ext.inverse()).matrix()});
       }
     } else
@@ -255,6 +274,8 @@ std::vector<Edge> loops(const fs::path &p, size_t count, const Eigen::Isometry3d
   }
   require(std::all_of(seen.begin(), seen.end(), [](bool x) { return x; }),
           "Graph/pose vertex count mismatch");
+  if (duplicate_records > 0)
+    std::cout << "Skipped " << duplicate_records << " duplicate saved loop records" << std::endl;
   return out;
 }
 void writePoses(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,

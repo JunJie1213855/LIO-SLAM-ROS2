@@ -15,7 +15,7 @@ loop_backend_node:
     graph_prior_rotation_sigma: 0.001
     graph_odom_translation_sigma: 0.1
     graph_odom_rotation_sigma: 0.05
-    graph_odom_covariance_mode: fixed  # 可选 pose_marginals，缺失时使用上面的标准差
+    graph_odom_covariance_mode: pose_marginals  # 可选 pose_marginals，缺失时使用上面的标准差
     graph_loop_translation_sigma: 0.2
     graph_loop_rotation_sigma: 0.1
     graph_loop_huber_k: 1.345

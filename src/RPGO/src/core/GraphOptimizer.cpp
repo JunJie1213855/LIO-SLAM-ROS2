@@ -159,6 +159,7 @@ std::vector<std::pair<std::size_t, std::size_t>> GraphOptimizer::activeLoops() c
     if (i > h + 1) loops.emplace_back(h, i);
   }
   std::sort(loops.begin(), loops.end());
+  loops.erase(std::unique(loops.begin(), loops.end()), loops.end());
   return loops;
 }
 }  // namespace rpgo

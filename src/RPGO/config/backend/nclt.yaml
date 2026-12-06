@@ -23,6 +23,7 @@ loop_backend_node:
     graph_loop_translation_sigma: 0.2
     graph_loop_rotation_sigma: 0.1
     graph_loop_huber_k: 1.345
+    graph_odom_covariance_mode: pose_marginals  # 可选 pose_marginals，缺失时使用上面的标准差
     registration_queue_capacity: 2
     map_publish_stride: 100
     save_map_path: map/optimized_map.pcd

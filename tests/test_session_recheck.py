@@ -74,6 +74,39 @@ class SessionRecheckTest(unittest.TestCase):
             self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), digest)
         self.assertEqual({p for p in self.session.rglob('*') if p.is_file()}, set(originals))
 
+    def test_restore_identical_saved_loops_only_once(self):
+        graph = self.session / 'singlesession_posegraph.g2o'
+        info = ['1' if row == col else '0' for row in range(6) for col in range(row, 6)]
+        edge = 'EDGE_SE3:QUAT 0 2 2 0 0 0 0 0 1 ' + ' '.join(info)
+        original = graph.read_text() + (edge + '\n') * 3
+        graph.write_text(original)
+        output = self.root / 'result'
+        result = self.run_tool(output)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Skipped 2 duplicate saved loop records', result.stdout)
+        report = yaml.safe_load((output / 'summary.yaml').read_text())
+        self.assertEqual(report['existing_loop_measurements'], 1)
+        self.assertEqual(report['final_active_loops'], 1)
+        written = (output / 'singlesession_posegraph.g2o').read_text()
+        self.assertEqual(written.count('EDGE_SE3:QUAT 0 2 '), 1)
+        self.assertEqual(graph.read_text(), original)
+
+    def test_reject_conflicting_measurement_or_information_for_same_endpoint_pair(self):
+        graph = self.session / 'singlesession_posegraph.g2o'
+        original = graph.read_text()
+        info = ['1' if row == col else '0' for row in range(6) for col in range(row, 6)]
+        edge = ['EDGE_SE3:QUAT', '0', '2', '2', '0', '0', '0', '0', '0', '1', *info]
+        for column in (3, 10):
+            with self.subTest(column=column):
+                conflicting = edge.copy()
+                conflicting[column] = '3'
+                graph.write_text(original + ' '.join(edge) + '\n' + ' '.join(conflicting) + '\n')
+                output = self.root / 'result'
+                result = self.run_tool(output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Conflicting saved loop 0 -> 2', result.stderr)
+                self.assertFalse(output.exists())
+
     def test_refuse_existing_output_or_writing_inside_source(self):
         result = self.run_tool(self.session)
         self.assertNotEqual(result.returncode, 0)
