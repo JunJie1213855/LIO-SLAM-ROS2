@@ -64,6 +64,7 @@ ZH = {
     'Cancelling; incomplete output will be retained.': '正在取消，保留未完成的输出。',
     'Map loading cancelled.': '已取消地图加载。', 'Exporting full corrected map...': '正在导出校正地图…',
     'Cancelled. Partial output is not a finished result.': '已取消，部分输出不作为最终结果。',
+    'Saving reusable Session...': '正在保存可复用的 Session…',
     'Correction completed.': '校正完成。', 'From ID must not exceed To ID.': '起始帧号不能大于结束帧号。',
     'Load a Session and build the current offline backend first.': '请先加载 Session 并编译最新离线后端。',
     'Backend did not finalize its result.': '后端未生成完整结果。', 'OK': '确定',

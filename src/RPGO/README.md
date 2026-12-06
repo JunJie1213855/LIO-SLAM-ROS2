@@ -632,19 +632,23 @@ ros2 run rpgo rpgo_session_recheck \
 | `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
 | `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
 | `--enable-teaserpp` | `true` / `false`，覆盖 YAML 开关，适合做消融对照 |
-| `--save-map` | 输出全部关键帧组成的校正后地图；省略时只保存轨迹、图和诊断数据 |
+| `--save-map` | 在完整 Session 之外额外生成校正后的全局 PCD |
 | `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |
 
-输出包括：
+`--output` 本身就是可以独立移动的 RPGO Session。GUI 的对应目录是每次运行的 `result/`。
 
+- `Scans/`、`SCDs/`、`SOLiDs/` 保存传感器局部扫描和源 Session 已有的描述子缓存。整段复制，帧号和内容沿用源数据。只有一种缓存时输出同一种。
+- `odom_poses.txt` 和 `times.txt` 沿用源 Session。`optimized_poses.txt` 与 `singlesession_posegraph.g2o` 保存校正后的全量位姿和图，原来的关键帧编号可直接对应。位姿是 KITTI 3×4，约定为 `parent_from_sensor`。
+- `session.yaml` 记录帧数、坐标约定和描述子几何配置，以及本次补检使用的描述子与图求解器。
 - `baseline_poses.txt`：恢复已有图后的基线轨迹；当前 YAML 的图噪声用于重建，报告给出它与原保存轨迹的最大平移差。
-- `optimized_poses.txt`：补检后的全量轨迹，KITTI 格式、`parent_from_sensor`，可与原 `Scans/` 对应。
-- `singlesession_posegraph.g2o`、`times.txt`：最终选中的图约束及时间。
 - `candidates.csv`：描述子分数、初始化分支、粗/精配准原因、几何指标、插入时及最终的 PCM 选边、约束平移残差前后对比。未计算的指标留空。
 - `registration.log`、`summary.yaml`：配准诊断、有效开关、配置快照、旧/新回环保留数量及轨迹变化。
 - `optimized_map.pcd`：仅 `--save-map` 时生成，保留强度。
 
-输出中残留 `recheck.incomplete` 表示运行未完成。源 Session 始终按只读方式使用，不改写扫描、描述子或旧位姿。
+单段优化后，可把 `--output` 或 `result/` 直接传给 HBA 或 BALM2 的 `session_dir`。
+多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字，LT-SLAM 还要求两段位于同一个父目录。可把不同运行的 `result/` 放到同一个 `sessions/` 下并命名为 `session-1`、`session-2`。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
+
+输出中的 `recheck.incomplete` 或 `session.incomplete` 表示任务未完成。源 Session 按只读方式使用。
 配准初值只来自原始里程计和描述子；已有优化位姿用于图初始化和基线对照，不作为 TEASER++ 输入。
 这是几何与图一致性校正测试，不能代替有真值的轨迹精度评估。
 

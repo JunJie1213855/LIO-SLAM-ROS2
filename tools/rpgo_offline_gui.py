@@ -857,6 +857,9 @@ class OfflineRPGOWindow(MapWindow):
                     self.status_label.text = line
                 elif line.startswith('Exporting'):
                     self.status_label.text = 'Exporting full corrected map...'; self.progress.value = .85
+                elif line == 'Saving reusable Session':
+                    self.status_label.text = 'Saving reusable Session...'
+                    self.progress.value = .95
             elif kind == 'job_done':
                 self.running = False; _, run, code, cancelled = message
                 self.update_run_controls()
@@ -866,7 +869,8 @@ class OfflineRPGOWindow(MapWindow):
                     self.error('Backend failed. See ' + str(run/'backend.log'))
                 else:
                     result = run/'result'
-                    if (result/'recheck.incomplete').exists() or not (result/'summary.yaml').is_file():
+                    if ((result/'recheck.incomplete').exists() or (result/'session.incomplete').exists()
+                            or not (result/'summary.yaml').is_file()):
                         self.error('Backend did not finalize its result.'); continue
                     report = yaml.safe_load((result/'summary.yaml').read_text())
                     self.loop_log.finalize(report); self.log_dirty = True

@@ -175,8 +175,8 @@ python3 tools/rpgo_offline_gui.py \
 | `--lod-max-points` / `--lod-idle-ms` | `500000` / `300` | 交互点数预算和静止恢复延时 |
 
 每次运行保存配置、`query_ids.txt`、`job.json` 和完整 `backend.log`。
-`result/` 中包含优化位姿、位姿图、`summary.yaml`、`candidates.csv`、`registration.log`，
-选择导出地图时还会生成 `optimized_map.pcd`。输出位于源 Session 外，原 Session 不修改。
+`result/` 是可直接用于对齐和 BA 的 Session，包含 `Scans/`、源数据已有的 `SCDs/` 或 `SOLiDs/`、校正位姿、原始里程计、时间戳和位姿图。
+同目录保存 `summary.yaml`、`candidates.csv`、`registration.log`，选择导出地图时额外生成 `optimized_map.pcd`。输出位于源 Session 外。
 中文字体使用系统 Noto CJK，缺失时可安装 `sudo apt install fonts-noto-cjk`。
 完整操作与快捷键见 [离线 RPGO GUI](../docs/6.visualization.md#交互式离线-rpgo-gui)。
 

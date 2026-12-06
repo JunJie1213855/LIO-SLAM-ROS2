@@ -56,6 +56,10 @@ class SessionRecheckTest(unittest.TestCase):
                                *extra], capture_output=True, text=True, timeout=30)
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
+        solid = self.session / 'SOLiDs'
+        solid.mkdir()
+        for i in range(3):
+            (solid / f'{i:06d}.txt').write_text('1 0\n1 0\n')
         originals = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.session.rglob('*') if p.is_file()}
         output = self.root / 'result'
         result = self.run_tool(output, '--save-map', '--map-voxel', '0')
@@ -70,6 +74,18 @@ class SessionRecheckTest(unittest.TestCase):
         for a, b in zip(actual, expected):
             self.assertAlmostEqual(a, b, places=9)
         self.assertFalse((output / 'recheck.incomplete').exists())
+        self.assertFalse((output / 'session.incomplete').exists())
+        manifest = yaml.safe_load((output / 'session.yaml').read_text())
+        self.assertEqual(manifest['version'], 1)
+        self.assertEqual(manifest['keyframes'], 3)
+        self.assertEqual(manifest['pose_convention'], 'parent_from_sensor')
+        for directory in ('Scans', 'SCDs', 'SOLiDs'):
+            for item in (self.session / directory).iterdir():
+                exported = output / directory / item.name
+                self.assertEqual(exported.read_bytes(), item.read_bytes())
+                self.assertFalse(exported.is_symlink())
+        for name in ('odom_poses.txt', 'times.txt'):
+            self.assertEqual((output / name).read_bytes(), (self.session / name).read_bytes())
         for path, digest in originals.items():
             self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), digest)
         self.assertEqual({p for p in self.session.rglob('*') if p.is_file()}, set(originals))
@@ -90,6 +106,14 @@ class SessionRecheckTest(unittest.TestCase):
         written = (output / 'singlesession_posegraph.g2o').read_text()
         self.assertEqual(written.count('EDGE_SE3:QUAT 0 2 '), 1)
         self.assertEqual(graph.read_text(), original)
+        self.assertFalse((output / 'optimized_map.pcd').exists())
+        self.assertFalse((output / 'SOLiDs').exists())
+        replay = self.root / 'recheck_again'
+        result = subprocess.run([str(BINARY), '--session', str(output), '--output', str(replay),
+                                 '--config-root', str(self.config), '--query-end', '0'],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((replay / 'session.yaml').is_file())
 
     def test_reject_conflicting_measurement_or_information_for_same_endpoint_pair(self):
         graph = self.session / 'singlesession_posegraph.g2o'

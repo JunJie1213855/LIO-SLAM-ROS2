@@ -51,7 +51,9 @@ def inspect_session(path):
                         if (path / folder).is_dir())
     if not descriptors:
         raise ValueError('No cached SOLiDs or SCDs found.')
-    maps = [path.parent / 'optimized_map.pcd', path / 'optimized_map.pcd']
+    maps = [path / 'optimized_map.pcd']
+    if not (path / 'summary.yaml').is_file():
+        maps.append(path.parent / 'optimized_map.pcd')
     return SessionInfo(path, manifest, poses, next((p for p in maps if p.is_file()), None), descriptors)
 
 

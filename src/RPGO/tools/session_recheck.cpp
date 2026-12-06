@@ -321,6 +321,32 @@ void graphFile(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
   for (auto [h, q] : active)
     edge(h, q, measurements.at({h, q}), s.loop_translation_sigma, s.loop_rotation_sigma);
 }
+void saveSessionData(const fs::path &session, const fs::path &output, size_t count,
+                     const YAML::Node &source_manifest, const Settings &s) {
+  for (const auto &[directory, extension] :
+       {std::pair{"Scans", ".pcd"}, std::pair{"SCDs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
+    const auto input = session / directory;
+    if (input.filename() != "Scans" && !fs::exists(input))
+      continue;
+    fs::create_directory(output / directory);
+    for (size_t i = 0; i < count; ++i) {
+      const auto name = stem(i) + extension;
+      fs::copy_file(input / name, output / directory / name);
+    }
+  }
+  for (const auto *name : {"odom_poses.txt", "times.txt"})
+    fs::copy_file(session / name, output / name);
+
+  auto manifest = YAML::Clone(source_manifest);
+  manifest["version"] = 1;
+  manifest["loop_descriptor"] = s.descriptor;
+  manifest["graph_solver"] = s.graph_solver;
+  std::ofstream file;
+  file.exceptions(std::ios::badbit | std::ios::failbit);
+  file.open(output / "session.yaml");
+  file << manifest << '\n';
+  file.close();
+}
 struct Attempt {
   size_t h, q;
   double distance, yaw;
@@ -348,7 +374,8 @@ int main(int argc, char **argv) {
                "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
                "[--enable-teaserpp "
                "true|false] [--save-map] [--map-voxel M]\nReuses saved descriptors, raw odometry "
-               "and existing graph loops. Input Session is read-only. Ranges are inclusive.\n";
+               "and existing graph loops. Writes a reusable Session; --save-map also exports a "
+               "global PCD. Input Session is read-only. Ranges are inclusive.\n";
         return 0;
       }
       if (k == "--save-map") {
@@ -488,8 +515,11 @@ int main(int argc, char **argv) {
       measurements.emplace(std::pair{e.h, e.q}, e.transform);
     fs::create_directories(output.parent_path());
     require(fs::create_directory(output), "Cannot exclusively create output");
-    std::ofstream marker(output / "recheck.incomplete");
-    marker.close();
+    for (const auto *name : {"recheck.incomplete", "session.incomplete"}) {
+      std::ofstream marker(output / name);
+      marker.close();
+      require(bool(marker), "Cannot mark output as incomplete: " + (output / name).string());
+    }
     std::ofstream log(output / "registration.log");
     log.exceptions(std::ios::badbit | std::ios::failbit);
     std::cout << "Loaded " << n << " cached " << s.descriptor << " descriptors and " << old.size()
@@ -687,7 +717,6 @@ int main(int argc, char **argv) {
     const auto final = estimate();
     const auto active = graph.activeLoops();
     writePoses(output / "optimized_poses.txt", final, s.body_from_sensor);
-    fs::copy_file(session / "times.txt", output / "times.txt");
     graphFile(output / "singlesession_posegraph.g2o", final, raw, measurements, active, s);
     std::ofstream csv(output / "candidates.csv");
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -745,6 +774,10 @@ int main(int argc, char **argv) {
           writeOptimizedMap(frames, (output / "optimized_map.pcd").string(), map_voxel);
       report["map_voxel_m"] = map_voxel;
     }
+    csv.close();
+    log.close();
+    std::cout << "Saving reusable Session" << std::endl;
+    saveSessionData(session, output, n, manifest, s);
     report["scope"] =
         "Offline loop supplementation with all original graph nodes and saved loop measurements; "
         "current YAML noise; no LIO rerun and no ground-truth accuracy claim";
@@ -752,6 +785,7 @@ int main(int argc, char **argv) {
     summary.exceptions(std::ios::badbit | std::ios::failbit);
     summary << report;
     summary.close();
+    fs::remove(output / "session.incomplete");
     fs::remove(output / "recheck.incomplete");
     std::cout << "Completed: " << output << "; new selected loops=" << new_active
               << "; geometric passes=" << geometric << std::endl;

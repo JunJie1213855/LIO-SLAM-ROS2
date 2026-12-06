@@ -55,6 +55,10 @@ class GUIJobTest(unittest.TestCase):
         self.assertEqual(report['query_count'],2)
         self.assertNotIn('query=1',result.stdout)
         self.assertEqual(json.loads((run/'job.json').read_text())['query_ids'],[0,2])
+        (run/'optimized_map.pcd').touch()
+        session = inspect_session(run/'result')
+        self.assertIsNone(session.map_path)
+        self.assertEqual(len(session.poses), 3)
 
     def test_empty_selection_and_source_output_are_rejected(self):
         with self.assertRaisesRegex(ValueError,'Select at least'):
