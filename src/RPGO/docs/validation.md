@@ -66,7 +66,7 @@ ctest --test-dir build/rpgo --output-on-failure
 
 本阶段将上一节的外部库接入改为源码整合。当前源码布局为 `include/rpgo/{core,outlier,utils,max_clique_finder}` 和 `src/{core,utils,max_clique_finder}`。PCM 模板、求解器及团搜索全部编译进 `librpgo.so`，内部命名空间为 `rpgo::detail` / `rpgo::detail::FMC`，没有独立的 `rpgo_kimera` 构建目标。头文件统一位于 `include/rpgo/core/` 等实际目录；迁移初期保留的转发入口已在后续清理阶段移除；上游许可和来源保存在 [licenses](../licenses/README.md)。
 
-**按用户要求，原 `src/Location/SuperLIO/third_party/Kimera-RPGO/` 完整保留，未删除；该目录不再参与构建，由用户决定后续是否删除。** 上一节提及的独立 `librpgo_kimera.so` 是迁移前实现，已由本阶段替代。
+本阶段用内化后的源码替代上一节的独立 `librpgo_kimera.so`。上游代码的来源和许可见 [licenses](../licenses/README.md)。
 
 验证结果：
 

@@ -25,7 +25,7 @@ RPGO/
   examples/          独立 find_package(rpgo) 外部 LIO 消费示例
 ```
 
-源码位于 `src/RPGO`。工作区从 `src/` 自动发现该包，无需额外的嵌套 `base-paths`。Scan Context 源码位于 `src/Descriptor/SC`，fast_gicp 位于 `src/Location/SuperLIO/third_party/fast_gicp`；CMake 默认路径与此布局一致，也可通过缓存参数覆盖。
+源码位于 `src/RPGO`。工作区从 `src/` 自动发现该包。Scan Context 源码位于 `src/Descriptor/SC`，fast_gicp 位于根目录的 `thirdparty/fast_gicp`。可通过 CMake 参数 `RPGO_THIRD_PARTY_DIR`、`RPGO_FAST_GICP_DIR` 或 `RPGO_KISS_MATCHER_DIR` 覆盖默认路径。 [第三方依赖](../../thirdparty/README.md)
 
 ## 算法与设备
 
@@ -50,7 +50,7 @@ RPGO/
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-git submodule update --init --recursive -- src/Location/SuperLIO/third_party/fast_gicp
+git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential --packages-select rpgo
 source "$WS_DIR/install/setup.bash"
@@ -61,11 +61,11 @@ source "$WS_DIR/install/setup.bash"
 粗配准由 `coarse_registration_method` 选择。留空时沿用 `enable_teaserpp`，默认关闭。
 离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
 
-PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`，不再生成或链接 `librpgo_kimera.so`，也不使用 `RPGO_KIMERA_DIR`。原 `third_party/Kimera-RPGO/` 暂时保留，作为上游参考，不参与构建，删除与否由用户决定。
+PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`。上游来源和许可证见 [licenses](licenses/README.md)。
 
 移植来源、原始提交、许可证和文件映射见 [licenses/README.md](licenses/README.md)。内部求解器命名空间统一为 `rpgo::detail`，最大团模块为 `rpgo::detail::FMC`；对外接口仍为 `rpgo::Backend` 等。统一使用 `rpgo/core/Backend.hpp`、`rpgo/core/Registration.hpp`、`rpgo/core/MapWriter.hpp`，所有转发头文件已移除，工作区内调用及示例均使用实际定义所在的路径。PCM 为头文件模板实现，位于 `include/rpgo/outlier/`。
 
-GPU 构建依赖缺失时，可在 fast_gicp 仓库中执行 `git submodule update --init thirdparty/nvbio`。CUDA toolkit 与宿主编译器应互相兼容；架构可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 显式指定。WSL 使用 Linux CUDA toolkit，而不是 Windows PATH 中的 nvcc.exe。
+GPU 构建需要在工作区根目录执行 `git -C thirdparty/fast_gicp submodule update --init -- thirdparty/nvbio`。CUDA toolkit 与宿主编译器应互相兼容；架构可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 显式指定。WSL 使用 Linux CUDA toolkit，而不是 Windows PATH 中的 nvcc.exe。
 
 纯 C++ 构建与安装（无需 source ROS）：
 

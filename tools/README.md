@@ -219,7 +219,7 @@ python3 tools/nclt_se3_publisher.py \
 ## TEASER++ 构建：build_teaserpp.py
 
 ```bash
-git submodule update --init --recursive
+git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential
 source install/setup.bash
@@ -230,7 +230,7 @@ source install/setup.bash
 | `--jobs` | `1` | 编译并行数，必须为正数 |
 | `--offline` | 关闭 | 只使用已有的固定版本依赖，缺失时报错 |
 
-脚本检查 TEASER++ 与依赖的版本及工作区状态。
+脚本从 `thirdparty/teaserpp/` 构建，并检查 TEASER++ 与依赖的版本及工作区状态。
 构建目录为 `build/teaserpp/`，依赖源码位于 `build/teaserpp_vendor/`，安装到 `install/teaserpp/`。
 首次获取依赖需要联网；TEASER++ 供 SuperLIO 重定位和 RPGO 可选粗配准使用。
 RPGO 可用 `coarse_registration_method` 选择粗配准方法，编译选项见 [RPGO README](../src/RPGO/README.md)。

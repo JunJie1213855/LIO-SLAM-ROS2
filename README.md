@@ -69,12 +69,16 @@
     - BALM/
 - tools/：可直接运行的工具，内部模块位于 `tools/core/`
 - thirdparty/：工作区共享第三方源码和依赖说明
+  - fast_gicp/：GICP / VGICP 精配准
+  - teaserpp/：TEASER++ 粗配准与重定位
+  - kiss-matcher-simplify/：KISS-Matcher 粗配准
 - tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南
 - colcon_defaults.yaml：工作区构建设置
 ```
 
 - [Quickstart](docs/quickstart.md)
+- [第三方依赖](thirdparty/README.md)
 - [工具说明](tools/README.md)
 - [测试说明](tests/README.md)
 - [重定位数学说明](docs/relocation_math.md)

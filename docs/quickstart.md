@@ -46,13 +46,13 @@ export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
 
 # 正式编译
-git submodule update --init --recursive
+git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
 /usr/bin/python3 tools/build_teaserpp.py --jobs 1
 MAKEFLAGS=-j2 colcon build --executor sequential
 source install/setup.bash
 ```
 
-首次拉取源码时初始化子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。
+首次拉取源码时初始化 `thirdparty/` 下的子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。 [第三方依赖](../thirdparty/README.md)
 
 `colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令，使用 `colcon list` 查看工作区可发现的包。
 
@@ -365,6 +365,7 @@ Table 4、Table 8–9 和 Section 7.3。
 首次使用 TEASER++ 补救分支时先构建依赖和 RPGO：
 
 ```bash
+git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential --packages-select rpgo --cmake-args -DRPGO_WITH_TEASERPP=ON
 ```

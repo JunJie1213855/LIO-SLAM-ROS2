@@ -16,14 +16,14 @@ ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环�
 
 ## 构建与运行
 
-在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备 TEASER++ 和 fast_gicp 子模块。
+在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备工作区根目录下的 TEASER++ 和 fast_gicp 子模块。 [第三方依赖](../../../thirdparty/README.md)
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 source "${LIVOX_INSTALL:?请先设置 Livox 驱动的 install 目录}/setup.bash"
-git submodule update --init --recursive
+git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 2
 colcon build --executor sequential --packages-select super_lio_slam
 source "$WS_DIR/install/setup.bash"

@@ -24,5 +24,3 @@
 整合时调整了文件布局、头文件引用和命名空间：`KimeraRPGO` 改为 `rpgo::detail`，`FMC` 改为 `rpgo::detail::FMC`。保留的三维优化、PCM 和团搜索算法逻辑保持一致；后续移除了二维 PCM 接口、二维先验处理和二维 G2O 导出路径，并将 PCM 位姿模板限制为 `gtsam::Pose3`。上游 CMake 工程、示例、测试及 Git 元数据没有复制进 RPGO。
 
 这些实现直接编译进 `librpgo.so`。公开调用仍使用 `rpgo::Backend`；内部的 `rpgo::detail` 类型不作为稳定 API。运行参数 `graph_solver=kimera_pcm` 为兼容已有配置保留该名称，并不表示链接外部 Kimera 库。
-
-当前原 `third_party/Kimera-RPGO/` 按用户要求保留，不参与 RPGO 构建，由用户决定何时删除。

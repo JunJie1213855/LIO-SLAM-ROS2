@@ -1,6 +1,6 @@
 [submodule "third_party/TEASER-plusplus"]
-	path = src/Location/SuperLIO/third_party/teaserpp
+	path = thirdparty/teaserpp
 	url = https://github.com/MIT-SPARK/TEASER-plusplus.git
 [submodule "third_party/fast_gicp"]
-	path = src/Location/SuperLIO/third_party/fast_gicp
+	path = thirdparty/fast_gicp
 	url = https://github.com/koide3/fast_gicp.git

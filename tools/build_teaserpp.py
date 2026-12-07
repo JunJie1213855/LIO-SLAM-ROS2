@@ -24,9 +24,9 @@ def main():
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     root = Path(__file__).resolve().parents[1]
-    source = root / 'src/Location/SuperLIO/third_party/teaserpp'
-    if not source.is_dir():
-        source = root / 'src/Location/SuperLIO/third_party/TEASER-plusplus'
+    source = root / 'thirdparty/teaserpp'
+    if not (source / 'CMakeLists.txt').is_file():
+        raise RuntimeError('TEASER++ sources are missing; run git submodule update --init -- thirdparty/teaserpp')
     if output('git', '-C', str(source), 'rev-parse', 'HEAD') != TEASER_COMMIT:
         raise RuntimeError('Unexpected TEASER++ version; initialize the pinned submodule')
     if output('git', '-C', str(source), 'status', '--porcelain'):

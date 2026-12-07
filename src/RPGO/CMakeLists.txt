@@ -13,9 +13,24 @@ if(RPGO_WITH_TEASERPP)
 endif()
 
 get_filename_component(RPGO_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
-set(RPGO_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../Location/SuperLIO/third_party" CACHE PATH "Third-party source root")
+get_filename_component(RPGO_SHARED_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../../thirdparty" ABSOLUTE)
+get_filename_component(RPGO_LEGACY_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../Location/SuperLIO/third_party" ABSOLUTE)
+
+# Upgrade the old defaults in existing build trees and retain custom paths.
+get_filename_component(RPGO_CACHED_THIRD_PARTY_DIR "${RPGO_THIRD_PARTY_DIR}" ABSOLUTE)
+if(RPGO_CACHED_THIRD_PARTY_DIR STREQUAL RPGO_LEGACY_THIRD_PARTY_DIR)
+  set(RPGO_THIRD_PARTY_DIR "${RPGO_SHARED_THIRD_PARTY_DIR}" CACHE PATH "Third-party source root" FORCE)
+endif()
+set(RPGO_THIRD_PARTY_DIR "${RPGO_SHARED_THIRD_PARTY_DIR}" CACHE PATH "Third-party source root")
+
+get_filename_component(RPGO_CACHED_FAST_GICP_DIR "${RPGO_FAST_GICP_DIR}" ABSOLUTE)
+if(RPGO_CACHED_FAST_GICP_DIR STREQUAL "${RPGO_LEGACY_THIRD_PARTY_DIR}/fast_gicp")
+  set(RPGO_FAST_GICP_DIR "${RPGO_THIRD_PARTY_DIR}/fast_gicp" CACHE PATH "fast_gicp source root" FORCE)
+endif()
+set(RPGO_FAST_GICP_DIR "${RPGO_THIRD_PARTY_DIR}/fast_gicp" CACHE PATH "fast_gicp source root")
+
 option(RPGO_WITH_KISS_MATCHER "Build optional KISS-Matcher coarse registration" OFF)
-set(RPGO_KISS_MATCHER_DIR "${RPGO_SOURCE_ROOT}/../../thirdparty/kiss-matcher-simplify"
+set(RPGO_KISS_MATCHER_DIR "${RPGO_THIRD_PARTY_DIR}/kiss-matcher-simplify"
     CACHE PATH "Shared KISS-Matcher source root")
 if(RPGO_WITH_KISS_MATCHER)
   add_subdirectory("${RPGO_KISS_MATCHER_DIR}/cpp/kiss_matcher"
@@ -23,7 +38,6 @@ if(RPGO_WITH_KISS_MATCHER)
 endif()
 set(RPGO_SCAN_CONTEXT_DIR "${RPGO_SOURCE_ROOT}/../Descriptor/SC/cpp/module/Scancontext" CACHE PATH "Scan Context core sources")
 set(RPGO_SOLID_DIR "${RPGO_SOURCE_ROOT}/../Descriptor/SOLID/cpp" CACHE PATH "SOLiD core sources")
-set(RPGO_FAST_GICP_DIR "${RPGO_THIRD_PARTY_DIR}/fast_gicp" CACHE PATH "fast_gicp source root")
 set(RPGO_WITH_CUDA AUTO CACHE STRING "CUDA support: AUTO, ON, OFF (runtime default is CPU)")
 set_property(CACHE RPGO_WITH_CUDA PROPERTY STRINGS AUTO ON OFF)
 string(TOUPPER "${RPGO_WITH_CUDA}" RPGO_WITH_CUDA)
