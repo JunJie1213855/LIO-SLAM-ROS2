@@ -14,12 +14,9 @@ import uuid
 import numpy as np
 import yaml
 
-if __package__:
-    from .view_global_map import load_display_cloud, read_pose_matrices
-else:
-    from view_global_map import load_display_cloud, read_pose_matrices
+from .global_map import load_display_cloud, read_pose_matrices
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CONFIG_FILES = {'backend': 'backend/nclt.yaml', 'registration': 'registration/nclt.yaml',
                 'adapter': 'adapter/se3_lio_nclt.yaml', 'descriptor': 'descriptor/nclt.yaml'}
 

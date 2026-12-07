@@ -213,7 +213,7 @@ namespace rpgo
         log(LogLevel::Error, "RPGO update callback failed");
       }
     }
-    bool eligible(std::int64_t stamp, const Eigen::Isometry3d &raw,
+    bool eligible(std::int64_t stamp, const Eigen::Vector3d &query_in_map,
                   std::size_t h) const
     {
       if (h >= snapshot_.frames.size())
@@ -224,7 +224,7 @@ namespace rpgo
       return gap >
                  static_cast<long double>(settings_.loop_min_time_separation_s) *
                      1000000000.0L &&
-             (past.odom_pose.translation() - raw.translation()).norm() <=
+             (past.map_pose.translation() - query_in_map).norm() <=
                  settings_.candidate_radius_m;
     }
 
@@ -330,8 +330,10 @@ namespace rpgo
         std::vector<Match> matches;
         {
           std::lock_guard<std::mutex> lock(graph_mutex_);
+          const Eigen::Vector3d query_in_map =
+              snapshot_.map_from_odom * input.odom_from_body.translation();
           for (std::size_t h = 0; h + 1 < index; ++h)
-            if (eligible(input.stamp_ns, input.odom_from_body, h) &&
+            if (eligible(input.stamp_ns, query_in_map, h) &&
                 descriptors_[h].context.squaredNorm() > 0 &&
                 (!use_solid || descriptors_[h].key.squaredNorm() > 0))
               matches.push_back({(descriptors_[h].key - descriptor.key).squaredNorm(), h});
@@ -369,11 +371,16 @@ namespace rpgo
                                           : m.score >= settings_.sc_distance_threshold); });
         std::sort(matches.begin(), matches.end(), less);
         std::lock_guard<std::mutex> lock(graph_mutex_);
+        const Eigen::Vector3d query_in_map =
+            snapshot_.map_from_odom * input.odom_from_body.translation();
         for (const auto &m : matches)
         {
           if (task.candidates.size() >=
               static_cast<std::size_t>(settings_.registration_top_k))
             break;
+          // The worker may have committed a loop while descriptors were compared.
+          if (!eligible(input.stamp_ns, query_in_map, m.index))
+            continue;
           if (std::any_of(task.candidates.begin(), task.candidates.end(),
                           [&](const Candidate &c)
                           {
@@ -410,14 +417,12 @@ namespace rpgo
           task.candidates.push_back({m.index, std::move(target), m.yaw, anchor, forward});
           log(LogLevel::Info,
               "%s %zu -> %zu matched: %s=%.4f yaw=%.1f deg "
-              "time_gap=%.3f s distance=%.2f m",
+              "time_gap=%.3f s map_distance=%.2f m",
               use_solid ? "SOLiD" : "SC", m.index, index,
               use_solid ? "solid_distance" : "sc_distance", m.score,
               m.yaw * 180 / std::acos(-1.0),
               (input.stamp_ns - snapshot_.frames[m.index].stamp_ns) * 1e-9,
-              (input.odom_from_body.translation() -
-               snapshot_.frames[m.index].odom_pose.translation())
-                  .norm());
+              (query_in_map - snapshot_.frames[m.index].map_pose.translation()).norm());
         }
       }
       const double search_ms = milliseconds(search_begin);
@@ -565,7 +570,7 @@ namespace rpgo
       {
         std::lock_guard<std::mutex> lock(graph_mutex_);
         if (faulted_ || i >= snapshot_.frames.size() || h + 1 >= i ||
-            !eligible(snapshot_.frames[i].stamp_ns, snapshot_.frames[i].odom_pose,
+            !eligible(snapshot_.frames[i].stamp_ns, snapshot_.frames[i].map_pose.translation(),
                       h) ||
             (last_loop_ && (i <= *last_loop_ ||
                             i - *last_loop_ < static_cast<std::size_t>(
@@ -653,8 +658,8 @@ namespace rpgo
               break;
             {
               std::lock_guard<std::mutex> lock(graph_mutex_);
-              if (!eligible(snapshot_.frames[task.index].stamp_ns,
-                            snapshot_.frames[task.index].odom_pose, c.historical))
+              const auto &query = snapshot_.frames[task.index];
+              if (!eligible(query.stamp_ns, query.map_pose.translation(), c.historical))
                 continue;
               if (last_loop_ &&
                   (task.index <= *last_loop_ ||

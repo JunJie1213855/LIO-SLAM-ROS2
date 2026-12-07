@@ -48,14 +48,18 @@ ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 
 对齐完成后打开 Iridescence，关闭窗口即可结束 launch。用 `visualize:=false` 只执行对齐。地图更新和 BA 使用 RViz，追加 `rviz:=false` 可关闭。BALM2 任务可设置 `visualization: live` 查看迭代，HBA 使用 `after`。 [完整串联示例](../../../docs/quickstart.md#用-removert-更新地图再运行-ba)
 
-## 查看已有 Session 或对齐结果
+## 查看已有 Session、对齐或地图更新结果
 
-在运行 ROS 2 的 Python 环境安装 `pyridescence`（`python3 -m pip install pyridescence`）。下面两个命令任选其一。单段查看使用 Session 的 `Scans/` 和 `optimized_poses.txt`，叠加查看使用 `alignment.yaml` 中记录的对齐位姿。
+在运行 ROS 2 的 Python 环境安装 `pyridescence`（`python3 -m pip install pyridescence`）。单段查看使用 Session 的 `Scans/` 和 `optimized_poses.txt`，叠加查看使用 `alignment.yaml` 中记录的对齐位姿。
 
 ```bash
 ros2 launch session_align view.launch.py session:="$SESSIONS/session-1"
 ros2 launch session_align view.launch.py alignment:="$RUN/aligned/alignment.yaml"
+ros2 launch session_align view.launch.py update:="$RUN/updated/update.yaml" voxel_size:=0.7
 ```
+
+查看已完成的地图更新时，可分别开关保留地图、高动态移除点和 Strong ND 移除点。`voxel_size` 大于 0 时按体素降采样，每层最多显示 15 万点。设为 `voxel_size:=0.0` 可全量显示这三层。
+窗口默认支持三维环绕。点击 **Top** 切换俯视，点击 **Orbit 3D / Reset** 返回三维视角。
 
 <a id="parameters"></a>
 ## 各阶段执行与参数说明
@@ -77,7 +81,7 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `update.launch.py` / `ba.launch.py` 的 `rviz` | `true` | 是否启动 RViz |
 | `voxel_size` / `scan_stride` | `0.2` m / `1` | Iridescence 的显示体素尺寸和扫描步长，适用于对齐后预览及 `view.launch.py` |
 | `point_size` / `alpha` | `1.0` px / `0.45` | 点云初始大小与透明度，运行时可在 Iridescence 中调整 |
-| `view.launch.py` 的 `session` / `alignment` | 均为空 | 单个 Session 目录或对齐结果清单，必须二选一；此入口不接受阶段 `config` |
+| `view.launch.py` 的 `session` / `alignment` / `update` | 均为空 | 单个 Session 目录、对齐结果清单或地图更新结果清单，三选一 |
 
 | 任务 YAML 参数 | 阶段/默认值 | 含义 |
 | --- | --- | --- |

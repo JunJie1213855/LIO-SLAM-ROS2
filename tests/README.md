@@ -23,7 +23,6 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 | `test_nclt_se3_publisher.py` | 原始包解码、点字段及时间、IMU 坐标轴、发送顺序、前后端标定一致性 |
 | `test_rpgo_gui_core.py` | 屏幕矩形投影与深度过滤、多选区集合操作、精确离散查询帧、配置快照、空选区及输入目录保护 |
 | `test_session_recheck.py` | 已有描述子读取、全量轨迹/地图导出、源数据不变、拒绝覆盖/写入源目录、拒绝未完成或几何不匹配的 Session；需先编译 RPGO 离线工具 |
-| `test_session_hba.py` | HBA 四元数和地图坐标恢复、强度保留、原始输入保护、拒绝覆盖输出 |
 | `test_ba_session_input.py` | HBA/BALM2 共用原生 Session 读取器：目录识别、矩阵/帧数/时间戳检查、输出保护、首帧基准恢复和 XYZI 地图；需 C++ 编译器和 PCL 开发库 |
 | `test_view_global_map.py` | 点与强度对齐、着色、Session/HBA 位姿识别及坐标恢复、格式校验、圆球位置和半径、序号视锥过滤和避让及数量上限 |
 

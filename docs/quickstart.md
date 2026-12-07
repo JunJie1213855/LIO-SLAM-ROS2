@@ -543,16 +543,14 @@ ros2 launch session_align ba.launch.py config:="$BA_RUN/ba.yaml"
 ```bash
 SESSION=/absolute/path/to/recorded_session
 HBA_DATA="$OUT/hba_$(date +%Y%m%d_%H%M%S)"
-python3 tools/session_hba.py prepare "$SESSION" "$HBA_DATA"
-ros2 launch hba hba.launch.py data_path:="$HBA_DATA" \
-  pcd_name_fill_num:=6 total_layer_num:=4 thread_num:=2 \
+ros2 launch hba hba.launch.py \
+  session_dir:="$SESSION" output_dir:="$HBA_DATA" save_map:=true \
+  total_layer_num:=4 thread_num:=2 \
   downsample_size:=0.3 global_downsample_size:=0.5 \
-  merged_downsample_size:=0.3 rviz:=false \
-&& python3 tools/session_hba.py export "$HBA_DATA" \
-  --output "$HBA_DATA/optimized_map_full.pcd" --voxel 0
+  merged_downsample_size:=0.3 rviz:=false
 ```
 
-完成后用第六节的 Open3D 查看保存 PCD，显示阶段默认不降采样。
+完成后用第六节的 Open3D 查看 `$HBA_DATA/optimized_map.pcd`，显示阶段默认不降采样。
 
 ### KISS-ICP：纯 LiDAR 前端
 

@@ -9,8 +9,8 @@ import numpy as np
 import yaml
 from tests import test_session_recheck as fixture_module
 BINARY = fixture_module.BINARY
-from tools.rpgo_gui_core import (apply_selection, find_previous_result, inspect_session, load_profiles,
-                                 lock_result, prepare_job, projected_indices, publish_result)
+from tools.core.rpgo_gui_core import (apply_selection, find_previous_result, inspect_session, load_profiles,
+                                      lock_result, prepare_job, projected_indices, publish_result)
 
 
 class ProjectedSelectionTest(unittest.TestCase):

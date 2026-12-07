@@ -48,7 +48,7 @@ namespace rpgo
 
   struct Settings
   {
-    double candidate_radius_m = 15.0;
+    double candidate_radius_m = 15.0;  // Distance gate in the optimized map frame.
     int sc_candidate_count = 10;
     double sc_distance_threshold = 0.13;
     int sc_num_rings = 20, sc_num_sectors = 60;

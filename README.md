@@ -67,7 +67,7 @@
   - BA/
     - HBA/
     - BALM/
-- tools/：数据转换、诊断和兼容工具
+- tools/：可直接运行的工具，内部模块位于 `tools/core/`
 - tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南
 - colcon_defaults.yaml：工作区构建设置

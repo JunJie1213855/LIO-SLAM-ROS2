@@ -12,6 +12,16 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 
 ## 文件索引
 
+```text
+- tools/
+  - core/                    # 应用实现和共享模块
+  - build_teaserpp.py        # 构建 TEASER++
+  - nclt_se3_publisher.py    # 发布 NCLT 数据
+  - rpgo_offline_gui.py      # 离线 RPGO GUI
+  - view_global_map.py       # 全局地图查看
+  - README.md
+```
+
 可直接运行的入口：
 
 | 脚本 | 功能 | 输入 → 输出 |
@@ -25,12 +35,14 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 
 | 模块 | 功能 |
 | --- | --- |
-| [map_viewer_gui.py](map_viewer_gui.py) | Open3D 渲染、圆球/轨迹/编号、显示控件和交互 LOD；地图查看器与离线 RPGO 共用 |
-| [map_viewer_iridescence.py](map_viewer_iridescence.py) | Iridescence 渲染与可折叠 ImGui 显示面板 |
-| [map_viewer_rerun.py](map_viewer_rerun.py) | Rerun 窗口与 `.rrd` 记录导出 |
-| [rpgo_gui_core.py](rpgo_gui_core.py) | Session 校验、矩形投影选帧、运行快照和后端命令生成 |
-| [rpgo_gui_i18n.py](rpgo_gui_i18n.py) | 离线 RPGO 中英文切换与中文字体 |
-| [rpgo_gui_log.py](rpgo_gui_log.py) | 接收/拒绝日志解析、原因说明与回环数量统计 |
+| [global_map.py](core/global_map.py) | 全局地图查看、PCD 和位姿读取、着色与采样 |
+| [map_viewer_gui.py](core/map_viewer_gui.py) | Open3D 渲染、圆球、轨迹、编号和交互 LOD |
+| [map_viewer_iridescence.py](core/map_viewer_iridescence.py) | Iridescence 渲染与可折叠 ImGui 显示面板 |
+| [map_viewer_rerun.py](core/map_viewer_rerun.py) | Rerun 窗口与 `.rrd` 记录导出 |
+| [rpgo_offline.py](core/rpgo_offline.py) | 离线 RPGO 窗口、交互选帧和后端任务执行 |
+| [rpgo_gui_core.py](core/rpgo_gui_core.py) | Session 校验、矩形投影选帧、运行快照和后端命令生成 |
+| [rpgo_gui_i18n.py](core/rpgo_gui_i18n.py) | 离线 RPGO 中英文切换与中文字体 |
+| [rpgo_gui_log.py](core/rpgo_gui_log.py) | 接收和拒绝日志解析、原因说明与回环数量统计 |
 
 ## 查看地图：view_global_map.py
 

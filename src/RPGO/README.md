@@ -287,7 +287,7 @@ config/
 | --- | --- | --- | --- |
 | SC 距离上限 `sc_distance_threshold` | `0.10` | `0.20` | `descriptor/` |
 | SOLiD 最低相似度 `solid_min_similarity` | `0.99` | `0.95` | `descriptor/` |
-| 里程计候选半径 `loop_candidate_radius_m` | `10.0` m | `25.0` m | `backend/` |
+| 优化地图坐标系候选半径 `loop_candidate_radius_m` | `10.0` m | `25.0` m | `backend/` |
 | 配准对应距离 `gicp_max_correspondence_distance_m` | `1.0` m | `3.0` m | `registration/` |
 | 内点判定半径 `quality_nn_radius_m` | `0.5` m | `1.0` m | `registration/` |
 | 源子图覆盖率 `quality_min_source_overlap` | `0.90` | `0.80` | `registration/` |
@@ -451,10 +451,11 @@ ros2 launch rpgo rpgo.launch.py \
 | --- | --- |
 | `body_from_sensor` | adapter 中 `[x,y,z,roll,pitch,yaw]`，米/度；实际雷达在机体系中的位姿，用于扫描坐标转换及 Session 导出 |
 | `sync_tolerance_s` / `sync_queue_size` | 时间匹配容差（秒）及同步队列容量 |
-| `keyframe_distance_m` / `keyframe_angle_deg` / `keyframe_max_interval_s` | 位移、转角、时间任一达到时选择关键帧 |
+| `keyframe_distance_m` / `keyframe_angle_deg` / `keyframe_max_interval_s` | 根据前端原始里程计，位移、转角、时间任一达到时选择关键帧 |
 | `keyframe_cloud_voxel_size` / `keyframe_cloud_max_points` | 后端保留关键帧点云的采样尺度与点数上限；显示设置不能恢复已丢弃的输入点 |
 | `sc_*` / `solid_*` | 独立描述子配置中的几何、检索门槛；完整说明见上文 |
 | `loop_min_interval` | 上次已接受回环之后的关键帧冷却间隔，抑制过密重复检测 |
+| `loop_candidate_radius_m` | 在线候选检索的三维距离上限，米。历史帧取各自的优化位姿，当前帧用最新 `map_from_odom` 投到地图系；提交回环前用图中的当前位姿复核 |
 | `loop_min_time_separation_s` | 候选与当前关键帧的最少时间间隔，秒，排除时间近邻 |
 | `registration_voxel_size_m` | 配准输入的预采样体素尺寸，米 |
 | `registration_target_window` | `past` 仅取历史锚点及之前的帧；`auto` 在相对传感器朝向超过 90° 时取锚点及之后已经录入的历史帧，仍以原锚点计量 |
@@ -496,7 +497,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 
 | Launch 参数 | 文件 | 选择依据 |
 | --- | --- | --- |
-| `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 原始里程计候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
+| `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 优化地图系候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
 | `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
 | `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
 | `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | CPU GICP 2 线程、TEASER++ 补救、反向历史窗口；0.5 m 预采样、3 m 对应距离，双覆盖率 >80% |
@@ -655,7 +656,7 @@ ros2 run rpgo rpgo_session_recheck \
 多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字，LT-SLAM 还要求两段位于同一个父目录。可把不同运行的 `result/` 放到同一个 `sessions/` 下并命名为 `session-1`、`session-2`。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
 
 输出中的 `recheck.incomplete` 或 `session.incomplete` 表示任务未完成。源 Session 按只读方式使用。
-配准初值只来自原始里程计和描述子；已有优化位姿用于图初始化和基线对照，不作为 TEASER++ 输入。
+配准初值来自原始里程计和描述子。已有优化位姿用于候选检索、图初始化和基线对照。
 这是几何与图一致性校正测试，不能代替有真值的轨迹精度评估。
 
 查看输出地图及对应轨迹：

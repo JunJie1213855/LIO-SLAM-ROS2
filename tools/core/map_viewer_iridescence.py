@@ -24,12 +24,8 @@ def show_map(cloud, channels, args, poses):
         from pyridescence import glk, guik, imgui
     except ImportError as exc:
         raise RuntimeError('Install Iridescence: python3 -m pip install pyridescence') from exc
-    if __package__:
-        from .map_viewer_gui import pose_spheres
-        from .view_global_map import set_cloud_colors
-    else:
-        from map_viewer_gui import pose_spheres
-        from view_global_map import set_cloud_colors
+    from .global_map import set_cloud_colors
+    from .map_viewer_gui import pose_spheres
 
     started = time.monotonic()
     viewer = guik.LightViewer.instance([1440, 900], title='Iridescence | ' + args.pcd.name)
@@ -130,14 +126,9 @@ def show_map(cloud, channels, args, poses):
 def render_rpgo_view(requests, frames, closing):
     """Render into a hidden OpenGL framebuffer for the main RPGO window."""
     from pyridescence import glk, guik
-    if __package__:
-        from .map_viewer_gui import pose_spheres
-        from .rpgo_gui_core import load_session_cloud, read_loop_edges
-        from .view_global_map import read_pose_matrices, scalar_colors
-    else:
-        from map_viewer_gui import pose_spheres
-        from rpgo_gui_core import load_session_cloud, read_loop_edges
-        from view_global_map import read_pose_matrices, scalar_colors
+    from .global_map import read_pose_matrices, scalar_colors
+    from .map_viewer_gui import pose_spheres
+    from .rpgo_gui_core import load_session_cloud, read_loop_edges
 
     viewer = guik.LightViewer.instance([640, 480], background=True)
     viewer.disable_vsync()

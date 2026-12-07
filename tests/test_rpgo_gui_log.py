@@ -1,5 +1,5 @@
 import unittest
-from tools.rpgo_gui_log import LoopLog
+from tools.core.rpgo_gui_log import LoopLog
 
 
 class LoopLogTest(unittest.TestCase):

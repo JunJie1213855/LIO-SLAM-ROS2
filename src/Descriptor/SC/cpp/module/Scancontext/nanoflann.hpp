@@ -80,6 +80,10 @@ template <typename T> T pi_const() {
   return static_cast<T>(3.14159265358979323846);
 }
 
+template <typename T> T test(){
+    return 3;
+}
+
 /**
  * Traits if object is resizable and assignable (typically has a resize | assign
  * method)

@@ -9,7 +9,8 @@ from launch.substitutions import LaunchConfiguration
 
 def viewer_arguments():
     return [
-        DeclareLaunchArgument('voxel_size', default_value='0.2', description='Display voxel size in metres'),
+        DeclareLaunchArgument('voxel_size', default_value='0.2',
+                              description='Display voxel size in metres; 0 displays all points for update:='),
         DeclareLaunchArgument('scan_stride', default_value='1', description='Display every Nth scan'),
         DeclareLaunchArgument('point_size', default_value='1.0', description='Initial point size in pixels'),
         DeclareLaunchArgument('alpha', default_value='0.45', description='Initial point cloud opacity'),

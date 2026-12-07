@@ -14,7 +14,7 @@ loop_backend_node:
     keyframe_cloud_voxel_size: 0.2
     keyframe_cloud_max_points: 30000
     loop_min_interval: 20
-    loop_candidate_radius_m: 25.0
+    loop_candidate_radius_m: 25.0  # 优化地图坐标系中的候选距离上限，米
     loop_min_time_separation_s: 30.0
     graph_prior_translation_sigma: 0.001
     graph_prior_rotation_sigma: 0.001

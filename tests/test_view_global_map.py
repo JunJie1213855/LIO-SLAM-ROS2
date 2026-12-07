@@ -6,14 +6,14 @@ import unittest
 
 import numpy as np
 
-from tools.view_global_map import (load_display_cloud, scalar_colors, set_cloud_colors,
-                                  load_pose_track, read_pose_matrices)
+from tools.core.global_map import (load_display_cloud, scalar_colors, set_cloud_colors,
+                                   load_pose_track, read_pose_matrices)
 
 
 class GlobalMapDisplayTest(unittest.TestCase):
     def test_lod_keeps_coordinates_colors_and_full_source_unchanged(self):
         import open3d as o3d
-        from tools.map_viewer_gui import lod_indices
+        from tools.core.map_viewer_gui import lod_indices
         xyz = np.arange(300, dtype=float).reshape(100,3)
         colors = xyz/300
         cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
@@ -105,7 +105,7 @@ class GlobalMapDisplayTest(unittest.TestCase):
                 read_pose_matrices(path)
 
     def test_batched_spheres_preserve_every_pose_center_and_radius(self):
-        from tools.map_viewer_gui import pose_spheres
+        from tools.core.map_viewer_gui import pose_spheres
         positions = np.array([[1,2,3], [8,9,10]], dtype=float)
         mesh = pose_spheres(positions, 0.4)
         vertices = np.asarray(mesh.vertices).reshape(2, -1, 3)
@@ -114,7 +114,7 @@ class GlobalMapDisplayTest(unittest.TestCase):
         self.assertTrue(np.asarray(mesh.triangles).max() < len(mesh.vertices))
 
     def test_pose_labels_cull_outside_view_and_declutter_large_tracks(self):
-        from tools.map_viewer_gui import visible_label_indices
+        from tools.core.map_viewer_gui import visible_label_indices
         # Orthographic fixture: nearby, overlapping, offscreen, and behind camera.
         positions = np.array([[0,0,0], [0,0,.5], [.8,.8,0], [2,0,0]])
         indices = visible_label_indices(positions, np.eye(4), 1000, 800)

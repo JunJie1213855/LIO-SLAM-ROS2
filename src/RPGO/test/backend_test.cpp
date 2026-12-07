@@ -1,4 +1,5 @@
 #include "rpgo/core/Backend.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -185,6 +186,7 @@ int main() {
     // A 1ns boundary test uses an epoch far from zero and single-frame submaps.
     settings.loop_min_time_separation_s = 30;
     settings.submap.max_frames = 1;
+    settings.candidate_radius_m = 0.6;
     rpgo::Backend boundary(settings);
     rpgo::Keyframe f;
     f.cloud = cloud;
@@ -204,9 +206,24 @@ int main() {
     boundary.wait();
     check(!boundary.snapshot().loops.empty(),
           "30s+1ns failed candidate eligibility");
+    ++f.id;
+    f.stamp_ns += 1000000000LL;
+    f.odom_from_body.translation().x() = 0.9;
+    const auto corrected = boundary.snapshot();
+    const auto &history = corrected.frames.front();
+    const Eigen::Vector3d query_in_map = corrected.map_from_odom * f.odom_from_body.translation();
+    check((history.odom_pose.translation() - f.odom_from_body.translation()).norm() >
+              settings.candidate_radius_m &&
+              (history.map_pose.translation() - query_in_map).norm() < settings.candidate_radius_m,
+          "Map-radius fixture must be inside the corrected radius only");
+    check(boundary.ingest(f).accepted, "Corrected-radius query rejected");
+    boundary.wait();
+    const auto loops = boundary.snapshot().loops;
+    check(std::find(loops.begin(), loops.end(), std::pair<std::size_t, std::size_t>{0, 3}) != loops.end(),
+          "Online loop inside only the corrected radius did not reach graph commit");
     std::cout
         << "PASS standalone backend: external IDs, asynchronous callbacks, "
-           "PGO, input validation, full map, 1ns time boundary\n";
+           "PGO, input validation, full map, 1ns time boundary, optimized radius\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "FAIL: " << e.what() << '\n';
