@@ -424,7 +424,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
 | `descriptor` | 检索描述子，`sc` 或 `solid` |
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
-| `coarse_registration_method` | `none`、`teaserpp` 或 `kiss_matcher`，在直接配准失败后选择粗配准方法 |
+| `coarse_registration_method` | `none` 直接配准，`teaserpp` 先粗配准后精配准，`kiss_matcher` 为直接配准失败后的粗配准方法 |
 | `enable_teaserpp` | 旧配置兼容项。粗配准方法留空时，`true` 选择 TEASER++ |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
@@ -501,7 +501,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 | `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 优化地图系候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
 | `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
 | `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
-| `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | CPU GICP 2 线程、TEASER++ 补救、反向历史窗口；0.5 m 预采样、3 m 对应距离，双覆盖率 >80% |
+| `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | TEASER++ → CPU GICP（2 线程）、反向历史窗口、0.5 m 预采样、3 m 对应距离和双覆盖率 >80% |
 
 **不能只按文件名选择四份 outdoor。** `adapter/outdoor.yaml` 使用 UrbanNav 外参，
 `descriptor/outdoor.yaml` 的上下视场也不对应当前 NCLT 发布器的输出坐标。
@@ -532,9 +532,13 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
   这套新描述子几何与公共配准门槛尚未完成全序列精度验证，须结合 accepted/PCM 日志和地图重合检查。
 
 
-### 可选粗配准初值补救
+### 回环粗配准和精配准
 
-先尝试描述子偏航及连续里程计初值的直接配准。失败后，通过 `CoarseRegistration` 接口调用配置所选的方法，再以其旋转和平移初始化精配准。两种方法都须通过现有 GICP 双覆盖率、MSE、修正幅度和几何退化验收，才能交给 PCM / PGO。
+- `teaserpp` 先用 FPFH + TEASER++ 估计完整刚体变换。粗解通过后以该变换为初值执行一次 GICP 精配准，粗解被拒绝时结束该候选。
+- `none` 用描述子偏航和连续里程计提供初值，直接进入精配准。
+- `kiss_matcher` 在直接配准失败后执行 KISS-Matcher 粗配准。粗解通过后再精配准。
+
+在线和离线使用同一流程。精配准结果通过双覆盖率、MSE、修正幅度和几何退化验收后交给 PCM / PGO。
 
 KISS-Matcher 位于 [工作区 thirdparty](../../thirdparty/README.md)，依赖 Eigen3、TBB、OpenMP、ROBIN（含 PMC）、FLANN 和 LZ4。启用构建：
 

@@ -362,7 +362,7 @@ Table 4、Table 8–9 和 Section 7.3。
 本机旧同步发布器的 IMU 使用了不同的轴变换，不能混用它的 IMU 与这里的配置。
 
 以下三个终端都从本工作区根目录加载 `install/setup.bash`，只启动一套数据发布器。
-首次使用 TEASER++ 补救分支时先构建依赖和 RPGO：
+首次使用 TEASER++ 粗配准时先构建依赖和 RPGO。
 
 ```bash
 git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
@@ -405,9 +405,7 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
 ```
 
-NCLT 配准配置开启 `enable_teaserpp: true`，直接配准失败后尝试 TEASER++；同时启用反向历史窗口，
-查询软预算 4000 ms。需要减少开销时，在后端命令末尾追加 `enable_teaserpp:=false`。
-参数及日志含义见 [RPGO 的 TEASER++ 说明](../src/RPGO/README.md#可选-teaser-初值补救)。
+NCLT 配准配置开启 `enable_teaserpp: true`，先执行 TEASER++ 粗配准，粗解通过后执行一次 GICP 精配准。反向历史窗口已启用，查询软预算为 4000 ms。可追加 `coarse_registration_method:=none` 使用直接 GICP。 [RPGO 配准说明](../src/RPGO/README.md#回环粗配准和精配准)
 默认不启动在线 RViz；保存地图后使用 [Open3D 全量查看](6.visualization.md)。
 只对比 SC 时追加 `descriptor:=sc`，继续加载 NCLT 描述子文件，以保留两种导出描述子的正确几何。
 

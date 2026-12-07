@@ -1,4 +1,5 @@
 """Offline Session correction: preserve inputs and reject incompatible caches."""
+import csv
 import hashlib
 import os
 from pathlib import Path
@@ -97,6 +98,31 @@ class SessionRecheckTest(unittest.TestCase):
         edges = [line.split()[1:6] for line in (output / 'singlesession_posegraph.g2o').read_text().splitlines()
                  if line.startswith('EDGE_SE3:QUAT')]
         self.assertEqual(edges, [['0', '1', '1', '0', '0'], ['1', '2', '1', '0', '0']])
+
+    def test_teaserpp_rejection_reports_only_the_coarse_stage(self):
+        capabilities = subprocess.check_output([str(BINARY), '--capabilities'], text=True, timeout=10)
+        if not yaml.safe_load(capabilities)['teaserpp']:
+            self.skipTest('Build with TEASER++ first')
+
+        profiles = {
+            'backend/nclt.yaml': {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 10.},
+            'registration/nclt.yaml': {'registration_submap_max_keyframes': 1,
+                                       'registration_min_points': 100},
+        }
+        for filename, params in profiles.items():
+            (self.config / filename).write_text(
+                yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
+
+        output = self.root / 'teaser_only'
+        result = self.run_tool(output, '--coarse-registration-method', 'teaserpp', query=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Query 2 <- 0 few_points graph=not_selected', result.stdout)
+        with (output / 'candidates.csv').open() as report:
+            row, = csv.DictReader(report)
+        self.assertEqual(row['coarse_stage'], 'few_points')
+        self.assertEqual(row['fine_stage'], '')
+        self.assertEqual(row['source_overlap'], '')
+        self.assertEqual(row['current_overlap'], '')
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
         solid = self.session / 'SOLiDs'

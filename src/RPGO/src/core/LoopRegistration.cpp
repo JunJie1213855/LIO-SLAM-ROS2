@@ -1,6 +1,7 @@
 #include "rpgo/core/LoopRegistration.hpp"
 #include "rpgo/core/CoarseRegistration.hpp"
 #include <cmath>
+#include <utility>
 namespace rpgo {
 RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &source,
                                          const RegistrationCloud::ConstPtr &target,
@@ -8,6 +9,27 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
                                          const RegistrationSettings &s, const Eigen::Matrix4d &odom,
                                          double yaw, bool solid, const Eigen::Isometry3d &ext,
                                          const LoopRegistrationCallbacks &callbacks) {
+  const auto method = coarseRegistrationMethod(s);
+  const auto align_coarse = [&] {
+    auto coarse = makeCoarseRegistration(s)->align(source, target, s);
+    if (callbacks.coarse)
+      callbacks.coarse(method, coarse);
+    return coarse;
+  };
+  const auto refine_coarse = [&](RegistrationResult coarse) {
+    const auto seed = coarse.transform;
+    auto result = refineRegister(source, target, current, s, std::move(coarse));
+    if (callbacks.fine)
+      callbacks.fine(method, seed, result);
+    return result;
+  };
+  if (method == "teaserpp") {
+    auto coarse = align_coarse();
+    if (coarse.accepted)
+      return refine_coarse(std::move(coarse));
+    return coarse;
+  }
+
   const Eigen::Isometry3d local(ext.inverse() * Eigen::Isometry3d(odom) * ext);
   const auto with_yaw = [&](double angle) {
     auto guess = local;
@@ -35,19 +57,10 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
   }
   if (callbacks.fine)
     callbacks.fine(initial, initial_pose, result);
-  if (!result.accepted && result.reason != "few_gicp_points") {
-    if (const auto registrar = makeCoarseRegistration(s)) {
-      const auto method = coarseRegistrationMethod(s);
-      auto coarse = registrar->align(source, target, s);
-      if (callbacks.coarse)
-        callbacks.coarse(method, coarse);
-      if (coarse.accepted) {
-        const auto seed = coarse.transform;
-        result = refineRegister(source, target, current, s, std::move(coarse));
-        if (callbacks.fine)
-          callbacks.fine(method, seed, result);
-      }
-    }
+  if (method == "kiss_matcher" && !result.accepted && result.reason != "few_gicp_points") {
+    auto coarse = align_coarse();
+    if (coarse.accepted)
+      return refine_coarse(std::move(coarse));
   }
   return result;
 }

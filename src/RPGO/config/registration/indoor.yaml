@@ -1,7 +1,7 @@
 # RPGO indoor 前端配准；源子图与当前扫描的覆盖率须同时通过。
 loop_backend_node:
   ros__parameters:
-    enable_teaserpp: false  # Optional FPFH/TEASER++ fallback
+    enable_teaserpp: false  # Run FPFH/TEASER++ before refinement when enabled
     registration_target_window: past
     # 配准
     registration_algorithm: vgicp

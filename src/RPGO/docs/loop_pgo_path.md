@@ -241,7 +241,7 @@ $$
 
 ## 8. GICP 初始位姿
 
-记原始 LIO 相对位姿为 \(T_{HC}^{\mathrm{LIO}}=(T_{WH})^{-1}T_{WC}\)，其中 \(H\) 是历史锚帧，\(C\) 是当前锚帧。Scan Context 给出 \(\psi_{\mathrm{SC}}\)，从 LIO 相对旋转提取 \(\psi_{\mathrm{LIO}}\)，用以下初值对齐两个子图：
+直接 GICP 路径使用描述子偏航和里程计初值。记原始 LIO 相对位姿为 \(T_{HC}^{\mathrm{LIO}}=(T_{WH})^{-1}T_{WC}\)，其中 \(H\) 是历史锚帧，\(C\) 是当前锚帧。Scan Context 给出 \(\psi_{\mathrm{SC}}\)，从 LIO 相对旋转提取 \(\psi_{\mathrm{LIO}}\)，用以下初值对齐两个子图：
 
 \[
 R_0=R_z(\psi_{\mathrm{SC}}-\psi_{\mathrm{LIO}})R_{HC}^{\mathrm{LIO}},
@@ -250,8 +250,8 @@ R_0=R_z(\psi_{\mathrm{SC}}-\psi_{\mathrm{LIO}})R_{HC}^{\mathrm{LIO}},
 
 若该初值未通过 GICP 验收且不同于原始 LIO 初值，后端可用 \(T_{HC}^{\mathrm{LIO}}\) 再验证同一对点云。若子图或当前帧点数不足以进入 GICP，则直接拒绝。两次尝试使用同一套质量门限。
 
-开启 `enable_teaserpp` 后，上述直接尝试全部失败才计算 FPFH＋TEASER++ 粗解，再用原 GICP 门限验收；默认关闭。
-NCLT 同时启用反向历史窗口，所有点仍以候选历史帧为锚点。配置及日志见 [RPGO README](../README.md#可选-teaser-初值补救)。
+选用 TEASER++ 时，先计算 FPFH + TEASER++ 粗解。粗配准通过后以该变换为唯一初值执行 GICP，继续使用同一套精配准质量门限。
+NCLT 同时启用反向历史窗口，所有点仍以候选历史帧为锚点。配置及日志见 [RPGO README](../README.md#回环粗配准和精配准)。
 
 ## 9. GICP 精配准的理论
 

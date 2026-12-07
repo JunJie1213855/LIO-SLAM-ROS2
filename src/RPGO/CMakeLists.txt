@@ -7,7 +7,7 @@ find_package(PCL REQUIRED COMPONENTS common io filters kdtree registration featu
 find_package(GTSAM REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenMP REQUIRED)
-option(RPGO_WITH_TEASERPP "Build optional FPFH/TEASER++ loop fallback" OFF)
+option(RPGO_WITH_TEASERPP "Build optional FPFH/TEASER++ loop coarse registration" OFF)
 if(RPGO_WITH_TEASERPP)
   find_package(teaserpp REQUIRED CONFIG HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../install/teaserpp")
 endif()

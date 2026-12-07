@@ -6,6 +6,7 @@
 #include <random>
 #include <stdexcept>
 #include <atomic>
+#include <vector>
 
 using namespace rpgo;
 void check(bool ok, const char *message) {
@@ -115,12 +116,34 @@ int main() {
     pcl::transformPointCloud(*target,*source,truth.inverse().matrix().cast<float>().eval());
     Eigen::Matrix4d drifting=truth.matrix();drifting(0,3)+=12;
     check(!registerSubmaps(source,target,source,s,drifting).accepted,"Large-drift fixture unexpectedly passed direct GICP");
-    const auto coarse=teaserRegister(source,target,s);
-    check(coarse.accepted,"TEASER++ known rigid transform failed");
-    const auto fine=refineRegister(source,target,source,s,coarse);
+    check(registerSubmaps(source, target, source, s, truth.matrix()).accepted,
+          "Known good initial pose did not pass direct GICP");
+    std::vector<std::string> stages;
+    LoopRegistrationCallbacks stages_log;
+    stages_log.coarse = [&](std::string_view method, const RegistrationResult &) {
+      stages.emplace_back(std::string(method) + " coarse");
+    };
+    stages_log.fine = [&](std::string_view initial, const Eigen::Matrix4d &,
+                          const RegistrationResult &) {
+      stages.emplace_back(std::string(initial) + " fine");
+    };
+    const auto fine = registerLoopCandidate(source, target, source, s, truth.matrix(), .35,
+                                            false, Eigen::Isometry3d::Identity(), stages_log);
     check(fine.accepted && (fine.transform-truth.matrix()).norm()<.05,
           "TEASER++ -> GICP failed transform recovery");
-    // Exercise the actual async backend fallback and graph commit path.
+    check(stages == std::vector<std::string>{"teaserpp coarse", "teaserpp fine"},
+          "TEASER++ mode must start with coarse registration and refine exactly once");
+    auto strict = s;
+    strict.coarse_registration_method = "teaserpp";
+    strict.enable_teaserpp = false;
+    strict.min_baseline = 10000;
+    stages.clear();
+    const auto coarse_failure = registerLoopCandidate(source, target, source, strict, truth.matrix(),
+        .35, false, Eigen::Isometry3d::Identity(), stages_log);
+    check(!coarse_failure.accepted && coarse_failure.reason == "degenerate_pairs" &&
+              stages == std::vector<std::string>{"teaserpp coarse"} && coarse_failure.fine_ms == 0,
+          "Rejected TEASER++ coarse result must skip GICP and retain the rejection reason");
+    // Exercise the actual async backend and graph commit path.
     Settings settings;settings.registration=s;settings.submap.max_frames=1;
     settings.graph_solver="isam2";settings.candidate_radius_m=25;
     settings.loop_min_time_separation_s=0;settings.loop_min_interval=0;
@@ -140,7 +163,7 @@ int main() {
     keyframe.id=2;keyframe.stamp_ns+=1000000000;keyframe.cloud=source;keyframe.odom_from_body=Eigen::Isometry3d(drifting);
     check(backend.ingest(keyframe).accepted,"Query frame rejected");backend.wait();
     check(logged_coarse && logged_initial && !backend.snapshot().loops.empty(),
-          "Enabled fallback did not reach graph commit");
+          "TEASER++ -> GICP did not reach graph commit");
     settings.target_window="auto";settings.submap.max_frames=2;
     settings.sc_distance_threshold=.3;
     settings.loop_translation_sigma=.01;
@@ -172,10 +195,10 @@ int main() {
     keyframe.odom_from_body=opposite;keyframe.odom_from_body.translation().x()=12;
     check(reverse.ingest(keyframe).accepted,"Reverse query rejected");reverse.wait();
     const auto reverse_state=reverse.snapshot();
-    check(forward_anchor && !reverse_state.loops.empty(),"Reverse fallback did not select forward history");
+    check(forward_anchor && !reverse_state.loops.empty(),"Reverse loop did not select forward history");
     check(reverse_state.frames.back().map_pose.translation().norm()<.2,
           "Forward history changed the loop measurement anchor");
-    std::cout<<"PASS TEASER++ coarse, strict GICP quality, async fallback and graph commit\n";
+    std::cout<<"PASS TEASER++ first, strict GICP quality and async graph commit\n";
     return 0;
   }catch(const std::exception &e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

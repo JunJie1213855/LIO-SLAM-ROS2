@@ -1,7 +1,7 @@
-# NCLT long-session profile: direct GICP, then optional global FPFH/TEASER++ fallback.
+# NCLT long-session profile: FPFH/TEASER++ coarse alignment followed by GICP.
 loop_backend_node:
   ros__parameters:
-    enable_teaserpp: true  # Optional FPFH/TEASER++ fallback
+    enable_teaserpp: true  # Run FPFH/TEASER++ before GICP
     registration_target_window: auto  # Forward history window for opposite headings
     # 配准方法设置
     registration_algorithm: gicp
@@ -35,7 +35,7 @@ loop_backend_node:
     registration_voxel_size_m: 0.5
     registration_top_k: 3
 
-    # FPFH/TEASER++ 粗配准参数 Coarse fallback; no raw-odometry spatial gate on FPFH correspondences.
+    # FPFH/TEASER++ 粗配准参数，FPFH 对应点不受原始里程计的空间距离限制。
     fpfh_normal_radius_m: 1.0
     fpfh_feature_radius_m: 2.5
     fpfh_matching_mode: mutual_ratio

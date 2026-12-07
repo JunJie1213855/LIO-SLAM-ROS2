@@ -760,9 +760,10 @@ int main(int argc, char **argv) {
           if (a.selected)
             last_loop = q;
         }
-        std::cout << "Query " << q << " <- " << m.h << " " << a.result.reason
-                  << " overlap=" << a.result.overlap << " current=" << a.result.current_overlap
-                  << " graph=" << (a.selected ? "selected" : "not_selected") << std::endl;
+        std::cout << "Query " << q << " <- " << m.h << " " << a.result.reason;
+        if (!a.initial.empty())
+          std::cout << " overlap=" << a.result.overlap << " current=" << a.result.current_overlap;
+        std::cout << " graph=" << (a.selected ? "selected" : "not_selected") << std::endl;
         attempts.push_back(a);
         log.flush();
         if (a.selected || elapsed(started) > s.registration_budget_ms)
@@ -797,7 +798,10 @@ int main(int argc, char **argv) {
                            a.result.reason == "high_inlier_mse" ||
                            a.result.reason == "degenerate_geometry";
       csv << a.h << ',' << a.q << ',' << a.distance << ',' << a.initial << ',' << a.coarse_reason
-          << ',' << a.result.reason << ',';
+          << ',';
+      if (!a.initial.empty())
+        csv << a.result.reason;
+      csv << ',';
       if (quality)
         csv << a.result.overlap << ',' << a.result.current_overlap << ',' << a.result.mse;
       else
