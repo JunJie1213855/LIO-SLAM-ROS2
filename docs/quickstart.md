@@ -163,7 +163,7 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
 算法参数按 `method` 查阅 [LT-SLAM](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters)
 或 [SOLiD](../src/Descriptor/SOLID/README.md#parameters)。
 
-三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。默认打开 RViz，在任一命令末尾加 `rviz:=false` 即可在无桌面环境运行。每次计算使用新的输出目录。
+三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。对齐完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。地图更新与 BA 默认打开 RViz，追加 `rviz:=false` 可关闭。每次计算使用新的输出目录。
 
 如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `session-1/Scans` 和 `session-2/Scans` 的目录。
 
@@ -190,7 +190,7 @@ ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 
 将 `method` 改为 `solid` 即使用 SOLiD 多会话算法。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受同一父目录的一对会话，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
 
-输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。RViz 显示参考与查询会话的点云及轨迹，可检查墙面、柱子和地面在重叠区是否重合。
+输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。Iridescence 分色显示参考与查询会话的点云及轨迹，可检查墙面、柱子和地面在重叠区是否重合。
 
 ### 用 Removert 更新地图，再运行 BA
 

@@ -4,7 +4,6 @@
 #include <Eigen/Core>
 
 #include <memory>
-#include <fstream>
 
 // Common
 #include "common/data_type.h"
@@ -19,9 +18,6 @@
 namespace se3_lio::pipeline {
 
 struct SE3_LIO_Config {
-    bool diagnostics_enabled = false;
-    std::string diagnostics_csv_path = "/tmp/se3_filter.csv";
-    std::string sampling_csv_path;  // empty: derive <diagnostics-stem>_sampling.csv
     double acc_noise = 0.1;
     double gyr_noise = 0.1;
     double bg_noise = 0.0001;
@@ -66,13 +62,8 @@ public:
     }
 
 private:
-    void writeFilterDiagnostics(const State &prediction);
-    void writeSamplingDiagnostics();
-    std::shared_ptr<lio_debug::Recorder> filter_diagnostics_;
-    std::shared_ptr<std::ofstream> sampling_diagnostics_;
     SE3_LIO_Config config_;
     AdaptiveVoxelizer voxelizer_;
-    SamplingStats sampling_stats_;
 
     MeasurementPtr meas_;
     State state_;

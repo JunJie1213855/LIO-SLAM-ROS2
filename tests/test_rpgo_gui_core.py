@@ -2,13 +2,15 @@
 from pathlib import Path
 import copy
 import json
+import shutil
 import subprocess
 import unittest
 import numpy as np
 import yaml
 from tests import test_session_recheck as fixture_module
 BINARY = fixture_module.BINARY
-from tools.rpgo_gui_core import inspect_session, projected_indices, apply_selection, load_profiles, prepare_job
+from tools.rpgo_gui_core import (apply_selection, find_previous_result, inspect_session, load_profiles,
+                                 lock_result, prepare_job, projected_indices, publish_result)
 
 
 class ProjectedSelectionTest(unittest.TestCase):
@@ -59,6 +61,7 @@ class GUIJobTest(unittest.TestCase):
         session = inspect_session(run/'result')
         self.assertIsNone(session.map_path)
         self.assertEqual(len(session.poses), 3)
+        self.assertEqual(find_previous_result(self.info.path, run.parent), run/'result')
 
     def test_empty_selection_and_source_output_are_rejected(self):
         with self.assertRaisesRegex(ValueError,'Select at least'):
@@ -66,6 +69,58 @@ class GUIJobTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'outside'):
             prepare_job(self.info, [0],self.profiles,self.fixture.session/'jobs',BINARY)
         self.assertFalse((self.fixture.session/'jobs').exists())
+
+    def test_next_round_uses_previous_graph_after_replacing_query_selection(self):
+        previous = self.fixture.root/'previous'/'result'
+        shutil.copytree(self.info.path, previous)
+        (previous/'summary.yaml').write_text('new_final_selected_loops: 1\n')
+        graph = previous/'singlesession_posegraph.g2o'
+        information = ' '.join('1' if r == c else '0' for r in range(6) for c in range(r, 6))
+        with graph.open('a') as stream:
+            stream.write(f'EDGE_SE3:QUAT 0 2 2 0 0 0 0 0 1 {information}\n')
+        (previous/'optimized_map.pcd').write_bytes(b'old exported map')
+        scan = previous/'Scans/000000.pcd'
+        scan_inode = scan.stat().st_ino
+
+        run, command = prepare_job(self.info, [1], self.profiles, self.fixture.root/'jobs',
+                                   BINARY, False, previous_result=previous)
+        self.assertEqual((run/'query_ids.txt').read_text(), '1\n')
+        self.assertEqual(command[command.index('--session') + 1], str(previous))
+        job = json.loads((run/'job.json').read_text())
+        self.assertEqual(job['session'], str(previous))
+        self.assertEqual(job['result'], str(previous))
+        self.assertIn('--incremental-output', command)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        staged = Path(command[command.index('--output') + 1])
+        self.assertFalse((staged/'Scans').exists())
+        self.assertEqual((previous/'optimized_map.pcd').read_bytes(), b'old exported map')
+        with lock_result(previous):
+            with self.assertRaisesRegex(ValueError, 'Another correction'):
+                with lock_result(previous):
+                    self.fail('Competing writer acquired the result lock')
+            publish_result(staged, previous)
+        shutil.rmtree(staged)
+        report = yaml.safe_load((previous/'summary.yaml').read_text())
+        self.assertEqual(report['existing_loop_measurements'], 1)
+        self.assertEqual(report['original_loops_retained_final'], 1)
+        self.assertIn('EDGE_SE3:QUAT 0 2 ', graph.read_text())
+        self.assertNotIn('EDGE_SE3:QUAT 0 2 ', (self.info.path/graph.name).read_text())
+        self.assertFalse((run/'result').exists())
+        self.assertEqual(scan.stat().st_ino, scan_inode)
+        self.assertIsNone(inspect_session(previous).map_path)
+
+        staged.mkdir()
+        (staged/'recheck.incomplete').touch()
+        with self.assertRaisesRegex(ValueError, 'Backend did not finalize'):
+            publish_result(staged, previous)
+        self.assertEqual(scan.stat().st_ino, scan_inode)
+        self.assertIn('EDGE_SE3:QUAT 0 2 ', graph.read_text())
+
+        (previous/'recheck.incomplete').touch()
+        with self.assertRaisesRegex(ValueError, 'Previous correction result is not finalized'):
+            prepare_job(self.info, [1], self.profiles, self.fixture.root/'jobs', BINARY,
+                        previous_result=previous)
 
     def test_empty_native_id_file_never_falls_back_to_all_queries(self):
         ids=self.fixture.root/'empty_ids.txt';ids.write_text('')

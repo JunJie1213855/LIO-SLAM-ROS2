@@ -13,8 +13,6 @@
 #include "core/lie.h"
 #include "core/map_management.h"
 
-namespace lio_debug { class Recorder; }
-
 namespace se3_lio {
 
 class StateUpdate {
@@ -24,7 +22,6 @@ public:
     ~StateUpdate(){};
 
     void setManageMapConfig(ManageMapConfig _config);
-    void setFilterDiagnostics(std::shared_ptr<lio_debug::Recorder> recorder);
 
     /**
      * @brief Set the State
@@ -70,12 +67,9 @@ public:
      */
     State updateState_v2();
 
-    bool isValid();
-
     // --------------------------------------------------------------- //
 
 private:
-    std::shared_ptr<lio_debug::Recorder> filter_diagnostics_;
     ManageMapConfig map_config_;
 
     void appendGPSResidual(const State &state);
@@ -93,7 +87,6 @@ private:
     int valid_iter_ = 0;
     int number_of_iterations_ = 0;
 
-    int num_inliers_ = 0;
 
     int max_iter_ = 4;
 

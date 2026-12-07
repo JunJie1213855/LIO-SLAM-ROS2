@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Display saved Sessions and aligned maps in Iridescence."""
+import argparse
+from dataclasses import dataclass
+from itertools import cycle
+from math import isfinite, radians, tan
+from pathlib import Path
+from queue import Empty, Queue
+from threading import Event, Thread
+
+import numpy as np
+import yaml
+
+
+@dataclass
+class Track:
+    name: str
+    scans: list[Path]
+    poses: np.ndarray
+    color: tuple[float, float, float, float]
+
+
+def load_tracks(session, alignment):
+    if session is not None:
+        root = session
+        reference = session.name
+        entries = {reference: {'session_dir': session, 'poses': 'optimized_poses.txt', 'aligned': True}}
+    else:
+        root = alignment.parent
+        metadata = yaml.safe_load(alignment.read_text())
+        reference = metadata['reference_session']
+        entries = metadata['sessions']
+    colors = cycle([(1., .52, .12, 1.), (.35, .88, .44, 1.), (.82, .53, 1., 1.)])
+    tracks = []
+    for name, entry in entries.items():
+        if not entry['aligned']:
+            print(f'Skipping unaligned session {name}', flush=True)
+            continue
+        pose_path = root / entry['poses']
+        poses = np.loadtxt(pose_path, ndmin=2)
+        if poses.size == 0 or poses.shape[1] != 12 or not np.isfinite(poses).all():
+            raise ValueError(f'Invalid KITTI poses: {pose_path}')
+        scan_dir = (root / entry['session_dir']) / 'Scans'
+        scans = sorted(scan_dir.glob('*.pcd'), key=lambda path: int(path.stem))
+        if [int(path.stem) for path in scans] != list(range(len(poses))):
+            raise ValueError(f'{name}: expected one numbered PCD per pose, starting at zero')
+        color = (.1, .84, 1., 1.) if name == reference else next(colors)
+        tracks.append(Track(str(name), scans, poses.reshape(-1, 3, 4), color))
+    if not tracks:
+        raise ValueError('No aligned sessions to display')
+    return tracks
+
+
+def build_clouds(tracks, voxel, stride, messages, stopped):
+    try:
+        import open3d as o3d
+        for track in tracks:
+            merged = o3d.geometry.PointCloud()
+            batch = o3d.geometry.PointCloud()
+            indices = range(0, len(track.scans), stride)
+            for processed, i in enumerate(indices, 1):
+                if stopped.is_set():
+                    return
+                path = track.scans[i]
+                cloud = o3d.io.read_point_cloud(str(path), remove_nan_points=True, remove_infinite_points=True)
+                if cloud.is_empty():
+                    raise ValueError(f'Cannot read nonempty point cloud: {path}')
+                pose = np.eye(4)
+                pose[:3] = track.poses[i]
+                batch += cloud.voxel_down_sample(voxel).transform(pose)
+                if processed % 32 == 0:
+                    merged += batch.voxel_down_sample(voxel)
+                    batch.clear()
+                if processed == 1 or processed % 64 == 0:
+                    messages.put(('status', f'Loading {track.name}: {processed}/{len(indices)} scans'))
+            merged += batch.voxel_down_sample(voxel)
+            xyz = np.asarray(merged.voxel_down_sample(voxel).points, dtype=np.float32)
+            messages.put(('cloud', (track, xyz)))
+        messages.put(('status', 'Maps loaded'))
+    except Exception as exc:
+        messages.put(('error', exc))
+
+
+def screen_points(glk, buffer):
+    class ScreenPoints(glk.Drawable):
+        def __init__(self):
+            super().__init__()
+
+        def draw(self, shader):
+            # Set the integer uniforms explicitly for pyridescence builds that ignore enum settings.
+            shader.set_uniform('point_scale_mode', 0)
+            shader.set_uniform('point_shape_mode', 0)
+            buffer.draw(shader)
+
+    return ScreenPoints()
+
+
+def trajectory_segments(positions, view, size, fov, near, far):
+    width, height = size
+    camera = positions @ view[:3, :3].T + view[:3, 3]
+    depth = -camera[:, 2]
+    # Perspective FOV is vertical, so both axes share the focal length in pixels.
+    focal = height / (2 * tan(radians(fov) / 2))
+    screen = camera[:, :2] * (focal / np.maximum(depth, near))[:, None]
+    screen[:, 0] += width / 2
+    screen[:, 1] = height / 2 - screen[:, 1]
+    valid = (depth >= near) & (depth <= far)
+    inside = valid[:-1] & valid[1:]
+    left, right = screen[:-1], screen[1:]
+    inside &= ~(((left < 0) & (right < 0)) | ((left > size) & (right > size))).any(axis=1)
+    return np.clip(np.stack([left[inside], right[inside]], axis=1), -1e6, 1e6).astype(np.int32)
+
+
+def show_tracks(tracks, voxel, stride, point_size, alpha):
+    try:
+        from pyridescence import glk, guik, imgui
+    except ImportError as exc:
+        raise RuntimeError('Install Iridescence with python3 -m pip install pyridescence') from exc
+
+    viewer = guik.LightViewer.instance([1440, 900], title='SessionAlign | Iridescence')
+    viewer.set_clear_color([0., 0., 0., 1.])
+    viewer.set_draw_xy_grid(False)
+    viewer.disable_partial_rendering()
+    centers = np.concatenate([track.poses[:, :, 3] for track in tracks])
+    bounds = centers.min(axis=0), centers.max(axis=0)
+    center = (bounds[0] + bounds[1]) * .5
+    distance = max(10., float(np.linalg.norm(bounds[1] - bounds[0])) * 1.15)
+    fov, near, far = 60., .1, max(1000., distance * 10)
+    status = 'Loading maps...'
+    visible = {'cloud': True, 'trajectory': True}
+    clouds = {}
+    cloud_drawables = {}
+    paths = [(track.poses[:, :, 3],
+              imgui.IM_COL32(*(round(value * 255) for value in track.color))) for track in tracks]
+    outline = imgui.IM_COL32(0, 0, 0, 235)
+    messages, stopped = Queue(), Event()
+
+    def reset(top=False):
+        viewer.use_perspective_projection_control(fov, near, far)
+        if top:
+            viewer.use_topdown_camera_control(distance)
+        else:
+            viewer.use_orbit_camera_control(distance)
+        viewer.lookat(center)
+
+    def cloud_style(track):
+        return guik.FlatColor(*track.color[:3], alpha).set_point_scale(0.).set_point_size_offset(point_size)
+
+    def draw_trajectories():
+        if not visible['trajectory']:
+            return
+        view = viewer.get_camera_control().view_matrix()
+        size = viewer.window_size()
+        canvas = imgui.get_background_draw_list()
+        for points, color in paths:
+            for first, second in trajectory_segments(points, view, size, fov, near, far):
+                canvas.add_line(first, second, outline, 4.)
+                canvas.add_line(first, second, color, 2.)
+
+    def panel():
+        nonlocal point_size, alpha
+        draw_trajectories()
+        imgui.set_next_window_size([320, 0], imgui.Cond_FirstUseEver)
+        no_saved_settings = getattr(imgui, 'WindowFlags_NoSavedSettings', 1 << 8)
+        opened, _ = imgui.begin('Session maps', flags=no_saved_settings)
+        if opened:
+            imgui.text(status)
+            for track in tracks:
+                imgui.text_colored(np.asarray(track.color, dtype=np.float32),
+                                   f'{track.name}: {clouds.get(track.name, 0):,} points')
+            size_changed, point_size = imgui.slider_float('Point size (px)', point_size, 1., 8., '%.1f')
+            alpha_changed, alpha = imgui.slider_float('Point alpha', alpha, 0., 1., '%.2f')
+            if size_changed or alpha_changed:
+                for key, (track, drawable) in cloud_drawables.items():
+                    viewer.update_drawable(key, drawable, cloud_style(track))
+            _, visible['cloud'] = imgui.checkbox('Point clouds', visible['cloud'])
+            _, visible['trajectory'] = imgui.checkbox('Optimized trajectories', visible['trajectory'])
+            if imgui.button('Top'):
+                reset(top=True)
+            imgui.same_line()
+            if imgui.button('Reset'):
+                reset()
+        imgui.end()
+
+    reset()
+    viewer.register_ui_callback('session_maps', panel)
+    viewer.register_drawable_filter('cloud_visibility', lambda _: visible['cloud'] and alpha > 0)
+    worker = Thread(target=build_clouds, args=(tracks, voxel, stride, messages, stopped), daemon=True)
+    worker.start()
+    try:
+        while viewer.spin_once():
+            try:
+                kind, payload = messages.get_nowait()
+            except Empty:
+                continue
+            if kind == 'error':
+                raise RuntimeError(f'Map preview failed: {payload}') from payload
+            if kind == 'status':
+                status = payload
+            else:
+                track, xyz = payload
+                key = 'cloud/' + track.name
+                drawable = screen_points(glk, glk.PointCloudBuffer(xyz))
+                cloud_drawables[key] = track, drawable
+                viewer.update_drawable(key, drawable, cloud_style(track))
+                clouds[track.name] = len(xyz)
+                print(f'{track.name}: displaying {len(xyz):,} points', flush=True)
+    finally:
+        stopped.set()
+        viewer.register_ui_callback('session_maps', None)
+        viewer.clear_drawable_filters()
+        viewer.clear_drawables()
+        cloud_drawables.clear()
+        viewer.close()
+        worker.join()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument('--session', type=Path)
+    inputs.add_argument('--alignment', type=Path)
+    parser.add_argument('--voxel-size', type=float, default=.2)
+    parser.add_argument('--scan-stride', type=int, default=1)
+    parser.add_argument('--point-size', type=float, default=1.)
+    parser.add_argument('--alpha', type=float, default=.45)
+    args = parser.parse_args()
+    if not isfinite(args.voxel_size) or args.voxel_size <= 0 or args.scan_stride < 1:
+        parser.error('voxel size must be finite and positive and scan stride must be at least 1')
+    if not 1 <= args.point_size <= 8 or not 0 <= args.alpha <= 1:
+        parser.error('point size must be in [1, 8] pixels and alpha must be in [0, 1]')
+    try:
+        tracks = load_tracks(args.session, args.alignment)
+        show_tracks(tracks, args.voxel_size, args.scan_stride, args.point_size, args.alpha)
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, yaml.YAMLError) as exc:
+        parser.exit(1, f'Cannot view Session: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()

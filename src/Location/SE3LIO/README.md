@@ -282,12 +282,12 @@ This project is released under **GPL-2.0**, inherited from the bundled
 [HKU-MARS VoxelMap](https://github.com/hku-mars/VoxelMap) component. See [LICENSE](LICENSE).
 
 
-### Filter diagnostics on narrowwide
+### Adaptive voxelization on narrowwide
 
 The optional `adaptive_voxelization` block controls scan downsampling before
 point covariance calculation and scan-to-map matching. The current
-[narrowwide.yaml](ros/ros2/config/narrowwide.yaml) enables it with an initial
-0.25 m leaf size, a 0.02–0.3 m range and a per-voxel map capacity of 1000 points.
+[narrowwide.yaml](ros/ros2/config/narrowwide.yaml) uses fixed 0.25 m sampling.
+Setting `adaptive_voxelization.enable: true` enables the configured 0.02–0.3 m range.
 Replay the narrowwide bag using `/velodyne_points` and `/vectornav/IMU`.
 
 ```bash
@@ -306,13 +306,6 @@ SE(3)-LIO's nearest-to-cell-center representative and the same sampled cloud for
 estimation and map insertion. It does not add GenZ's hybrid residuals, centroid
 sampling, or finer map-insertion cloud. The ESKF noise settings are unchanged.
 
-With diagnostics enabled, a second CSV is derived from the filter CSV name:
-`/tmp/se3_adaptive_controlled_filter_sampling.csv` for this config. It records sensor stamp,
-raw/probe/sampled counts, the actual leaf size, median/smoothed range, target,
-count error and update status. Set `diagnostics.csv_path` and
-`diagnostics.sampling_csv_path` to distinct paths for each run. Parallel planes
-can leave some directions weakly constrained even when observation counts rise.
-
 Earlier Handheld-A-02 trials on 2026-12-01 used separate fixed, controlled adaptive
 and combined settings. Each 145-second replay retained 1436 diagnostic
 rows in each run. In 128–137 s, valid observation counts had median 22 for
@@ -326,29 +319,12 @@ overlapping rows. The first trial with a 1.0 m maximum adaptive leaf size
 increased late observation counts but caused severe earlier drift; do not
 infer tracking quality from the point-count target alone.
 
-In the current narrowwide configuration, `diagnostics.enabled` writes filter
-rows to `/tmp/se3_adaptive_controlled_filter.csv`. Startup prints the resolved
-filename, each update flushes a row and a new node starts a new file at that path.
-
-The recorder captures the first valid LiDAR observation model, computes prior
-NIS with the six-dimensional right-local pose covariance, and re-evaluates the
-frozen planes at the corrected pose. Translation corrections are world-frame
-position differences, rotation corrections are relative rotation vectors, and
-local translation covariance is rotated into world axes before exporting its
-standard deviation. The ordinary ROS 2 path is LiDAR-only; the optional GPS
-update path monitors LiDAR residuals at its combined corrected state.
-
-Use the shared plotting script in the parent workspace:
+Use ROS 2 topics to inspect the odometry pose with covariance and the sampled scan size during playback.
 
 ```bash
-DIAGNOSTIC_PLOT="/path/to/plot_diagnostics.py"
-FILTER_CSV="/path/to/filter.csv"
-PLOT_FILE="/path/to/filter.png"
-python3 "$DIAGNOSTIC_PLOT" "$FILTER_CSV" --out "$PLOT_FILE"
+ros2 topic echo /local/odometry --field pose
+ros2 topic echo /local/cloud_registered_body --field width
 ```
-
-These metrics require a fresh estimator replay; they cannot be recovered from
-an existing odometry-only recording.
 
 <a id="parameters"></a>
 ## ROS 2 执行参数说明

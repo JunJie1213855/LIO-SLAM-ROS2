@@ -1,5 +1,5 @@
 """Interpret final candidate decisions without confusing registration and PCM."""
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 import re
 import unicodedata
@@ -23,6 +23,21 @@ REASONS = {
     'degenerate_coarse_inliers': ('粗配准内点退化', 'Degenerate coarse inliers'),
 }
 DECISION = re.compile(r'^Query (\d+) <- (\d+) (\S+).*\bgraph=(selected|not_selected)\b')
+QUERY_STATUS = re.compile(r'^QueryStatus query=(\d+) reason=(\w+)$')
+QUERY_REASONS = {
+    'cooldown': ('回环冷却间隔内', 'Within loop cooldown'),
+    'empty_query_descriptor': ('查询帧描述子为空', 'Empty query descriptor'),
+    'no_history': ('无满足时间间隔的历史帧', 'No history satisfies the time gap'),
+    'outside_odom_radius': ('原始里程计检索半径内无候选', 'No history within the raw odometry radius'),
+    'outside_optimized_radius': ('优化轨迹检索半径内无候选', 'No history within the optimized pose radius'),
+    'existing_loops_only': ('范围内候选均已有回环约束', 'All nearby pairs already have loop constraints'),
+    'empty_history_descriptors': ('候选历史帧描述子均为空', 'All matching history descriptors are empty'),
+    'descriptor_threshold': ('无候选通过描述子评分', 'No candidate passed descriptor scoring'),
+    'overlapping_submaps': ('源子图与候选子图共享帧', 'Source and candidate submaps share frames'),
+    'registration_rejected': ('所有候选配准均被拒绝', 'All candidate registrations were rejected'),
+    'graph_not_selected': ('配准通过，插入时未被图优化选中', 'Registration passed, graph did not select it at insertion'),
+    'graph_selected': ('插入时被图优化选中', 'Selected by graph at insertion'),
+}
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -38,6 +53,9 @@ class LogEntry:
         if self.query is None:
             return self.raw
         zh = language == 'zh'
+        if self.kind == 'query_status':
+            label = QUERY_REASONS.get(self.reason, (self.reason, self.reason))[0 if zh else 1]
+            return f'帧 {self.query} · {label}' if zh else f'Frame {self.query} · {label}'
         status = ('接收' if zh else 'ACCEPT') if self.kind == 'accepted' else ('拒绝' if zh else 'REJECT')
         if self.kind == 'accepted':
             explanation = ('配准质量通过，图优化已选中' if zh else 'Registration passed; selected by graph solver')
@@ -53,6 +71,7 @@ class LoopLog:
     def __init__(self):
         self.entries = deque(maxlen=50)
         self.decisions = {}
+        self.query_outcomes = Counter()
         self.final_new = self.final_total = None
 
     def append(self, line):
@@ -60,19 +79,26 @@ class LoopLog:
         if not line:
             return
         match = DECISION.match(line)
+        query_status = QUERY_STATUS.match(line)
         if match:
             query, history, reason, graph = match.groups()
             # A selected graph edge must also have passed geometric registration.
             accepted = reason == 'accepted' and graph == 'selected'
             entry = LogEntry(line, 'accepted' if accepted else 'rejected', int(query), int(history), reason)
-            self.decisions[(entry.history, entry.query)] = accepted
+            self.decisions[(entry.history, entry.query)] = entry
+        elif query_status:
+            query, reason = query_status.groups()
+            self.query_outcomes[reason] += 1
+            if reason in ('registration_rejected', 'graph_not_selected', 'graph_selected'):
+                return  # The log already contains the decisions for each attempted pair.
+            entry = LogEntry(line, 'query_status', int(query), reason=reason)
         else:
             entry = LogEntry(line)
         self.entries.append(entry)
 
     @property
     def accepted(self):
-        return sum(self.decisions.values())
+        return sum(entry.kind == 'accepted' for entry in self.decisions.values())
 
     @property
     def rejected(self):
@@ -81,6 +107,28 @@ class LoopLog:
     def finalize(self, report):
         self.final_new = int(report['new_final_selected_loops'])
         self.final_total = int(report['final_active_loops'])
+        if 'query_outcomes' in report:
+            self.query_outcomes = Counter(report['query_outcomes'])
+
+    def query_summary(self, language):
+        zh = language == 'zh'
+        if not self.query_outcomes:
+            if self.final_new is not None:
+                return ('后端未提供逐帧诊断，请更新后重新运行。' if zh else
+                        'Update the backend and rerun for per-frame diagnostics.')
+            return ''
+        total = sum(self.query_outcomes.values())
+        lines = [f'补检诊断（已检查 {total} 帧）' if zh else f'Diagnostics ({total} frames checked)']
+        for reason, count in self.query_outcomes.most_common():
+            label = QUERY_REASONS.get(reason, (reason, reason))[0 if zh else 1]
+            lines.append(f'{count} · {label}')
+        failures = Counter(entry.reason for entry in self.decisions.values() if entry.reason != 'accepted')
+        if failures:
+            lines.append('配准拒绝原因（候选数）' if zh else 'Registration rejection (candidate counts)')
+            for reason, count in failures.most_common(3):
+                label = REASONS.get(reason, (reason, reason))[0 if zh else 1]
+                lines.append(f'{count} · {label}')
+        return '\n'.join(lines)
 
 
 def wrap_log(text, width=55):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Interactive frontend for cached-Session RPGO correction."""
 import argparse
+from contextlib import nullcontext
 import copy
 import json
 from importlib.util import find_spec
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -24,13 +26,17 @@ if __package__:
     from .rpgo_gui_i18n import Translator, configure_font
     from .map_viewer_gui import MapWindow, pose_spheres
     from .view_global_map import PoseTrack, read_pose_matrices, set_cloud_colors, desktop_environment
-    from .rpgo_gui_core import ROOT, inspect_session, load_session_cloud, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+    from .rpgo_gui_core import (ROOT, apply_selection, capabilities, find_binary, find_previous_result,
+                                inspect_session, load_profiles, load_session_cloud, lock_result,
+                                prepare_job, projected_indices, publish_result)
 else:
     from rpgo_gui_log import LoopLog, wrap_log
     from rpgo_gui_i18n import Translator, configure_font
     from map_viewer_gui import MapWindow, pose_spheres
     from view_global_map import PoseTrack, read_pose_matrices, set_cloud_colors, desktop_environment
-    from rpgo_gui_core import ROOT, inspect_session, load_session_cloud, projected_indices, apply_selection, find_binary, capabilities, load_profiles, prepare_job
+    from rpgo_gui_core import (ROOT, apply_selection, capabilities, find_binary, find_previous_result,
+                               inspect_session, load_profiles, load_session_cloud, lock_result,
+                               prepare_job, projected_indices, publish_result)
 
 # section, YAML group, key, label, type, lower bound / choices, upper bound
 PARAMETERS = [
@@ -60,7 +66,7 @@ PARAMETERS = [
     ('Submaps', 'registration', 'registration_submap_max_travel_distance_m', 'Maximum travel (m)', 'float', .01, 1000),
     ('Submaps', 'registration', 'registration_max_source_points', 'Source point cap', 'int', 100, 100000),
     ('Submaps', 'registration', 'registration_max_target_points', 'Target point cap', 'int', 100, 200000),
-    ('Retrieval / PCM', 'backend', 'loop_candidate_radius_m', 'Raw odom radius (m)', 'float', .1, 10000),
+    ('Retrieval / PCM', 'backend', 'loop_candidate_radius_m', 'Optimized pose radius (m)', 'float', .1, 10000),
     ('Retrieval / PCM', 'backend', 'loop_min_time_separation_s', 'Time separation (s)', 'float', 0, 100000),
     ('Retrieval / PCM', 'backend', 'loop_min_interval', 'Loop cooldown (frames)', 'int', 0, 10000),
     ('Retrieval / PCM', 'backend', 'pcm_lc_threshold', 'PCM loop threshold', 'float', .001, 10000),
@@ -95,6 +101,7 @@ class OfflineRPGOWindow(MapWindow):
         self.capabilities = capabilities(self.binary)
         self.messages = queue.Queue()
         self.session_info = None
+        self.original_pose_path = self.original_map_path = self.view_map_path = None
         self.selected = set()
         self.undo_stack = []
         self.closed = self.loading = self.running = False
@@ -196,7 +203,7 @@ class OfflineRPGOWindow(MapWindow):
         self.cancel_button.set_on_clicked(self.cancel_work)
         row.add_child(self.run_button); row.add_child(self.cancel_button)
         self.open_button = gui.Button('Open result folder')
-        self.open_button.set_on_clicked(self.open_last_run)
+        self.open_button.set_on_clicked(self.open_result)
         row.add_child(self.open_button)
         self.settings_body.add_child(row)
         self.progress = gui.ProgressBar()
@@ -255,7 +262,7 @@ class OfflineRPGOWindow(MapWindow):
                                                       lambda p: setattr(self.adapter_edit, 'text_value', p)))
         io.add_child(button)
         self.run_controls.extend([self.adapter_edit, button])
-        io.add_child(gui.Label('Output root (new run folder per test):'))
+        io.add_child(gui.Label('Output root (per-round logs):'))
         self.output_edit = gui.TextEdit(); self.output_edit.text_value = str(self.default_output)
         io.add_child(self.output_edit)
         button = gui.Button('Choose output root')
@@ -264,7 +271,7 @@ class OfflineRPGOWindow(MapWindow):
         io.add_child(button); self.run_controls.extend([button, self.output_edit])
         self.load_cloud = self.add_checkbox(io, 'Load full cloud (no display sampling)'); self.load_cloud.checked = True
         self.run_controls.append(self.load_cloud)
-        self.save_map = self.add_checkbox(io, 'Export full corrected map'); self.save_map.checked = True
+        self.save_map = self.add_checkbox(io, 'Export full corrected map'); self.save_map.checked = False
         self.run_controls.append(self.save_map)
         self.auto_result = self.add_checkbox(io, 'Show corrected result when complete'); self.auto_result.checked = True
         row = gui.Horiz(.3*em); row.add_child(gui.Label('Export voxel (m; 0 = all)'))
@@ -292,6 +299,9 @@ class OfflineRPGOWindow(MapWindow):
         self.final_count.text_color = gui.Color(.25, 1., .4)
         for widget in (self.accept_count, self.reject_count, self.final_count):
             self.log_body.add_child(widget)
+        self.diagnostics_label = gui.Label('')
+        self.diagnostics_label.visible = False
+        self.log_body.add_child(self.diagnostics_label)
         self.log_rows = gui.ScrollableVert(.6*em)
         self.log_rows.background_color = panel.background_color
         self.log_labels = []
@@ -326,7 +336,8 @@ class OfflineRPGOWindow(MapWindow):
 
     def apply_language(self):
         changed = self.translator.apply([self.panel, self.scroll, self.log_panel],
-                                        skip=(self.log_rows, self.accept_count, self.reject_count, self.final_count))
+                                        skip=(self.log_rows, self.accept_count, self.reject_count,
+                                              self.final_count, self.diagnostics_label))
         if self.log_dirty:
             self.render_log()
             changed = True
@@ -352,6 +363,9 @@ class OfflineRPGOWindow(MapWindow):
 
     def render_log(self):
         zh = self.translator.language == 'zh'
+        diagnosis = self.loop_log.query_summary(self.translator.language)
+        self.diagnostics_label.text = wrap_log(diagnosis, width=52)
+        self.diagnostics_label.visible = bool(diagnosis)
         self.accept_count.text = (f'接收（插入时）：{self.loop_log.accepted}' if zh else
                                   f'Accepted at insertion: {self.loop_log.accepted}')
         self.reject_count.text = (f'拒绝候选：{self.loop_log.rejected}' if zh else
@@ -369,7 +383,8 @@ class OfflineRPGOWindow(MapWindow):
                 label.text = wrap_log(entry.text(self.translator.language))
                 label.tooltip = entry.raw
                 label.text_color = {'accepted': gui.Color(.25, 1., .4),
-                                    'rejected': gui.Color(1., .3, .3)}.get(entry.kind, gui.Color(.85, .87, .9))
+                                    'rejected': gui.Color(1., .3, .3),
+                                    'query_status': gui.Color(1., .76, .38)}.get(entry.kind, gui.Color(.85, .87, .9))
         self.log_dirty = False
 
     def parameter_widget(self, group, key, kind, value, low, high):
@@ -493,17 +508,18 @@ class OfflineRPGOWindow(MapWindow):
         self.load_token += 1; token = self.load_token; cancel = self.load_cancel
         info = self.session_info
         result = self.latest_result if name == 'Corrected' else None
+        pose_path = result / 'optimized_poses.txt' if result else self.original_pose_path
+        map_path = result / 'optimized_map.pcd' if result else self.original_map_path
         full_cloud = self.load_cloud.checked; color = self.args.color_by
         self.loading = True; self.update_run_controls(); self.status_label.text = 'Loading ' + name + '...'
         def work():
             try:
-                poses = read_pose_matrices(result / 'optimized_poses.txt') if result else info.poses
+                poses = read_pose_matrices(pose_path) if result else info.poses
                 if len(poses) != len(info.poses):
                     raise ValueError('Result pose count differs from the source Session.')
-                map_path = result / 'optimized_map.pcd' if result else info.map_path
                 data = self.read_view_data(info, poses, map_path, full_cloud, color, cancel, token)
                 if not cancel.is_set():
-                    self.messages.put(('view', token, data, name))
+                    self.messages.put(('view', token, data, name, pose_path, map_path))
             except Exception as exc:
                 self.messages.put(('load_error', token, str(exc)))
         self.launch_thread(work)
@@ -514,7 +530,7 @@ class OfflineRPGOWindow(MapWindow):
             widget.enabled = not busy
         self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities.get('query_ids'))
         self.cancel_button.enabled = busy
-        self.open_button.enabled = self.last_run is not None
+        self.open_button.enabled = self.latest_result is not None
         self.mode.enabled = not busy and self.session_info is not None
         self.view_mode.enabled = not busy and self.latest_result is not None
         self.update_teaser_controls()
@@ -613,8 +629,7 @@ class OfflineRPGOWindow(MapWindow):
 
         session = self.session_info.path
         pose_path = self.poses.path
-        map_path = self.session_info.map_path if pose_path.parent == session else pose_path.parent / 'optimized_map.pcd'
-        scene = (self.iris_scene_revision, session, pose_path, map_path, not self.cloud.is_empty())
+        scene = (self.iris_scene_revision, session, pose_path, self.view_map_path, not self.cloud.is_empty())
         draw = False
         try:
             scene_id, matrix, image = frames.get_nowait()
@@ -753,40 +768,74 @@ class OfflineRPGOWindow(MapWindow):
         try:
             if self.session_info is None or not self.capabilities.get('query_ids'):
                 raise ValueError('Load a Session and build the current offline backend first.')
+            previous = self.latest_result
+            source = self.session_info.path
+            output_root = self.output_edit.text_value
+            if previous is None:
+                previous = (source if (source / 'summary.yaml').is_file() else
+                            find_previous_result(source, output_root))
+            if previous is not None and not self.capabilities.get('incremental_output'):
+                raise ValueError('Build the latest rpgo_session_recheck first.')
             run, command = prepare_job(self.session_info, self.selected, self.collect_profiles(),
-                                       self.output_edit.text_value, self.binary,
-                                       self.save_map.checked, self.map_voxel.double_value)
+                                       output_root, self.binary,
+                                       self.save_map.checked, self.map_voxel.double_value,
+                                       previous_result=previous)
+            result = previous or run / 'result'
+            staged = Path(command[command.index('--output') + 1])
+            if result == source and self.original_pose_path.parent == source:
+                snapshot = run / 'original'
+                snapshot.mkdir()
+                for name in ('optimized_poses.txt', 'singlesession_posegraph.g2o'):
+                    shutil.copyfile(source / name, snapshot / name)
+                self.original_pose_path = snapshot / 'optimized_poses.txt'
+                self.original_map_path = self.view_map_path = None
+                self.poses = PoseTrack(self.original_pose_path, self.poses.matrices)
+                self.iris_scene_revision += 1
         except Exception as exc:
             self.error(str(exc)); return
         self.last_run = run; self.job_cancel = threading.Event(); cancel = self.job_cancel
         self.running = True; self.progress.value = 0
         self.status_label.text = 'Restoring graph and checking selected queries...'
+        self.summary_label.text = ''
         self.loop_log = LoopLog()
-        self.loop_log.append('Output: ' + run.name)
+        self.loop_log.append('Input Session: ' + command[command.index('--session') + 1])
+        self.loop_log.append('Result directory: ' + str(result))
         self.log_dirty = True
         self.update_run_controls()
         def work():
             process = None
+            published = False
             try:
                 env = os.environ.copy(); env['OMP_NUM_THREADS'] = '2'
-                with (run/'backend.log').open('w') as log:
-                    if cancel.is_set():
-                        self.messages.put(('job_done', run, -1, True)); return
-                    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                               text=True, start_new_session=True, env=env)
-                    self.process = process
-                    if cancel.is_set():
-                        os.killpg(process.pid, signal.SIGINT)
-                    for line in process.stdout:
-                        log.write(line); log.flush(); self.messages.put(('log', line.strip()))
-                    returncode = process.wait()
-                self.messages.put(('job_done', run, returncode, cancel.is_set()))
+                with (lock_result(result) if previous is not None else nullcontext()):
+                    returncode = -1
+                    with (run/'backend.log').open('w') as log:
+                        if not cancel.is_set():
+                            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                       text=True, start_new_session=True, env=env)
+                            self.process = process
+                            if cancel.is_set() and process.poll() is None:
+                                os.killpg(process.pid, signal.SIGINT)
+                            for line in process.stdout:
+                                log.write(line); log.flush(); self.messages.put(('log', line.strip()))
+                            returncode = process.wait()
+                    cancelled = cancel.is_set()
+                    if returncode == 0 and not cancelled:
+                        publish_result(staged, result)
+                        published = True
+                done = ('job_done', run, result, returncode, cancelled)
             except Exception as exc:
-                self.messages.put(('job_error', str(exc)))
+                done = ('job_error', str(exc))
             finally:
                 if process and process.poll() is None:
                     os.killpg(process.pid, signal.SIGTERM); process.wait()
                 self.process = None
+                if (staged != result or not published) and staged.is_dir():
+                    try:
+                        shutil.rmtree(staged)
+                    except OSError as exc:
+                        self.messages.put(('log', f'Temporary output cleanup failed: {exc}'))
+            self.messages.put(done)
         self.launch_thread(work)
 
     def cancel_work(self):
@@ -795,7 +844,7 @@ class OfflineRPGOWindow(MapWindow):
             if process and process.poll() is None:
                 try: os.killpg(process.pid, signal.SIGINT)
                 except ProcessLookupError: pass
-            self.status_label.text = 'Cancelling; incomplete output will be retained.'
+            self.status_label.text = 'Cancelling correction...'
         elif self.loading:
             self.load_cancel.set(); self.load_token += 1; self.loading = False
             self.status_label.text = 'Map loading cancelled.'; self.update_run_controls()
@@ -804,6 +853,11 @@ class OfflineRPGOWindow(MapWindow):
     def open_last_run(self):
         if self.last_run:
             subprocess.Popen(['xdg-open', str(self.last_run)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def open_result(self):
+        if self.latest_result:
+            subprocess.Popen(['xdg-open', str(self.latest_result)], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
 
     def on_tick(self):
         redraw = super().on_tick()
@@ -818,8 +872,11 @@ class OfflineRPGOWindow(MapWindow):
             if kind == 'session':
                 _, _, info, data = message
                 self.loading = False; self.session_info = info; self.latest_result = None
+                self.original_pose_path = info.path / 'optimized_poses.txt'
+                self.original_map_path = self.view_map_path = info.map_path
                 self.selected.clear(); self.undo_stack.clear(); self.session_edit.text_value = str(info.path)
                 self.summary_label.text = 'No correction run yet.'
+                self.loop_log = LoopLog(); self.log_dirty = True
                 self.fields[('descriptor','descriptor')][0].clear_items()
                 for descriptor in info.descriptors: self.fields[('descriptor','descriptor')][0].add_item(descriptor)
                 default = info.manifest.get('loop_descriptor', info.descriptors[0])
@@ -827,7 +884,7 @@ class OfflineRPGOWindow(MapWindow):
                 self.id_begin.set_limits(0, len(info.poses)-1); self.id_end.set_limits(0, len(info.poses)-1)
                 self.id_begin.int_value = 0; self.id_end.int_value = len(info.poses)-1
                 cloud, channels, poses = data
-                self.replace_data(cloud, channels, PoseTrack(info.path/'optimized_poses.txt', poses), reset=True)
+                self.replace_data(cloud, channels, PoseTrack(self.original_pose_path, poses), reset=True)
                 self.iris_frame = None
                 self.iris_scene_revision += 1
                 self.update_viewer_geometry()
@@ -835,8 +892,8 @@ class OfflineRPGOWindow(MapWindow):
                 self.status_label.text = f'Loaded {len(poses):,} poses, {len(cloud.points):,} points.'
                 self.progress.value = 1; self.update_run_controls()
             elif kind == 'view':
-                self.loading = False; cloud, channels, poses = message[2]
-                path = (self.latest_result if message[3]=='Corrected' else self.session_info.path)/'optimized_poses.txt'
+                _, _, (cloud, channels, poses), _, path, self.view_map_path = message
+                self.loading = False
                 self.replace_data(cloud, channels, PoseTrack(path, poses), reset=False)
                 self.iris_frame = None
                 self.iris_scene_revision += 1
@@ -848,12 +905,13 @@ class OfflineRPGOWindow(MapWindow):
             elif kind == 'load_status': self.status_label.text = message[2]
             elif kind == 'log':
                 line = message[1]
-                self.loop_log.append(line); self.log_dirty = True
                 progress = re.search(r'^Progress (\d+)/(\d+) query=(\d+)', line)
                 if progress:
                     self.progress.value = .25 + .55*int(progress[1])/int(progress[2])
                     self.status_label.text = f'Query {progress[3]} ({progress[1]}/{progress[2]})'
-                elif line.startswith('Restored loops'):
+                    continue
+                self.loop_log.append(line); self.log_dirty = True
+                if line.startswith('Restored loops'):
                     self.status_label.text = line
                 elif line.startswith('Exporting'):
                     self.status_label.text = 'Exporting full corrected map...'; self.progress.value = .85
@@ -861,14 +919,13 @@ class OfflineRPGOWindow(MapWindow):
                     self.status_label.text = 'Saving reusable Session...'
                     self.progress.value = .95
             elif kind == 'job_done':
-                self.running = False; _, run, code, cancelled = message
+                self.running = False; _, run, result, code, cancelled = message
                 self.update_run_controls()
                 if cancelled:
-                    self.status_label.text = 'Cancelled. Partial output is not a finished result.'
+                    self.status_label.text = 'Correction cancelled. Previous result retained.'
                 elif code != 0:
                     self.error('Backend failed. See ' + str(run/'backend.log'))
                 else:
-                    result = run/'result'
                     if ((result/'recheck.incomplete').exists() or (result/'session.incomplete').exists()
                             or not (result/'summary.yaml').is_file()):
                         self.error('Backend did not finalize its result.'); continue

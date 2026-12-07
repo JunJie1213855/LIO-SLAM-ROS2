@@ -1,5 +1,4 @@
 #include "state_update.h"
-#include "common/lio_diagnostics.hpp"
 
 #include <iostream>
 #include <memory>
@@ -45,17 +44,11 @@ StateUpdate::StateUpdate(int max_iter = 4) : max_iter_(max_iter) {}
 
 void StateUpdate::setManageMapConfig(ManageMapConfig _config) { map_config_ = _config; };
 
-void StateUpdate::setFilterDiagnostics(std::shared_ptr<lio_debug::Recorder> recorder) {
-    filter_diagnostics_ = std::move(recorder);
-}
-
 void StateUpdate::setState(State _state) { curr_state_ = _state; };
 
 void StateUpdate::setMeasurement(MeasurementPtr _measurement) { measurement_ = _measurement; };
 
 void StateUpdate::setMap(std::shared_ptr<ManageMap> _map) { map_manager_ = _map; };
-
-bool StateUpdate::isValid() { return num_inliers_ > 5; }
 
 bool StateUpdate::measurementModel(State _state) {
     Eigen::Matrix4d curr_pose = _state.pose;
@@ -105,15 +98,6 @@ bool StateUpdate::measurementModel(State _state) {
         R_(i, 0) = 1.0 / residual_cov;
     }
 
-    if (filter_diagnostics_) {
-        try {
-            filter_diagnostics_->capturePlaneRows(h_, h_x_, R_, ptpl_list);
-        } catch (const std::exception &error) {
-            std::cerr << "Filter observation diagnostics disabled: " << error.what() << '\n';
-            filter_diagnostics_.reset();
-        }
-    }
-
     return true;
 };
 
@@ -127,7 +111,6 @@ State StateUpdate::updateState() {
 
     updated_state_ = curr_state_;
     valid_iter_ = 0;
-    num_inliers_ = 0;
     converged_ = true;
     for (int iter_num = -1; iter_num < max_iter_; iter_num++) {
         if (!measurementModel(updated_state_)) {
@@ -192,8 +175,6 @@ State StateUpdate::updateState() {
             new_P = J_updated.inverse() * new_P * J_updated.inverse().transpose();
 
             new_state.covariance = new_P;
-
-            num_inliers_ = h_.rows();
 
             if (map_config_.verbose) {
                 std::cout << "State is updated with " << valid_iter_ << " iterations with "
@@ -287,7 +268,6 @@ State StateUpdate::updateState_v2() {
 
     updated_state_ = curr_state_;
     valid_iter_ = 0;
-    num_inliers_ = 0;
     converged_ = true;
     for (int iter_num = -1; iter_num < max_iter_; iter_num++) {
         if (!measurementModel(updated_state_)) {
@@ -359,8 +339,6 @@ State StateUpdate::updateState_v2() {
             new_P = J_updated.inverse() * new_P * J_updated.inverse().transpose();
 
             new_state.covariance = new_P;
-
-            num_inliers_ = h_.rows();
 
             if (map_config_.verbose) {
                 std::cout << "State is updated (LiDAR + GPS) with " << valid_iter_

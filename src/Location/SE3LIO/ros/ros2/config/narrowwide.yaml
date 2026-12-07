@@ -1,9 +1,6 @@
 # Controlled sampling ablation of narrowwide.yaml: fixed baseline settings retained.
 /**:
   ros__parameters:
-    diagnostics:
-      enabled: true
-      csv_path: /tmp/se3_adaptive_controlled_filter.csv
     imu_topic: /vectornav/IMU
     lidar_topic: /velodyne_points
     lidar_type: velodyne
@@ -14,9 +11,9 @@
         b_acc_cov: 0.0001
         b_gyr_cov: 0.0001
       lidar:
-        min_range: 0.01
-        range_cov: 0.02
-        angle_cov: 0.15
+        min_range: 0.10
+        range_cov: 0.02 # cov of d_i
+        angle_cov: 0.15 # cov of w_i
         point_filter_num: 1
       # T_imu_lidar: p_imu = R_exts * p_lidar + t_exts (meters).
       t_exts: [-0.018, -0.12, -0.09]
@@ -37,13 +34,13 @@
       - 5
       - 5
       - 5
-      max_point_size: 1000
+      max_point_size: 500
       plane_threshold: 0.01
       map_sliding_en: true
       sliding_thresh: 8.0
       half_map_size: 50
     adaptive_voxelization:
-      enable: true
+      enable: false
       window_size: 5
       scale_threshold: 30.0
       setpoint_exponent: 2

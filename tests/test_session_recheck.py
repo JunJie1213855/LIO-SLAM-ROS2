@@ -50,10 +50,53 @@ class SessionRecheckTest(unittest.TestCase):
             (self.session / 'Scans' / f'{i:06d}.pcd').write_bytes(header + payload)
             (self.session / 'SCDs' / f'{i:06d}.scd').write_text('1 2 3 4\n4 3 2 1\n')
 
-    def run_tool(self, output, *extra):
+    def run_tool(self, output, *extra, query=0):
         return subprocess.run([str(BINARY), '--session', str(self.session), '--output', str(output),
-                               '--config-root', str(self.config), '--query-begin', '0', '--query-end', '0',
+                               '--config-root', str(self.config), '--query-begin', str(query),
+                               '--query-end', str(query),
                                *extra], capture_output=True, text=True, timeout=30)
+
+    def test_query_diagnostics_report_which_retrieval_gate_removed_history(self):
+        result = self.run_tool(self.root / 'time', query=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('QueryStatus query=2 reason=no_history', result.stdout)
+
+        params = {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 1.}
+        (self.config / 'backend/nclt.yaml').write_text(
+            yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
+        output = self.root / 'radius'
+        result = self.run_tool(output, query=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('QueryStatus query=2 reason=outside_optimized_radius', result.stdout)
+        report = yaml.safe_load((output / 'summary.yaml').read_text())
+        self.assertEqual(report['query_outcomes'], {'outside_optimized_radius': 1})
+        self.assertEqual(report['attempted_candidates'], 0)
+
+    def test_optimized_poses_find_candidates_while_odom_defines_adjacent_edges(self):
+        saved = self.session / 'optimized_poses.txt'
+        saved.write_text(saved.read_text().replace('1 0 0 2 ', '1 0 0 0.5 '))
+        profiles = {
+            'backend/nclt.yaml': {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 1.},
+            'registration/nclt.yaml': {'enable_teaserpp': False,
+                                       'registration_submap_max_keyframes': 1,
+                                       'registration_min_points': 100},
+        }
+        for filename, params in profiles.items():
+            (self.config / filename).write_text(
+                yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
+
+        output = self.root / 'recheck'
+        result = self.run_tool(output, query=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = yaml.safe_load((output / 'summary.yaml').read_text())
+        self.assertEqual(report['candidate_pose_source'], 'optimized_poses.txt')
+        self.assertEqual(report['attempted_candidates'], 1)
+        self.assertEqual(report['query_outcomes'], {'registration_rejected': 1})
+        candidates = (output / 'candidates.csv').read_text().splitlines()
+        self.assertEqual(candidates[1].split(',')[:2], ['0', '2'])
+        edges = [line.split()[1:6] for line in (output / 'singlesession_posegraph.g2o').read_text().splitlines()
+                 if line.startswith('EDGE_SE3:QUAT')]
+        self.assertEqual(edges, [['0', '1', '1', '0', '0'], ['1', '2', '1', '0', '0']])
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
         solid = self.session / 'SOLiDs'

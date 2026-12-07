@@ -27,6 +27,20 @@ class LoopLogTest(unittest.TestCase):
             log.append(f'Progress {i}/60 query={i}')
         self.assertEqual((log.accepted, log.rejected, len(log.entries)), (0, 0, 50))
 
+    def test_query_diagnostics_distinguish_retrieval_from_registration(self):
+        log = LoopLog()
+        log.append('QueryStatus query=4660 reason=outside_optimized_radius')
+        log.append('QueryStatus query=4661 reason=descriptor_threshold')
+        self.assertIn('帧 4661 · 无候选通过描述子评分', log.entries[-1].text('zh'))
+        self.assertEqual((log.accepted, log.rejected), (0, 0))
+        self.assertIn('1 · 优化轨迹检索半径内无候选', log.query_summary('zh'))
+        log.append('Query 4662 <- 160 low_overlap overlap=0.1 current=0.2 graph=not_selected')
+        log.append('QueryStatus query=4662 reason=registration_rejected')
+        self.assertIn('1 · 重叠率或内点数未达到阈值', log.query_summary('zh'))
+        log.finalize({'new_final_selected_loops': 0, 'final_active_loops': 171,
+                      'query_outcomes': dict(log.query_outcomes)})
+        self.assertIn('Diagnostics (3 frames checked)', log.query_summary('en'))
+
 
 if __name__ == '__main__':
     unittest.main()

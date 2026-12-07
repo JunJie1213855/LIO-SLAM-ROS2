@@ -1,10 +1,14 @@
 """GUI-independent Session inspection, projected selection and run snapshots."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import copy
+import ctypes
+import fcntl
 import json
 import os
+import shutil
 import subprocess
 import uuid
 import numpy as np
@@ -153,13 +157,40 @@ def load_profiles(config_root):
     return profiles
 
 
-def prepare_job(info, selected, profiles, output_root, binary, save_map=True, map_voxel=.2):
+def find_previous_result(session, output_root):
+    """Find a finished result previously created from this recording in the output root."""
+    root = Path(output_root).expanduser().resolve()
+    for run in sorted(root.glob('run_*'), reverse=True):
+        result = run / 'result'
+        if (not (result / 'summary.yaml').is_file() or (result / 'session.incomplete').exists()
+                or (result / 'recheck.incomplete').exists()):
+            continue
+        try:
+            job = json.loads((run / 'job.json').read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict) and job.get('session') == str(session):
+            return result
+    return None
+
+
+def prepare_job(info, selected, profiles, output_root, binary, save_map=True, map_voxel=.2, *,
+                previous_result=None):
     """Freeze exact selected IDs and effective YAMLs outside the input Session."""
+    original_path = info.path
+    if previous_result is not None:
+        previous = inspect_session(previous_result)
+        if ((previous.path / 'recheck.incomplete').exists()
+                or not (previous.path / 'summary.yaml').is_file()):
+            raise ValueError('Previous correction result is not finalized.')
+        if len(previous.poses) != len(info.poses):
+            raise ValueError('Previous correction result has a different keyframe count.')
+        info = previous
     ids = sorted(set(int(i) for i in selected))
     if not ids or any(i < 0 or i >= len(info.poses) for i in ids):
         raise ValueError('Select at least one valid query pose.')
     output_root = Path(output_root).expanduser().resolve()
-    if output_root == info.path or info.path in output_root.parents:
+    if any(path == output_root or path in output_root.parents for path in (original_path, info.path)):
         raise ValueError('Output root must be outside the source Session.')
     if not np.isfinite(map_voxel) or map_voxel < 0:
         raise ValueError('Map voxel must be finite and nonnegative.')
@@ -195,11 +226,56 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
         p.write_text(yaml.safe_dump({'loop_backend_node': {'ros__parameters': config[group]}}, sort_keys=False))
     queries = run / 'query_ids.txt'
     queries.write_text(''.join(f'{i}\n' for i in ids))
-    command = [str(binary), '--session', str(info.path), '--output', str(run / 'result'),
+    result = info.path if previous_result is not None else run / 'result'
+    staged = result.with_name(f'.rpgo-{run.name}') if previous_result is not None else result
+    command = [str(binary), '--session', str(info.path), '--output', str(staged),
                '--config-root', str(run / 'config'), '--query-ids', str(queries),
                '--map-voxel', str(map_voxel)]
+    if previous_result is not None:
+        command.append('--incremental-output')
     if save_map:
         command.append('--save-map')
-    (run / 'job.json').write_text(json.dumps({'session': str(info.path), 'query_ids': ids,
-                                            'command': command, 'map_sampling': 'full display'}, indent=2))
+    (run / 'job.json').write_text(json.dumps({'session': str(info.path), 'result': str(result),
+                                            'query_ids': ids, 'command': command,
+                                            'map_sampling': 'full display'}, indent=2))
     return run, command
+
+
+@contextmanager
+def lock_result(result):
+    # Lock the stable path's parent entry so the lock survives a directory exchange.
+    with result.with_name(f'.{result.name}.rpgo.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('Another correction is updating this result.') from exc
+        yield
+
+
+def publish_result(staged, result):
+    """Publish a complete correction, reusing unchanged files by hard link."""
+    if ((staged / 'recheck.incomplete').exists()
+            or any(not (staged / name).is_file() for name in
+                   ('summary.yaml', 'session.yaml', 'optimized_poses.txt', 'singlesession_posegraph.g2o'))):
+        raise ValueError('Backend did not finalize its result.')
+    if staged == result:
+        if (staged / 'session.incomplete').exists():
+            raise ValueError('Backend did not finalize its result.')
+        return
+
+    if not (staged / 'session.incomplete').is_file():
+        raise ValueError('Expected staged incremental output.')
+    # A cached map from the previous poses would disagree with the newly published trajectory.
+    replaced = {path.name for path in staged.iterdir()} | {'optimized_map.pcd'}
+    shutil.copytree(result, staged, symlinks=True, copy_function=os.link, dirs_exist_ok=True,
+                    ignore=lambda path, names: replaced.intersection(names) if Path(path) == result else [])
+    (staged / 'session.incomplete').unlink()
+
+    # On Linux, exchanging both directories in one operation keeps the public Session path valid.
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    renameat2.restype = ctypes.c_int
+    at_fdcwd, rename_exchange = -100, 2
+    if renameat2(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(result), rename_exchange):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(result))

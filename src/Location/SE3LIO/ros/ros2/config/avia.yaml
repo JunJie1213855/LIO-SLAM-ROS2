@@ -1,9 +1,6 @@
 # Livox Avia: LTAOM Multilevel publishes livox_ros_driver2/msg/CustomMsg.
 /**:
   ros__parameters:
-    diagnostics:
-      enabled: true
-      csv_path: /tmp/se3_adaptive_controlled_filter.csv
     imu_topic: /livox/imu
     lidar_topic: /livox/lidar
     lidar_type: livox

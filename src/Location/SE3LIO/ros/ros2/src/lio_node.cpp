@@ -107,12 +107,6 @@ LioNode::LioNode() : Node("se3_lio_node") {
     adaptive.d_gain_min = this->declare_parameter<double>("adaptive_voxelization.d_gain_min", adaptive.d_gain_min);
     adaptive.d_gain_max = this->declare_parameter<double>("adaptive_voxelization.d_gain_max", adaptive.d_gain_max);
     this->get_parameter("max_iter", se3_lio_config_.max_iter);
-    se3_lio_config_.diagnostics_enabled =
-        this->declare_parameter<bool>("diagnostics.enabled", false);
-    se3_lio_config_.diagnostics_csv_path =
-        this->declare_parameter<std::string>("diagnostics.csv_path", "/tmp/se3_filter.csv");
-    se3_lio_config_.sampling_csv_path =
-        this->declare_parameter<std::string>("diagnostics.sampling_csv_path", "");
 
     this->declare_parameter<bool>("verbose", false);
     this->get_parameter("verbose", se3_lio_config_.verbose);

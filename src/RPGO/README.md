@@ -593,7 +593,7 @@ python3 tools/rpgo_offline_gui.py \
 
 左上角选择 Session，矩形添加/移除多个查询位姿，调整 GICP/VGICP、描述子、TEASER++、PCM 及质量门限，
 再点 `Run selected`。后台原生程序保留已有图，读取精确帧号文件补检；完成后可切换原始/校正视图。
-默认全量显示点云，面板支持收起；每轮的 YAML 快照、查询帧、日志和结果分别保存，适合参数对照。
+默认全量显示点云，面板支持收起。每轮单独保存 YAML 快照、查询帧和日志，同一个会话的补检结果持续更新到一个 `result/`。
 操作、ID 过滤及全部控件说明见 [可视化指南](../../docs/6.visualization.md#交互式离线-rpgo-gui)。
 
 ## 现有 Session 离线回环补检与校正
@@ -602,6 +602,12 @@ python3 tools/rpgo_offline_gui.py \
 `optimized_poses.txt` 和 `singlesession_posegraph.g2o`。恢复全部图节点和已有回环测量后，
 对指定查询区间重新检索、配准并交给 PCM/PGO。配准与在线后端共用 `registerLoopCandidate`。
 无需重新运行 LIO、播放原始数据或启动 ROS 节点。
+
+离线补检按输入 Session 的 `optimized_poses.txt` 应用 `loop_candidate_radius_m`。
+相邻帧约束根据 `odom_poses.txt` 构造，新回环约束由点云配准测得。
+GUI 连续运行时复用最近一轮成功输出的 `result/`，也可直接打开已完成的结果继续更新。
+扫描、描述子、原始里程计和时间戳跨轮复用，成功后再替换位姿图和优化位姿。全局 PCD 默认按需导出。
+命令行补检下一轮时，将 `--session` 指向上一轮的 `result/`，并为 `--output` 指定新的目录。
 
 以 02-02 的局部重访段为例：
 

@@ -291,7 +291,7 @@ class AlignmentWindow:
                 "ros2", "launch", "session_align", "view.launch.py",
                 f"alignment:={self.manifest}",
             ])
-            self.status.set("正在加载点云，预览将在 RViz 中打开。")
+            self.status.set("正在加载点云，预览将在 Iridescence 中打开。")
         except OSError as error:
             self.show_error(error)
 

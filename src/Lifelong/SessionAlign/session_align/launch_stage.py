@@ -19,7 +19,7 @@ def offline_launch(stage):
         options = stage_config(stage, config)
         show = IfCondition(LaunchConfiguration('rviz')).evaluate(context)
         binaries = Path(get_package_prefix('session_align')) / 'lib/session_align'
-        command = [str(binaries / 'session_align')] if stage == 'align' else [str(binaries / 'session_process'), stage]
+        command = [str(binaries / 'session_process'), stage]
         command += ['--config', config]
         actions = []
         if show:

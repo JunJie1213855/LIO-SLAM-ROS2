@@ -322,20 +322,22 @@ void graphFile(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
     edge(h, q, measurements.at({h, q}), s.loop_translation_sigma, s.loop_rotation_sigma);
 }
 void saveSessionData(const fs::path &session, const fs::path &output, size_t count,
-                     const YAML::Node &source_manifest, const Settings &s) {
-  for (const auto &[directory, extension] :
-       {std::pair{"Scans", ".pcd"}, std::pair{"SCDs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
-    const auto input = session / directory;
-    if (input.filename() != "Scans" && !fs::exists(input))
-      continue;
-    fs::create_directory(output / directory);
-    for (size_t i = 0; i < count; ++i) {
-      const auto name = stem(i) + extension;
-      fs::copy_file(input / name, output / directory / name);
+                     const YAML::Node &source_manifest, const Settings &s, bool incremental) {
+  if (!incremental) {
+    for (const auto &[directory, extension] :
+         {std::pair{"Scans", ".pcd"}, std::pair{"SCDs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
+      const auto input = session / directory;
+      if (input.filename() != "Scans" && !fs::exists(input))
+        continue;
+      fs::create_directory(output / directory);
+      for (size_t i = 0; i < count; ++i) {
+        const auto name = stem(i) + extension;
+        fs::copy_file(input / name, output / directory / name);
+      }
     }
+    for (const auto *name : {"odom_poses.txt", "times.txt"})
+      fs::copy_file(session / name, output / name);
   }
-  for (const auto *name : {"odom_poses.txt", "times.txt"})
-    fs::copy_file(session / name, output / name);
 
   auto manifest = YAML::Clone(source_manifest);
   manifest["version"] = 1;
@@ -357,13 +359,14 @@ struct Attempt {
 int main(int argc, char **argv) {
   try {
     std::map<std::string, std::string> args;
-    bool save_map = false;
+    bool save_map = false, incremental = false;
     for (int i = 1; i < argc; ++i) {
       std::string k = argv[i];
       if (k == "--capabilities") {
         const auto d = detectDevices();
         std::cout << "{\"teaserpp\":" << (teaserppAvailable() ? "true" : "false")
-                  << ",\"query_ids\":true,\"cuda\":" << (d.cuda_compiled ? "true" : "false")
+                  << ",\"query_ids\":true,\"incremental_output\":true,\"cuda\":"
+                  << (d.cuda_compiled ? "true" : "false")
                   << ",\"gpu_count\":" << d.cuda_device_count
                   << ",\"cpu_threads\":" << d.cpu_threads << "}" << std::endl;
         return 0;
@@ -373,13 +376,19 @@ int main(int argc, char **argv) {
             << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
                "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
                "[--enable-teaserpp "
-               "true|false] [--save-map] [--map-voxel M]\nReuses saved descriptors, raw odometry "
+               "true|false] [--save-map] [--map-voxel M] [--incremental-output]\n"
+               "Reuses saved descriptors, raw odometry "
                "and existing graph loops. Writes a reusable Session; --save-map also exports a "
-               "global PCD. Input Session is read-only. Ranges are inclusive.\n";
+               "global PCD. Input Session is read-only. Ranges are inclusive. "
+               "--incremental-output stages updated files for the GUI and omits session data.\n";
         return 0;
       }
       if (k == "--save-map") {
         save_map = true;
+        continue;
+      }
+      if (k == "--incremental-output") {
+        incremental = true;
         continue;
       }
       require(k == "--session" || k == "--output" || k == "--config-root" || k == "--query-begin" ||
@@ -551,6 +560,7 @@ int main(int argc, char **argv) {
     report["query_count"] = query_ids.size();
     report["keyframes"] = n;
     report["descriptor"] = s.descriptor;
+    report["candidate_pose_source"] = "optimized_poses.txt";
     report["cached_descriptors_used"] = true;
     report["enable_teaserpp"] = s.registration.enable_teaserpp;
     report["existing_loop_measurements"] = old.size();
@@ -600,12 +610,18 @@ int main(int argc, char **argv) {
       if (e.q < begin && (!last_loop || e.q > *last_loop))
         last_loop = e.q;
     std::vector<Attempt> attempts;
+    std::map<std::string, size_t> query_outcomes;
+    auto record_query = [&](size_t q, const char *reason) {
+      ++query_outcomes[reason];
+      std::cout << "QueryStatus query=" << q << " reason=" << reason << std::endl;
+    };
     size_t processed_queries = 0, cooldown_skipped = 0;
     for (size_t q : query_ids) {
       std::cout << "Progress " << ++processed_queries << '/' << query_ids.size() << " query=" << q
                 << std::endl;
       if (last_loop && q - *last_loop < size_t(s.loop_min_interval)) {
         ++cooldown_skipped;
+        record_query(q, "cooldown");
         continue;
       }
       auto started = Clock::now();
@@ -616,14 +632,38 @@ int main(int argc, char **argv) {
       std::vector<Match> matches;
       auto &query = descriptors[q];
       if (query.context.squaredNorm() == 0 ||
-          (s.descriptor == "solid" && query.key.squaredNorm() == 0))
+          (s.descriptor == "solid" && query.key.squaredNorm() == 0)) {
+        record_query(q, "empty_query_descriptor");
         continue;
-      for (size_t h = 0; h + 1 < q; ++h)
-        if ((long double)(times[q] - times[h]) > (long double)s.loop_min_time_separation_s * 1e9 &&
-            (raw[h].translation() - raw[q].translation()).norm() <= s.candidate_radius_m &&
-            (s.descriptor != "solid" || descriptors[h].key.squaredNorm() > 0) &&
-            descriptors[h].context.squaredNorm() > 0 && !measurements.count({h, q}))
-          matches.push_back({h, (descriptors[h].key - query.key).squaredNorm(), 0, 0});
+      }
+      bool has_history = false, inside_radius = false, has_unused_pair = false;
+      for (size_t h = 0; h + 1 < q; ++h) {
+        if ((long double)(times[q] - times[h]) <= (long double)s.loop_min_time_separation_s * 1e9)
+          continue;
+        has_history = true;
+        const double distance = (saved[h].translation() - saved[q].translation()).norm();
+        if (!(distance <= s.candidate_radius_m))
+          continue;
+        inside_radius = true;
+        if (measurements.count({h, q}))
+          continue;
+        has_unused_pair = true;
+        if ((s.descriptor == "solid" && !(descriptors[h].key.squaredNorm() > 0)) ||
+            !(descriptors[h].context.squaredNorm() > 0))
+          continue;
+        matches.push_back({h, (descriptors[h].key - query.key).squaredNorm(), 0, 0});
+      }
+      if (matches.empty()) {
+        const char *reason = "empty_history_descriptors";
+        if (!has_history)
+          reason = "no_history";
+        else if (!inside_radius)
+          reason = "outside_optimized_radius";
+        else if (!has_unused_pair)
+          reason = "existing_loops_only";
+        record_query(q, reason);
+        continue;
+      }
       auto less = [](const Match &a, const Match &b) {
         return std::pair{a.key, a.h} < std::pair{b.key, b.h};
       };
@@ -654,12 +694,15 @@ int main(int argc, char **argv) {
       std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
         return std::pair{a.score, a.h} < std::pair{b.score, b.h};
       });
-      if (matches.empty())
+      if (matches.empty()) {
+        record_query(q, "descriptor_threshold");
         continue;
+      }
       auto source_window = window(q, false, q + 1);
       const auto source = source_window.cloud(s.registration.voxel, s.registration.max_source),
                  current = downsample(cloud(q), s.registration.voxel, s.registration.max_source);
       std::vector<size_t> chosen;
+      bool passed_registration = false, selected_at_insert = false;
       for (const auto &m : matches) {
         if (chosen.size() >= size_t(s.registration_top_k))
           break;
@@ -695,11 +738,13 @@ int main(int argc, char **argv) {
                                          (raw[m.h].inverse() * raw[q]).matrix(), m.yaw,
                                          s.descriptor == "solid", s.body_from_sensor, cb);
         if (a.result.accepted) {
+          passed_registration = true;
           graph.addLoop(m.h, q, a.result.transform);
           measurements.emplace(std::pair{m.h, q}, a.result.transform);
           a.inserted = true;
           const auto active = graph.activeLoops();
           a.selected = std::find(active.begin(), active.end(), std::pair{m.h, q}) != active.end();
+          selected_at_insert = a.selected;
           log << "Loop " << m.h << " -> " << q
               << " Stage=" << (a.selected ? "GraphSelected" : "PCMNotSelected") << '\n';
           if (a.selected)
@@ -713,6 +758,14 @@ int main(int argc, char **argv) {
         if (a.selected || elapsed(started) > s.registration_budget_ms)
           break;
       }
+      const char *reason = "registration_rejected";
+      if (selected_at_insert)
+        reason = "graph_selected";
+      else if (passed_registration)
+        reason = "graph_not_selected";
+      else if (chosen.empty())
+        reason = "overlapping_submaps";
+      record_query(q, reason);
     }
     const auto final = estimate();
     const auto active = graph.activeLoops();
@@ -757,6 +810,7 @@ int main(int argc, char **argv) {
     report["original_loops_retained_final"] = original_retained;
     report["original_loops_removed_final"] = old.size() - original_retained;
     report["attempted_candidates"] = attempts.size();
+    report["query_outcomes"] = query_outcomes;
     report["cooldown_skipped_queries"] = cooldown_skipped;
     report["geometric_passes"] = geometric;
     report["new_final_selected_loops"] = new_active;
@@ -777,7 +831,7 @@ int main(int argc, char **argv) {
     csv.close();
     log.close();
     std::cout << "Saving reusable Session" << std::endl;
-    saveSessionData(session, output, n, manifest, s);
+    saveSessionData(session, output, n, manifest, s, incremental);
     report["scope"] =
         "Offline loop supplementation with all original graph nodes and saved loop measurements; "
         "current YAML noise; no LIO rerun and no ground-truth accuracy claim";
@@ -785,7 +839,8 @@ int main(int argc, char **argv) {
     summary.exceptions(std::ios::badbit | std::ios::failbit);
     summary << report;
     summary.close();
-    fs::remove(output / "session.incomplete");
+    if (!incremental)
+      fs::remove(output / "session.incomplete");
     fs::remove(output / "recheck.incomplete");
     std::cout << "Completed: " << output << "; new selected loops=" << new_active
               << "; geometric passes=" << geometric << std::endl;

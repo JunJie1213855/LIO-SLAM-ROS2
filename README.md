@@ -36,7 +36,7 @@
 
 在线运行时，先启动一个 LIO 前端，再独立启动 RPGO。回放数据包时，两者使用同一个 `/clock`。UrbanNav 的 SE(3)-LIO 配置、RPGO 配置和回放命令见 [UrbanNav 示例](docs/quickstart.md#三urbannav-在线回环与地图保存)。
 
-离线对齐、地图更新和 BA 依次使用 `session_align` 包的 `align.launch.py`、`update.launch.py` 和 `ba.launch.py`。三个入口都用 `config:=...` 读取阶段 YAML，默认打开 RViz，追加 `rviz:=false` 可在无桌面环境运行。配置与产物的对应关系见 [SessionAlign README](src/Lifelong/SessionAlign/README.md)。
+离线对齐、地图更新和 BA 依次使用 `session_align` 包的 `align.launch.py`、`update.launch.py` 和 `ba.launch.py`。三个入口都用 `config:=...` 读取阶段 YAML。对齐结果使用 Iridescence，通过 `visualize:=false` 关闭。地图更新和 BA 使用 RViz，通过 `rviz:=false` 关闭。配置与产物的对应关系见 [SessionAlign README](src/Lifelong/SessionAlign/README.md)。
 
 已保存的大地图默认使用 [Open3D 查看器](tools/view_global_map.py)，全量加载 PCD 并按强度着色，默认不降采样。
 查看命令和显示设置见 [可视化指南](docs/6.visualization.md)。
