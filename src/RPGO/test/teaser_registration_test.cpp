@@ -1,4 +1,6 @@
 #include "rpgo/core/Backend.hpp"
+#include "rpgo/core/CoarseRegistration.hpp"
+#include "rpgo/core/LoopRegistration.hpp"
 #include <pcl/common/transforms.h>
 #include <iostream>
 #include <random>
@@ -25,8 +27,54 @@ Cloud::Ptr scene() {
       }
   return downsample(cloud, .25);
 }
+
+void testKissMatcher() {
+  RegistrationSettings settings;
+  settings.coarse_registration_method = "kiss_matcher";
+  if (!kissMatcherAvailable()) {
+    bool rejected = false;
+    try { validateRegistrationSettings(settings); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, "Build without KISS-Matcher accepted its configuration");
+    return;
+  }
+
+  settings.kiss_matcher_voxel = .25;
+  settings.coarse_min_ratio = .1;
+  settings.max_mse = .2;
+  settings.max_rotation_deg = 180;
+  settings.num_threads = 2;
+  validateRegistrationSettings(settings);
+  const auto target = scene();
+  Cloud::Ptr source(new Cloud);
+  Eigen::Isometry3d truth = Eigen::Isometry3d::Identity();
+  truth.linear() = Eigen::AngleAxisd(.35, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  truth.translation() << .7, -.4, .1;
+  pcl::transformPointCloud(*target, *source, truth.inverse().matrix().cast<float>().eval());
+  const auto matcher = makeCoarseRegistration(settings);
+  const auto coarse = matcher->align(source, target, settings);
+  check(coarse.accepted, ("KISS-Matcher could not register the fixture: " + coarse.reason).c_str());
+  check((coarse.transform - truth.matrix()).norm() < .3, "KISS-Matcher returned the wrong transform direction");
+  check(matcher->align(nullptr, target, settings).reason == "few_points",
+        "Sparse KISS-Matcher candidate reused a previous result");
+
+  Eigen::Matrix4d odom = truth.matrix();
+  odom(0, 3) += 12;
+  bool kiss_used = false;
+  LoopRegistrationCallbacks callbacks;
+  callbacks.coarse = [&](std::string_view method, const RegistrationResult &result) {
+    kiss_used = method == "kiss_matcher" && result.accepted;
+  };
+  const auto fine = registerLoopCandidate(source, target, source, settings, odom, .35,
+                                          false, Eigen::Isometry3d::Identity(), callbacks);
+  check(kiss_used && fine.accepted && (fine.transform - truth.matrix()).norm() < .05,
+        "KISS-Matcher did not initialize shared GICP refinement");
+  std::cout << "PASS KISS-Matcher factory, coarse transform and shared GICP refinement\n";
+}
+
 int main() {
   try {
+    testKissMatcher();
     RegistrationSettings s;
     check(!s.enable_teaserpp, "TEASER++ runtime default must be off");
     const auto disabled=teaserRegister(nullptr,nullptr,s);

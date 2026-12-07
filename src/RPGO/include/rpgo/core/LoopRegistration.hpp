@@ -6,7 +6,7 @@
 namespace rpgo {
 struct LoopRegistrationCallbacks {
   std::function<void(std::string_view, const Eigen::Matrix4d &, const RegistrationResult &)> fine;
-  std::function<void(const RegistrationResult &)> coarse;
+  std::function<void(std::string_view, const RegistrationResult &)> coarse;
 };
 // Shared online/offline verification. Source/current are expressed in query
 // body coordinates, target in historical body coordinates. Returns T_H_Q.

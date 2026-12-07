@@ -167,7 +167,7 @@ python3 tools/rpgo_offline_gui.py \
 
 1. 点击“浏览 / Browse”选择 Session，或包含 `session/` 的运行目录。
 2. 按 `T` 切换俯视，使用“框选添加 / Box Add”选择多个补检区域；可移除、替换、撤销或按帧号添加。
-3. 调整配准算法、`enable_teaserpp`、描述子检索、GICP 质量与 PCM 阈值，点击“运行补检 / Run selected”。
+3. 调整精配准算法、粗配准方法、描述子检索、GICP 质量与 PCM 阈值，点击“运行补检 / Run selected”。
 4. 右侧独立日志面板显示进度：接收及原因绿色，拒绝及原因红色；配准通过但 PCM 未选中也算拒绝。
 5. 完成后查看校正前后结果。后台任务支持取消，左右面板可分别收起；左上角可切换中文/英文。
 
@@ -233,7 +233,7 @@ source install/setup.bash
 脚本检查 TEASER++ 与依赖的版本及工作区状态。
 构建目录为 `build/teaserpp/`，依赖源码位于 `build/teaserpp_vendor/`，安装到 `install/teaserpp/`。
 首次获取依赖需要联网；TEASER++ 供 SuperLIO 重定位和 RPGO 可选粗配准使用。
-RPGO 运行时开关为 `enable_teaserpp`，编译选项见 [RPGO README](../src/RPGO/README.md)。
+RPGO 可用 `coarse_registration_method` 选择粗配准方法，编译选项见 [RPGO README](../src/RPGO/README.md)。
 
 ## HBA / BALM2 与多会话处理
 

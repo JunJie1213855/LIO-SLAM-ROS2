@@ -1,4 +1,4 @@
-#include "rpgo/core/Registration.hpp"
+#include "rpgo/core/CoarseRegistration.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -105,6 +105,18 @@ namespace rpgo
                                     const RegistrationCloud::ConstPtr &target,
                                     const RegistrationSettings &s)
   {
+    if (coarseRegistrationMethod(s) != "teaserpp") {
+      RegistrationResult disabled;
+      disabled.reason = "teaser_disabled";
+      return disabled;
+    }
+    return TeaserCoarseRegistration{}.align(source, target, s);
+  }
+
+  RegistrationResult TeaserCoarseRegistration::align(
+      const RegistrationCloud::ConstPtr &source, const RegistrationCloud::ConstPtr &target,
+      const RegistrationSettings &s) const
+  {
     RegistrationResult out;
     out.used_hint = false;
     const auto begin = std::chrono::steady_clock::now();
@@ -114,8 +126,6 @@ namespace rpgo
       out.coarse_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
       return out;
     };
-    if (!s.enable_teaserpp)
-      return finish("teaser_disabled");
 #ifndef RPGO_HAS_TEASERPP
     (void)source;
     (void)target;

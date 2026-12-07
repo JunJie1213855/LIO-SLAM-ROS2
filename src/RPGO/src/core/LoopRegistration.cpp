@@ -1,4 +1,5 @@
 #include "rpgo/core/LoopRegistration.hpp"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include <cmath>
 namespace rpgo {
 RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &source,
@@ -34,15 +35,18 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
   }
   if (callbacks.fine)
     callbacks.fine(initial, initial_pose, result);
-  if (!result.accepted && s.enable_teaserpp && result.reason != "few_gicp_points") {
-    auto coarse = teaserRegister(source, target, s);
-    if (callbacks.coarse)
-      callbacks.coarse(coarse);
-    if (coarse.accepted) {
-      const auto seed = coarse.transform;
-      result = refineRegister(source, target, current, s, std::move(coarse));
-      if (callbacks.fine)
-        callbacks.fine("teaserpp", seed, result);
+  if (!result.accepted && result.reason != "few_gicp_points") {
+    if (const auto registrar = makeCoarseRegistration(s)) {
+      const auto method = coarseRegistrationMethod(s);
+      auto coarse = registrar->align(source, target, s);
+      if (callbacks.coarse)
+        callbacks.coarse(method, coarse);
+      if (coarse.accepted) {
+        const auto seed = coarse.transform;
+        result = refineRegister(source, target, current, s, std::move(coarse));
+        if (callbacks.fine)
+          callbacks.fine(method, seed, result);
+      }
     }
   }
   return result;

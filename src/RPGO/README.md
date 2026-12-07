@@ -58,7 +58,7 @@ source "$WS_DIR/install/setup.bash"
 
 只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。工作区的 `colcon.meta` 为 RPGO 启用 TEASER++ 编译，因此首次构建先运行上面的依赖构建命令。
 只需要直接 GICP 时可追加 `--cmake-args -DRPGO_WITH_TEASERPP=OFF`；独立 CMake 构建默认 OFF。
-运行时是否使用粗配准由 `enable_teaserpp` 单独控制，默认 false；编译 OFF 却在运行时启用会明确报错。
+粗配准由 `coarse_registration_method` 选择。留空时沿用 `enable_teaserpp`，默认关闭。
 离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
 
 PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`，不再生成或链接 `librpgo_kimera.so`，也不使用 `RPGO_KIMERA_DIR`。原 `third_party/Kimera-RPGO/` 暂时保留，作为上游参考，不参与构建，删除与否由用户决定。
@@ -424,7 +424,8 @@ ros2 launch rpgo rpgo.launch.py \
 | `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
 | `descriptor` | 检索描述子，`sc` 或 `solid` |
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
-| `enable_teaserpp` | 可选 TEASER++ 补救分支，默认 false；关闭时不计算 FPFH，NCLT 配置中为 true，可用 Launch 覆盖 |
+| `coarse_registration_method` | `none`、`teaserpp` 或 `kiss_matcher`，在直接配准失败后选择粗配准方法 |
+| `enable_teaserpp` | 旧配置兼容项。粗配准方法留空时，`true` 选择 TEASER++ |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
 | `graph_odom_covariance_mode` | `fixed`（默认）或 `pose_marginals`，从同步的前端位姿协方差近似计算在线里程计边权重 |
@@ -525,33 +526,37 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
   保存仍使用所有后端保留关键帧，`save_map_voxel_size` 默认 0.2 m，`0` 关闭保存融合。
 - 图、关键帧云和描述子仍随序列增长，不能把在线显示上限当作总内存上限。
   配准队列容量为 2，溢出淘汰旧检测任务，不删除图节点。
-- 25 m 候选门槛使用原始 LIO 位姿，累计漂移过大可能在描述子比较前排除真回访。
-  既有 2012-02-18 优化轨迹中，距离 3 m 内且相隔 30 秒以上的位姿对，原始位姿距离最大约 17.4 m，
-  因此先保留 25 m，不据此宣称所有长序列都足够。该检查基于优化轨迹，不是真值准确率评估。
+- 25 m 候选门槛在地图坐标系中计算。历史帧使用各自的优化位姿，当前帧用最新的 `map_from_odom` 投影到地图系。
 - NCLT 配准要求双覆盖率 >0.80、内点 MSE <0.2 m²、相对初值的细化平移 ≤10 m。
   其中 180° 细化旋转上限很宽，不能充当有效的强旋转拒绝条件；
   这套新描述子几何与公共配准门槛尚未完成全序列精度验证，须结合 accepted/PCM 日志和地图重合检查。
 
 
-### 可选 TEASER++ 初值补救
+### 可选粗配准初值补救
 
-先尝试描述子偏航及连续里程计初值的直接配准，全部未通过且 `enable_teaserpp=true` 时，
-才计算 FPFH 对应、运行 TEASER++，用得到的完整旋转和平移再次精配准。
-对应点匹配不使用漂移的里程计做空间截断，最终仍须通过 GICP 双覆盖率、MSE、修正幅度和几何退化验收，再交给 PCM。
-`quality_max_refinement_translation_m` 衡量的是相对当前初值的 GICP 修正；TEASER++ 分支相对粗配准初值计算。
+先尝试描述子偏航及连续里程计初值的直接配准。失败后，通过 `CoarseRegistration` 接口调用配置所选的方法，再以其旋转和平移初始化精配准。两种方法都须通过现有 GICP 双覆盖率、MSE、修正幅度和几何退化验收，才能交给 PCM / PGO。
+
+KISS-Matcher 位于 [工作区 thirdparty](../../thirdparty/README.md)，依赖 Eigen3、TBB、OpenMP、ROBIN（含 PMC）、FLANN 和 LZ4。启用构建：
+
+```bash
+colcon build --executor sequential --packages-select rpgo super_lio_slam \
+  --cmake-args -DRPGO_WITH_KISS_MATCHER=ON
+source install/setup.bash
+```
+
+在 `registration_config` 指定的 ROS 参数 YAML 中选择 `coarse_registration_method: kiss_matcher`，也可附加 `coarse_registration_method:=kiss_matcher` 覆盖 Launch 参数。`kiss_matcher_voxel_size_m` 默认 `0.5` m，`kiss_matcher_max_correspondences` 默认 `1000`。两种粗配准都使用 `coarse_residual_threshold_m`、`coarse_min_inliers`、`coarse_min_inlier_ratio` 和 `coarse_max_inlier_rmse_m` 验收粗解。
 
 NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点之后已经存在的帧，
 遵守同一帧数/时间/路程上限，并排除与当前源窗口共享的帧。所有点仍变换到原历史锚点，图中回环端点不改变。
 
 ```bash
-# 下面参数追加到完整 RPGO launch 命令即可，优先于 YAML：
-# 关闭额外粗配准以减少开销
-# enable_teaserpp:=false
-# 开启（需编译 TEASER++ 支持）
-# enable_teaserpp:=true
+# 追加到完整 RPGO launch 命令，从三种方法中选一个
+# coarse_registration_method:=none
+# coarse_registration_method:=teaserpp
+# coarse_registration_method:=kiss_matcher
 ```
 
-启动日志会输出 `enable_teaserpp`、编译状态、窗口策略和查询预算。
+启动日志会输出选择的 `coarse_registration_method`、窗口策略和查询预算。
 `TEASER++ h -> q CoarsePass` 只表示粗解通过，接着检查 `GICP ... Initial=TEASER++`；
 只有 `Loop ... Stage=GraphSelected` 才表示被图优化器选中。
 NCLT 每次查询软预算为 4000 ms，最多三个候选；队列仍有界。若出现队列丢弃，可降低发布速率（如 `--rate 0.5`）。
@@ -638,6 +643,7 @@ ros2 run rpgo rpgo_session_recheck \
 | `--query-ids` | 精确查询帧号文件，空白分隔的非负整数，可离散、多区间；空列表会拒绝，不能与范围参数同时使用；GUI 自动生成此文件 |
 | `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
 | `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
+| `--coarse-registration-method` | `none`、`teaserpp` 或 `kiss_matcher`，覆盖 YAML 中的粗配准方法 |
 | `--enable-teaserpp` | `true` / `false`，覆盖 YAML 开关，适合做消融对照 |
 | `--save-map` | 在完整 Session 之外额外生成校正后的全局 PCD |
 | `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |

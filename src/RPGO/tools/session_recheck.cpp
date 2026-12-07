@@ -1,5 +1,6 @@
 #include "Scancontext.h"
 #include "rpgo/core/Backend.hpp"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
 #include "rpgo/core/LoopRegistration.hpp"
 #include "rpgo/core/MapWriter.hpp"
@@ -80,6 +81,9 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
   v.clique_seconds = .1;
 #define R(member, name) field(r, name, v.member)
   R(enable_teaserpp, "enable_teaserpp");
+  R(coarse_registration_method, "coarse_registration_method");
+  R(kiss_matcher_voxel, "kiss_matcher_voxel_size_m");
+  R(kiss_matcher_max_correspondences, "kiss_matcher_max_correspondences");
   R(algorithm, "registration_algorithm");
   R(device, "registration_device");
   R(num_threads, "registration_num_threads");
@@ -365,6 +369,7 @@ int main(int argc, char **argv) {
       if (k == "--capabilities") {
         const auto d = detectDevices();
         std::cout << "{\"teaserpp\":" << (teaserppAvailable() ? "true" : "false")
+                  << ",\"kiss_matcher\":" << (kissMatcherAvailable() ? "true" : "false")
                   << ",\"query_ids\":true,\"incremental_output\":true,\"cuda\":"
                   << (d.cuda_compiled ? "true" : "false")
                   << ",\"gpu_count\":" << d.cuda_device_count
@@ -375,7 +380,7 @@ int main(int argc, char **argv) {
         std::cout
             << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
                "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
-               "[--enable-teaserpp "
+               "[--coarse-registration-method none|teaserpp|kiss_matcher] [--enable-teaserpp "
                "true|false] [--save-map] [--map-voxel M] [--incremental-output]\n"
                "Reuses saved descriptors, raw odometry "
                "and existing graph loops. Writes a reusable Session; --save-map also exports a "
@@ -393,7 +398,7 @@ int main(int argc, char **argv) {
       }
       require(k == "--session" || k == "--output" || k == "--config-root" || k == "--query-begin" ||
                   k == "--query-end" || k == "--descriptor" || k == "--enable-teaserpp" ||
-                  k == "--map-voxel" || k == "--query-ids",
+                  k == "--map-voxel" || k == "--query-ids" || k == "--coarse-registration-method",
               "Unknown option: " + k);
       require(i + 1 < argc, "Missing value for " + k);
       require(!args.count(k), "Duplicate option: " + k);
@@ -416,7 +421,10 @@ int main(int argc, char **argv) {
       require(args.at("--enable-teaserpp") == "true" || args.at("--enable-teaserpp") == "false",
               "Expected true/false");
       s.registration.enable_teaserpp = args.at("--enable-teaserpp") == "true";
+      s.registration.coarse_registration_method = s.registration.enable_teaserpp ? "teaserpp" : "none";
     }
+    if (args.count("--coarse-registration-method"))
+      s.registration.coarse_registration_method = args.at("--coarse-registration-method");
     validateRegistrationSettings(s.registration);
     require(s.descriptor == "solid" || s.descriptor == "sc", "Descriptor must be solid or sc");
     require(s.target_window == "past" || s.target_window == "auto", "Invalid target window");
@@ -562,7 +570,8 @@ int main(int argc, char **argv) {
     report["descriptor"] = s.descriptor;
     report["candidate_pose_source"] = "optimized_poses.txt";
     report["cached_descriptors_used"] = true;
-    report["enable_teaserpp"] = s.registration.enable_teaserpp;
+    report["coarse_registration_method"] = std::string(coarseRegistrationMethod(s.registration));
+    report["enable_teaserpp"] = coarseRegistrationMethod(s.registration) == "teaserpp";
     report["existing_loop_measurements"] = old.size();
     report["baseline_active_loops"] = graph.activeLoops().size();
     report["graph_noise_source"] = "current backend YAML; saved loop measurements retained";
@@ -728,9 +737,10 @@ int main(int argc, char **argv) {
                      s.registration)
               << '\n';
         };
-        cb.coarse = [&](const RegistrationResult &r) {
+        cb.coarse = [&](std::string_view method, const RegistrationResult &r) {
           a.coarse_reason = r.reason;
-          log << "TEASER++ " << m.h << " -> " << q << " Stage=" << r.reason << " Pairs=" << r.pairs
+          log << (method == "teaserpp" ? "TEASER++ " : "KISS-Matcher ")
+              << m.h << " -> " << q << " Stage=" << r.reason << " Pairs=" << r.pairs
               << " Inliers=" << r.coarse_inliers << " RMSE=" << r.coarse_rmse
               << " TargetWindow=" << (forward ? "Forward" : "Past") << '\n';
         };

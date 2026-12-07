@@ -199,7 +199,8 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
         for key, value in info.manifest.get(group, {}).items():
             config['descriptor'][prefix + '_' + key] = value
     r = config['registration']
-    if r.get('enable_teaserpp', False):
+    coarse_method = r.get('coarse_registration_method') or ('teaserpp' if r.get('enable_teaserpp') else 'none')
+    if coarse_method == 'teaserpp':
         if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
             raise ValueError('FPFH radius must be larger than normal radius.')
         cap = r.get('correspondence_max_unique', 500)

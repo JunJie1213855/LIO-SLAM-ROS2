@@ -21,6 +21,7 @@ std::string number(double value, int precision) {
 }
 std::string title(std::string_view value) {
   if (value == "teaserpp") return "TEASER++";
+  if (value == "kiss_matcher") return "KISS-Matcher";
   std::string output;
   std::size_t start = 0;
   while (start < value.size()) {

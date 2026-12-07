@@ -1,4 +1,5 @@
 #include "rpgo/core/Backend.hpp"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include "Scancontext.h"
 #include "SessionRecorder.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
@@ -130,9 +131,9 @@ namespace rpgo
           settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
           settings_.pcm_lc_threshold);
       log(LogLevel::Info, "Odometry covariance mode=%s", settings_.odom_covariance_mode.c_str());
-      log(LogLevel::Info, "Loop registration: enable_teaserpp=%s compiled=%s TargetWindow=%s BudgetMs=%.0f",
-          settings_.registration.enable_teaserpp ? "true" : "false",
-          teaserppAvailable() ? "true" : "false", settings_.target_window.c_str(), settings_.registration_budget_ms);
+      log(LogLevel::Info, "Loop registration: coarse_registration_method=%s TargetWindow=%s BudgetMs=%.0f",
+          coarseRegistrationMethod(settings_.registration).data(), settings_.target_window.c_str(),
+          settings_.registration_budget_ms);
       // ！！！！ 工作线程 ！！！！
       worker_ = std::thread(&Impl::worker, this);
     }
@@ -544,9 +545,10 @@ namespace rpgo
             source->size(), target->size(), current->size()};
         log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
       };
-      callbacks.coarse = [&](const RegistrationResult &coarse) {
+      callbacks.coarse = [&](std::string_view method, const RegistrationResult &coarse) {
         log(LogLevel::Info,
-            "TEASER++ %zu -> %zu %s: Pairs=%zu CoarseInliers=%zu CoarseRMSE=%.4fm(<=%.4f) CoarseMs=%.1f Stage=%s TargetWindow=%s TargetFrames=%zu",
+            "%s %zu -> %zu %s: Pairs=%zu CoarseInliers=%zu CoarseRMSE=%.4fm(<=%.4f) CoarseMs=%.1f Stage=%s TargetWindow=%s TargetFrames=%zu",
+            method == "teaserpp" ? "TEASER++" : "KISS-Matcher",
             c.historical, task.index, coarse.accepted ? "CoarsePass" : "Rejected",
             coarse.pairs, coarse.coarse_inliers, coarse.coarse_rmse, s.coarse_max_rmse,
             coarse.coarse_ms, coarse.reason.c_str(), c.forward ? "Forward" : "Past", c.target.entries().size());

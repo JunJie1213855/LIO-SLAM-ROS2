@@ -35,7 +35,8 @@ PARAMETERS = [
     ('Registration', 'registration', 'registration_device', 'Device', 'choice', ['cpu'], None),
     ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
     ('Registration', 'backend', 'graph_solver', 'Graph solver', 'choice', ['kimera_pcm', 'isam2'], None),
-    ('Registration', 'registration', 'enable_teaserpp', 'Enable TEASER++', 'bool', None, None),
+    ('Registration', 'registration', 'coarse_registration_method', 'Coarse registration', 'choice',
+     ['none', 'teaserpp', 'kiss_matcher'], None),
     ('Registration', 'registration', 'registration_target_window', 'History window', 'choice', ['auto', 'past'], None),
     ('Registration', 'registration', 'registration_num_threads', 'CPU threads', 'int', 1, 64),
     ('Registration', 'registration', 'registration_voxel_size_m', 'Input voxel (m)', 'float', .01, 10),
@@ -75,10 +76,12 @@ PARAMETERS = [
     ('TEASER++', 'registration', 'teaser_exact_clique', 'Exact clique', 'bool', None, None),
     ('TEASER++', 'registration', 'teaser_max_clique_time_limit_s', 'Clique budget (s)', 'float', .001, 60),
     ('TEASER++', 'registration', 'teaser_max_clique_num_threads', 'Clique threads', 'int', 1, 64),
-    ('TEASER++', 'registration', 'coarse_residual_threshold_m', 'Coarse radius (m)', 'float', .001, 100),
-    ('TEASER++', 'registration', 'coarse_min_inliers', 'Coarse min. inliers', 'int', 3, 5000),
-    ('TEASER++', 'registration', 'coarse_min_inlier_ratio', 'Coarse inlier ratio', 'float', .001, 1),
-    ('TEASER++', 'registration', 'coarse_max_inlier_rmse_m', 'Coarse RMSE (m)', 'float', .001, 100),
+    ('KISS-Matcher', 'registration', 'kiss_matcher_voxel_size_m', 'KISS voxel (m)', 'float', .005, 10),
+    ('KISS-Matcher', 'registration', 'kiss_matcher_max_correspondences', 'Correspondence cap', 'int', 3, 10000),
+    ('Coarse quality', 'registration', 'coarse_residual_threshold_m', 'Coarse radius (m)', 'float', .001, 100),
+    ('Coarse quality', 'registration', 'coarse_min_inliers', 'Coarse min. inliers', 'int', 3, 5000),
+    ('Coarse quality', 'registration', 'coarse_min_inlier_ratio', 'Coarse inlier ratio', 'float', .001, 1),
+    ('Coarse quality', 'registration', 'coarse_max_inlier_rmse_m', 'Coarse RMSE (m)', 'float', .001, 100),
 ]
 
 
@@ -236,13 +239,18 @@ class OfflineRPGOWindow(MapWindow):
                 sections[section_name].add_child(gui.VGrid(2, .2*em))
             grid = sections[section_name].get_children()[0]
             value = self.profiles[group].get(key)
+            if key == 'coarse_registration_method' and not value:
+                value = 'teaserpp' if self.profiles[group].get('enable_teaserpp') else 'none'
             if value is None:
-                value = {'coarse_min_inlier_ratio': .05}.get(key, low if kind in ('int', 'float') else False)
+                defaults = {'coarse_min_inlier_ratio': .05, 'kiss_matcher_voxel_size_m': .5,
+                            'kiss_matcher_max_correspondences': 1000}
+                value = defaults.get(key, low if kind in ('int', 'float') else False)
             widget = self.parameter_widget(group, key, kind, value, low, high)
             grid.add_child(gui.Label(title)); grid.add_child(widget)
             self.fields[(group, key)] = (widget, kind)
             self.run_controls.append(widget)
-        self.fields[('registration', 'enable_teaserpp')][0].set_on_checked(lambda _: self.update_teaser_controls())
+        self.fields[('registration', 'coarse_registration_method')][0].set_on_selection_changed(
+            lambda *_: self.update_coarse_controls())
         io = self.section('Input / output', False)
         io.add_child(gui.Label('Sensor-to-body adapter YAML:'))
         self.adapter_edit = gui.TextEdit()
@@ -382,11 +390,11 @@ class OfflineRPGOWindow(MapWindow):
         if kind == 'bool':
             widget = gui.Checkbox('')
             widget.checked = bool(value)
-            if key == 'enable_teaserpp' and not self.capabilities.get('teaserpp'):
-                widget.checked = False
         elif kind == 'choice':
             widget = gui.Combobox()
             choices = list(low)
+            if key == 'coarse_registration_method':
+                choices = [method for method in choices if method == 'none' or self.capabilities.get(method)]
             if key == 'registration_algorithm' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
                 choices.append('ndt')
             if key == 'registration_device' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
@@ -524,19 +532,20 @@ class OfflineRPGOWindow(MapWindow):
         self.open_button.enabled = self.latest_result is not None
         self.mode.enabled = not busy and self.session_info is not None
         self.view_mode.enabled = not busy and self.latest_result is not None
-        self.update_teaser_controls()
+        self.update_coarse_controls()
         if not self.capabilities.get('query_ids') and not busy:
             self.status_label.text = 'Build the latest rpgo_session_recheck first.'
         self.redraw()
 
-    def update_teaser_controls(self):
-        toggle = self.fields[('registration', 'enable_teaserpp')][0]
-        toggle.enabled = not (self.running or self.loading) and bool(self.capabilities.get('teaserpp'))
-        if not self.capabilities.get('teaserpp'):
-            toggle.checked = False
-        keys = {p[2] for p in PARAMETERS if p[0] == 'TEASER++'}
-        for key in keys:
-            self.fields[('registration', key)][0].enabled = toggle.enabled and toggle.checked
+    def update_coarse_controls(self):
+        selector = self.fields[('registration', 'coarse_registration_method')][0]
+        selector.enabled = not (self.running or self.loading) and selector.number_of_items > 1
+        method = selector.selected_text
+        active = {'TEASER++': method == 'teaserpp', 'KISS-Matcher': method == 'kiss_matcher',
+                  'Coarse quality': method != 'none'}
+        for section, group, key, *_ in PARAMETERS:
+            if section in active:
+                self.fields[(group, key)][0].enabled = selector.enabled and active[section]
 
     def change_selection(self, picked, mode):
         if self.running or self.loading or self.poses is None:
@@ -748,6 +757,8 @@ class OfflineRPGOWindow(MapWindow):
             else: value = float(widget.double_value)
             profiles[group][key] = value
         profiles['adapter'] = yaml.safe_load(Path(self.adapter_edit.text_value).expanduser().read_text())['loop_backend_node']['ros__parameters']
+        registration = profiles['registration']
+        registration['enable_teaserpp'] = registration['coarse_registration_method'] == 'teaserpp'
         return profiles
 
     def start_run(self):

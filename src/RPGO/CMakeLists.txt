@@ -14,6 +14,13 @@ endif()
 
 get_filename_component(RPGO_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
 set(RPGO_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../Location/SuperLIO/third_party" CACHE PATH "Third-party source root")
+option(RPGO_WITH_KISS_MATCHER "Build optional KISS-Matcher coarse registration" OFF)
+set(RPGO_KISS_MATCHER_DIR "${RPGO_SOURCE_ROOT}/../../thirdparty/kiss-matcher-simplify"
+    CACHE PATH "Shared KISS-Matcher source root")
+if(RPGO_WITH_KISS_MATCHER)
+  add_subdirectory("${RPGO_KISS_MATCHER_DIR}/cpp/kiss_matcher"
+                   "${CMAKE_CURRENT_BINARY_DIR}/kiss_matcher" EXCLUDE_FROM_ALL)
+endif()
 set(RPGO_SCAN_CONTEXT_DIR "${RPGO_SOURCE_ROOT}/../Descriptor/SC/cpp/module/Scancontext" CACHE PATH "Scan Context core sources")
 set(RPGO_SOLID_DIR "${RPGO_SOURCE_ROOT}/../Descriptor/SOLID/cpp" CACHE PATH "SOLiD core sources")
 set(RPGO_FAST_GICP_DIR "${RPGO_THIRD_PARTY_DIR}/fast_gicp" CACHE PATH "fast_gicp source root")
@@ -93,6 +100,8 @@ add_library(rpgo_core SHARED
   src/core/RobustSolver.cpp
   src/core/Devices.cpp
   src/core/GicpRegistration.cpp
+  src/core/CoarseRegistration.cpp
+  src/core/KissMatcherRegistration.cpp
   src/core/TeaserRegistration.cpp
   src/core/LoopRegistration.cpp
   src/core/SubmapWindow.cpp
@@ -121,6 +130,10 @@ target_link_libraries(rpgo_core PUBLIC Eigen3::Eigen ${PCL_LIBRARIES}
 if(RPGO_WITH_TEASERPP)
   target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_TEASERPP)
   target_link_libraries(rpgo_core PRIVATE teaserpp::teaser_registration)
+endif()
+if(RPGO_WITH_KISS_MATCHER)
+  target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_KISS_MATCHER)
+  target_link_libraries(rpgo_core PRIVATE kiss_matcher::kiss_matcher_core)
 endif()
 if(RPGO_HAS_CUDA)
   target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_CUDA)

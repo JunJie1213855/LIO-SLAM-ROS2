@@ -57,6 +57,9 @@ namespace rpgo_ros
     // 设置
     auto &registration = settings.registration;
     registration.enable_teaserpp = declare_parameter<bool>("enable_teaserpp", false);
+    registration.coarse_registration_method = declare_parameter<std::string>("coarse_registration_method", "");
+    registration.kiss_matcher_voxel = positive("kiss_matcher_voxel_size_m", 0.5);
+    registration.kiss_matcher_max_correspondences = bounded("kiss_matcher_max_correspondences", 1000, 3, 10000);
     settings.target_window = declare_parameter<std::string>("registration_target_window", "past");
     registration.normal_radius = positive("fpfh_normal_radius_m", 1.0);
     registration.feature_radius = positive("fpfh_feature_radius_m", 2.5);

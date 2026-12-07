@@ -68,6 +68,7 @@
     - HBA/
     - BALM/
 - tools/：可直接运行的工具，内部模块位于 `tools/core/`
+- thirdparty/：工作区共享第三方源码和依赖说明
 - tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南
 - colcon_defaults.yaml：工作区构建设置

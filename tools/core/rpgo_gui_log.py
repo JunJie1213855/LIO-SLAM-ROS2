@@ -18,6 +18,8 @@ REASONS = {
     'few_fpfh_pairs': ('FPFH 对应点不足', 'Too few FPFH correspondences'),
     'degenerate_pairs': ('粗配准对应点退化', 'Degenerate coarse correspondences'),
     'invalid_teaser_transform': ('TEASER++ 变换无效', 'Invalid TEASER++ transform'),
+    'invalid_kiss_matcher_transform': ('KISS-Matcher 变换无效', 'Invalid KISS-Matcher transform'),
+    'few_kiss_matcher_pairs': ('KISS-Matcher 对应点不足', 'Too few KISS-Matcher correspondences'),
     'few_coarse_inliers': ('粗配准内点不足', 'Too few coarse inliers'),
     'coarse_rmse_exceeded': ('粗配准残差超限', 'Coarse RMSE exceeds threshold'),
     'degenerate_coarse_inliers': ('粗配准内点退化', 'Degenerate coarse inliers'),

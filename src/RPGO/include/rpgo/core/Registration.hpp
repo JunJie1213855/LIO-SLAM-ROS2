@@ -90,7 +90,10 @@ struct RegistrationSettings {
   double min_information_ratio = 1e-5;
   double max_translation = 5.0;
   double max_rotation_deg = 20.0;
-  bool enable_teaserpp = false; // Run only after the direct registration fails.
+  std::string coarse_registration_method; // Empty selects the legacy enable_teaserpp setting.
+  bool enable_teaserpp = false;
+  double kiss_matcher_voxel = 0.5;
+  int kiss_matcher_max_correspondences = 1000;
 };
 
 struct RegistrationResult {
