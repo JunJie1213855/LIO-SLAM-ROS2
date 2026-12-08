@@ -2,7 +2,6 @@
 
 #include "rpgo/core/Registration.hpp"
 #include <memory>
-#include <string_view>
 
 namespace rpgo {
 
@@ -30,7 +29,6 @@ public:
                            const RegistrationSettings &settings) const override;
 };
 
-std::string_view coarseRegistrationMethod(const RegistrationSettings &settings);
 bool kissMatcherAvailable();
 std::unique_ptr<CoarseRegistration> makeCoarseRegistration(const RegistrationSettings &settings);
 

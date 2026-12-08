@@ -219,7 +219,7 @@ python3 tools/nclt_se3_publisher.py \
 ## TEASER++ 构建：build_teaserpp.py
 
 ```bash
-git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
+git submodule update --init -- thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential
 source install/setup.bash

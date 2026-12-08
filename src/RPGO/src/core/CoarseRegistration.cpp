@@ -3,14 +3,8 @@
 
 namespace rpgo {
 
-std::string_view coarseRegistrationMethod(const RegistrationSettings &settings) {
-  if (!settings.coarse_registration_method.empty())
-    return settings.coarse_registration_method;
-  return settings.enable_teaserpp ? "teaserpp" : "none";
-}
-
 std::unique_ptr<CoarseRegistration> makeCoarseRegistration(const RegistrationSettings &settings) {
-  const auto method = coarseRegistrationMethod(settings);
+  const auto &method = settings.coarse_registration_method;
   if (method == "none")
     return nullptr;
   if (method == "teaserpp")

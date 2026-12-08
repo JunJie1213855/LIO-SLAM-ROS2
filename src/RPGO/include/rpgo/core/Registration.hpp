@@ -46,16 +46,13 @@ private:
 };
 
 struct RegistrationSettings {
-  // fast_gicp implementation and execution device; unsupported pairs fail
-  // early.
-  std::string algorithm = "gicp"; // gicp, gicp_st, vgicp, ndt
-  std::string device = "cpu";     // cpu, cuda (gpu is also accepted)
+  std::string algorithm = "gicp"; // gicp, gicp_st, vgicp
+  std::string device = "cpu";
   int num_threads = 4;
-  double transformation_epsilon =
-      5e-4; // metres; fast_gicp convergence, not PCL squared motion
-  double rotation_epsilon = 2e-3;
+  double transformation_epsilon = 5e-4; // metres of translational update
+  double rotation_epsilon = 2e-3;       // radians of rotational update
   double voxel_resolution =
-      1.0; // VGICP/NDT voxel edge, independent of scan downsampling
+      1.0; // VGICP voxel edge, independent of scan downsampling
   double voxel = 0.5;
   int min_points = 100;
   int max_source = 10000;
@@ -90,8 +87,7 @@ struct RegistrationSettings {
   double min_information_ratio = 1e-5;
   double max_translation = 5.0;
   double max_rotation_deg = 20.0;
-  std::string coarse_registration_method; // Empty selects the legacy enable_teaserpp setting.
-  bool enable_teaserpp = false;
+  std::string coarse_registration_method = "none"; // none, teaserpp, kiss_matcher
   double kiss_matcher_voxel = 0.5;
   int kiss_matcher_max_correspondences = 1000;
 };

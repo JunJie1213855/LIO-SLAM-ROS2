@@ -1,7 +1,8 @@
 # RPGO outdoor 配准；源子图与当前扫描的覆盖率须同时通过。
 loop_backend_node:
   ros__parameters:
-    enable_teaserpp: false  # Run FPFH/TEASER++ before refinement when enabled
+    # 粗配准方法可选 kiss_matcher、teaserpp 或 none。none 表示直接精配准。
+    coarse_registration_method: none
     registration_target_window: past
     # 配准方法设置
     registration_algorithm: gicp
@@ -32,10 +33,16 @@ loop_backend_node:
     registration_submap_max_duration_s: 6.0
     registration_submap_max_keyframes: 4
     registration_submap_max_travel_distance_m: 6.0
-    registration_voxel_size_m: 0.5
+    registration_voxel_size_m: 0.5  # RPGO 组装子图后的预采样体素，单位为米。
     registration_top_k: 3
 
-    # FPFH/TEASER++ 粗配准参数，仅在 enable_teaserpp 为 true 时使用。
+    # KISS-Matcher 参数，仅在选择 kiss_matcher 时生效。
+    # 内部体素大小（米），同时决定法向与 FPFH 邻域和内部噪声界。
+    kiss_matcher_voxel_size_m: 0.5
+    # 几何筛选前的特征对应点数上限，增大可能增加耗时。
+    kiss_matcher_max_correspondences: 1000
+
+    # FPFH/TEASER++ 参数，仅在实际选用 TEASER++ 时生效。
     fpfh_normal_radius_m: 1.0
     fpfh_feature_radius_m: 2.5
     fpfh_matching_mode: mutual_ratio
@@ -50,7 +57,9 @@ loop_backend_node:
     teaser_max_clique_num_threads: 2
     teaser_rotation_gnc_factor: 1.4
     teaser_rotation_cost_threshold: 0.000001
-    coarse_residual_threshold_m: 0.6
-    coarse_min_inliers: 6
-    coarse_min_inlier_ratio: 0.05
-    coarse_max_inlier_rmse_m: 0.5
+
+    # TEASER++ 与 KISS-Matcher 共用的粗解验收。精配准覆盖率由 quality_min_*_overlap 单独检查。
+    coarse_residual_threshold_m: 0.6  # 粗解下特征对应点计为内点的最大残差，单位为米。
+    coarse_min_inliers: 6  # 粗解需要的最少内点数。
+    coarse_min_inlier_ratio: 0.05  # 最低内点比例，0.05 表示特征对应点的 5%。
+    coarse_max_inlier_rmse_m: 0.5  # 粗配准内点 RMSE 上限，单位为米。

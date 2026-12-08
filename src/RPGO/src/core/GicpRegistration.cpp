@@ -3,20 +3,57 @@
 #include <Eigen/Eigenvalues>
 #include <chrono>
 #include <cmath>
-#include <fast_gicp/gicp/fast_gicp.hpp>
-#include <fast_gicp/gicp/fast_gicp_st.hpp>
-#include <fast_gicp/gicp/fast_vgicp.hpp>
 #include <limits>
 #include <pcl/common/centroid.h>
 #include <pcl/common/transforms.h>
 #include <pcl/kdtree/kdtree_flann.h>
-#ifdef RPGO_HAS_CUDA
-#include <fast_gicp/gicp/fast_vgicp_cuda.hpp>
-#include <fast_gicp/ndt/ndt_cuda.hpp>
-#endif
+#include <small_gicp/ann/gaussian_voxelmap.hpp>
+#include <small_gicp/ann/kdtree_omp.hpp>
+#include <small_gicp/factors/gicp_factor.hpp>
+#include <small_gicp/pcl/pcl_proxy.hpp>
+#include <small_gicp/registration/reduction_omp.hpp>
+#include <small_gicp/registration/registration.hpp>
+#include <small_gicp/util/normal_estimation_omp.hpp>
 
 namespace rpgo
 {
+  namespace
+  {
+    small_gicp::RegistrationResult align(const RegistrationCloud &source,
+                                         const RegistrationCloud &target,
+                                         const RegistrationSettings &s,
+                                         const Eigen::Isometry3d &initial)
+    {
+      const int threads = s.algorithm == "gicp_st" ? 1 : s.num_threads;
+      const small_gicp::KdTreeBuilderOMP builder(threads);
+      std::vector<Eigen::Matrix4d> source_covariances, target_covariances;
+      small_gicp::PointCloudProxy<pcl::PointXYZI> source_points(source, source_covariances);
+      small_gicp::PointCloudProxy<pcl::PointXYZI> target_points(target, target_covariances);
+      const small_gicp::UnsafeKdTree source_tree(source_points, builder);
+      const small_gicp::UnsafeKdTree target_tree(target_points, builder);
+      small_gicp::estimate_covariances_omp(source_points, source_tree, s.covariance_neighbors, threads);
+      small_gicp::estimate_covariances_omp(target_points, target_tree, s.covariance_neighbors, threads);
+
+      small_gicp::Registration<small_gicp::GICPFactor, small_gicp::ParallelReductionOMP> registration;
+      registration.criteria.translation_eps = s.transformation_epsilon;
+      registration.criteria.rotation_eps = s.rotation_epsilon;
+      registration.reduction.num_threads = threads;
+      registration.rejector.max_dist_sq = s.correspondence_distance * s.correspondence_distance;
+      registration.optimizer.max_iterations = s.max_iterations;
+
+      if (s.algorithm == "vgicp")
+      {
+        small_gicp::GaussianVoxelMap voxels(s.voxel_resolution);
+        // Include face-adjacent cells so a small pose update does not lose
+        // correspondences on walls that lie on a voxel boundary.
+        voxels.set_search_offsets(7);
+        voxels.insert(target_points);
+        return registration.align(voxels, source_points, voxels, initial);
+      }
+      return registration.align(target_points, source_points, target_tree, initial);
+    }
+  } // namespace
+
   RegistrationResult registerSubmaps(const RegistrationCloud::ConstPtr &source,
                                      const RegistrationCloud::ConstPtr &target,
                                      const RegistrationCloud::ConstPtr &current,
@@ -28,52 +65,6 @@ namespace rpgo
     seed.transform = initial;
     return refineRegister(source, target, current, settings, seed);
   }
-
-  namespace
-  {
-    using Point = pcl::PointXYZI;
-    using Registration = fast_gicp::LsqRegistration<Point, Point>;
-    std::unique_ptr<Registration> makeRegistration(const RegistrationSettings &s)
-    {
-      validateRegistrationSettings(s);
-      if (s.device == "cpu")
-      {
-        if (s.algorithm == "gicp_st")
-        {
-          auto r =
-              std::make_unique<fast_gicp::FastGICPSingleThread<Point, Point>>();
-          r->setCorrespondenceRandomness(s.covariance_neighbors);
-          return r;
-        }
-        if (s.algorithm == "vgicp")
-        {
-          auto r = std::make_unique<fast_gicp::FastVGICP<Point, Point>>();
-          r->setNumThreads(s.num_threads);
-          r->setCorrespondenceRandomness(s.covariance_neighbors);
-          r->setResolution(s.voxel_resolution);
-          return r;
-        }
-        auto r = std::make_unique<fast_gicp::FastGICP<Point, Point>>();
-        r->setNumThreads(s.num_threads);
-        r->setCorrespondenceRandomness(s.covariance_neighbors);
-        return r;
-      }
-#ifdef RPGO_HAS_CUDA
-      if (s.algorithm == "ndt")
-      {
-        auto r = std::make_unique<fast_gicp::NDTCuda<Point, Point>>();
-        r->setResolution(s.voxel_resolution);
-        return r;
-      }
-      auto r = std::make_unique<fast_gicp::FastVGICPCuda<Point, Point>>();
-      r->setCorrespondenceRandomness(s.covariance_neighbors);
-      r->setResolution(s.voxel_resolution);
-      return r;
-#else
-      throw std::invalid_argument("RPGO was built without CUDA");
-#endif
-    }
-  } // namespace
 
   // 精配准保持 source->target 的变换方向；GICP 利用局部协方差约束点云对齐。
   // coarse_pass 只允许进入本函数，最终还需覆盖率、残差及几何可观性验收。
@@ -107,32 +98,16 @@ namespace rpgo
             static_cast<std::size_t>(s.covariance_neighbors))
       return finish("few_gicp_points");
 
-    // 初值可以来自 TEASER++ 或连续 LIO 的相对位姿。
+    // 初值来自粗配准或基于里程计与描述子偏航的估计。
     const Eigen::Matrix4d coarse = out.transform;
 
-    // gicp 精配准
-    auto implementation = makeRegistration(s);
-    auto &gicp = *implementation;
-    // 设置输入输出
-    gicp.setInputSource(source);
-    gicp.setInputTarget(target);
-
-    // 设置迭代参数
-    gicp.setMaximumIterations(s.max_iterations);
-    gicp.setMaxCorrespondenceDistance(s.correspondence_distance);
-    gicp.setTransformationEpsilon(s.transformation_epsilon);
-    gicp.setRotationEpsilon(s.rotation_epsilon);
-    gicp.setEuclideanFitnessEpsilon(1e-6);
-    RegistrationCloud aligned;
-
-    // 开始对齐
-    gicp.align(aligned, coarse.cast<float>());
-    // PCL 返回的已是含粗初值的总变换，不能再次乘 coarse，否则会发生重复变换。
-    out.transform = gicp.getFinalTransformation()
-                        .cast<double>(); // already includes coarse initial guess
-    if (!gicp.hasConverged() || aligned.empty() ||
-        !validRigidTransform(out.transform))
+    validateRegistrationSettings(s);
+    const auto fine = align(*source, *target, s, Eigen::Isometry3d(coarse));
+    out.transform = fine.T_target_source.matrix();
+    if (!fine.converged || !validRigidTransform(out.transform))
       return finish("gicp_not_converged");
+    RegistrationCloud aligned;
+    pcl::transformPointCloud(*source, aligned, out.transform.cast<float>().eval());
     // 限制的是粗解到精解的修正量，而不是传感器距地图原点的绝对位置/角度。
     const Eigen::Matrix4d correction = coarse.inverse() * out.transform;
     if (correction.block<3, 1>(0, 3).norm() > s.max_translation ||

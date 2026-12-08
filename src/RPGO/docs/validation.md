@@ -1,5 +1,7 @@
 # 拆分验证记录（2026-11-26）
 
+本页前几节记录的是迁移到 small_gicp 之前的版本。当前构建命令见 [RPGO README](../README.md)。
+
 环境：WSL Ubuntu 22.04、ROS 2 Humble、GCC、CUDA 12.1、RTX 4060 Ti。源码所在工作区 `/home/ros/rosws/SuperLIO_GLIM_ROS2`。验证使用独立的 `build/refactor_ros` 和 `install/refactor_ros`。验证完成后已按要求移除 `src/rpgo` 软链接；这些历史构建产物引用旧源码路径，重新构建应使用 README 中显式指定包路径的命令及新的构建目录。
 
 ## 已通过
@@ -85,7 +87,7 @@ ctest --test-dir build/rpgo --output-on-failure
 
 ```bash
 cmake -S src/RPGO -B build/rpgo_integrated_clean \
-  -DCMAKE_BUILD_TYPE=Release -DRPGO_BUILD_ROS2=OFF -DRPGO_WITH_CUDA=OFF \
+  -DCMAKE_BUILD_TYPE=Release -DRPGO_BUILD_ROS2=OFF \
   -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM \
   -DCMAKE_INSTALL_PREFIX="$PWD/install/rpgo_integrated_clean"
 cmake --build build/rpgo_integrated_clean --parallel 2

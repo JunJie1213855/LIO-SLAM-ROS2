@@ -105,7 +105,7 @@ namespace rpgo
                                     const RegistrationCloud::ConstPtr &target,
                                     const RegistrationSettings &s)
   {
-    if (coarseRegistrationMethod(s) != "teaserpp") {
+    if (s.coarse_registration_method != "teaserpp") {
       RegistrationResult disabled;
       disabled.reason = "teaser_disabled";
       return disabled;

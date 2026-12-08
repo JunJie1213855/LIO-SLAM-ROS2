@@ -111,7 +111,15 @@ int main(int argc,char** argv) {
         executor.spin_some(std::chrono::milliseconds(5));std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     }
-    for(int i=0;i<100;++i){executor.spin_some(std::chrono::milliseconds(5));std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+    // Drain through the final scan timestamp. The queued processing time
+    // depends on the executor and on concurrent registration work.
+    const double latest_scan_threshold = base + frames * .1 - .15;
+    const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < drain_deadline &&
+           (poses.empty() || rclcpp::Time(poses.back().header.stamp).seconds() <= latest_scan_threshold)) {
+      executor.spin_some(std::chrono::milliseconds(5));
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     double handoff=-1;
     for(const auto& path:paths) {
       require(path.header.frame_id=="world","path is not in world");
@@ -134,7 +142,8 @@ int main(int argc,char** argv) {
       }
     }
     require(local_count>=8 && world_count>=5,"missing local tracking or world handoff");
-    require(previous>base+frames*.1-.15,"latest scan was not retained");
+    require(previous > latest_scan_threshold,
+            "latest scan was not retained: last odometry stamp=" + std::to_string(previous));
     require(max_error<.35,"world trajectory inconsistent with moving sensor: "+std::to_string(max_error));
     bool have_imu=false;
     for(const auto& tf:transforms) {

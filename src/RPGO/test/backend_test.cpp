@@ -89,20 +89,18 @@ int main() {
     registration(target, "gicp", "cpu");
     registration(target, "gicp_st", "cpu");
     registration(target, "vgicp", "cpu");
-    if (devices.cuda_compiled && devices.cuda_device_count) {
-      registration(target, "vgicp", "cuda");
-      registration(target, "ndt", "cuda");
-    } else {
-      rpgo::RegistrationSettings gpu;
-      gpu.algorithm = "vgicp";
-      gpu.device = "cuda";
+    for (const auto &[algorithm, device] :
+         {std::pair{"vgicp", "cuda"}, std::pair{"ndt", "cpu"}}) {
+      rpgo::RegistrationSettings unsupported;
+      unsupported.algorithm = algorithm;
+      unsupported.device = device;
       bool rejected = false;
       try {
-        rpgo::validateRegistrationSettings(gpu);
+        rpgo::validateRegistrationSettings(unsupported);
       } catch (const std::exception &) {
         rejected = true;
       }
-      check(rejected, "Unavailable CUDA did not fail explicitly");
+      check(rejected, "Unsupported registration algorithm or device was accepted");
     }
     rpgo::Settings settings;
     settings.loop_min_time_separation_s = 0;

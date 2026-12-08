@@ -27,7 +27,7 @@ class SessionRecheckTest(unittest.TestCase):
             (self.config / name).mkdir(parents=True)
         configs = {
             'backend/nclt.yaml': {},
-            'registration/nclt.yaml': {'enable_teaserpp': False},
+            'registration/nclt.yaml': {'coarse_registration_method': 'none'},
             'descriptor/nclt.yaml': {'descriptor': 'sc', 'sc_num_rings': 2, 'sc_num_sectors': 4},
             'adapter/se3_lio_nclt.yaml': {'body_from_sensor': [0.] * 6},
         }
@@ -78,7 +78,7 @@ class SessionRecheckTest(unittest.TestCase):
         saved.write_text(saved.read_text().replace('1 0 0 2 ', '1 0 0 0.5 '))
         profiles = {
             'backend/nclt.yaml': {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 1.},
-            'registration/nclt.yaml': {'enable_teaserpp': False,
+            'registration/nclt.yaml': {'coarse_registration_method': 'none',
                                        'registration_submap_max_keyframes': 1,
                                        'registration_min_points': 100},
         }
@@ -99,10 +99,12 @@ class SessionRecheckTest(unittest.TestCase):
                  if line.startswith('EDGE_SE3:QUAT')]
         self.assertEqual(edges, [['0', '1', '1', '0', '0'], ['1', '2', '1', '0', '0']])
 
-    def test_teaserpp_rejection_reports_only_the_coarse_stage(self):
-        capabilities = subprocess.check_output([str(BINARY), '--capabilities'], text=True, timeout=10)
-        if not yaml.safe_load(capabilities)['teaserpp']:
-            self.skipTest('Build with TEASER++ first')
+    def test_coarse_rejection_reports_only_the_coarse_stage(self):
+        capabilities = yaml.safe_load(subprocess.check_output(
+            [str(BINARY), '--capabilities'], text=True, timeout=10))
+        methods = [method for method in ('teaserpp', 'kiss_matcher') if capabilities.get(method)]
+        if not methods:
+            self.skipTest('Build with TEASER++ or KISS-Matcher first')
 
         profiles = {
             'backend/nclt.yaml': {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 10.},
@@ -113,16 +115,20 @@ class SessionRecheckTest(unittest.TestCase):
             (self.config / filename).write_text(
                 yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
 
-        output = self.root / 'teaser_only'
-        result = self.run_tool(output, '--coarse-registration-method', 'teaserpp', query=2)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Query 2 <- 0 few_points graph=not_selected', result.stdout)
-        with (output / 'candidates.csv').open() as report:
-            row, = csv.DictReader(report)
-        self.assertEqual(row['coarse_stage'], 'few_points')
-        self.assertEqual(row['fine_stage'], '')
-        self.assertEqual(row['source_overlap'], '')
-        self.assertEqual(row['current_overlap'], '')
+        for method in methods:
+            with self.subTest(method=method):
+                output = self.root / method
+                result = self.run_tool(output, '--coarse-registration-method', method, query=2)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Query 2 <- 0 few_points graph=not_selected', result.stdout)
+                report = yaml.safe_load((output / 'summary.yaml').read_text())
+                self.assertEqual(report['coarse_registration_method'], method)
+                with (output / 'candidates.csv').open() as report:
+                    row, = csv.DictReader(report)
+                self.assertEqual(row['coarse_stage'], 'few_points')
+                self.assertEqual(row['fine_stage'], '')
+                self.assertEqual(row['source_overlap'], '')
+                self.assertEqual(row['current_overlap'], '')
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
         solid = self.session / 'SOLiDs'

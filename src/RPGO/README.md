@@ -1,6 +1,6 @@
 # RPGO
 
-独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、fast_gicp、Scan Context、SOLiD 和 GTSAM；PCM 与求解器源码已由 Kimera-RPGO 移植并内置；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
+独立的松耦合回环与位姿图优化库。核心依赖 Eigen、PCL、small_gicp、Scan Context、SOLiD 和 GTSAM；PCM 与求解器源码已由 Kimera-RPGO 移植并内置；不依赖 ROS、SuperLIO、IMU 状态或前端内部地图。ROS 2 适配层是同名的独立 `rpgo` 包。
 
 工作区路径为 `src/RPGO`。可直接运行的 SuperLIO / SE3LIO 启动、bag 播放与地图保存步骤见 [Quickstart 在线回环示例](../../docs/quickstart.md#三urbannav-在线回环与地图保存)。通过 [独立描述子配置](#描述子独立配置) 选择 SC/SOLiD，通过 `session_dir` 启用 Session 录制。录制目录在正常退出时完成；默认分箱格式支持现有离线对齐，自定义几何的限制见配置说明。见 [四阶段流程](../../docs/quickstart.md#二unitree-四阶段流程)。
 
@@ -25,22 +25,19 @@ RPGO/
   examples/          独立 find_package(rpgo) 外部 LIO 消费示例
 ```
 
-源码位于 `src/RPGO`。工作区从 `src/` 自动发现该包。Scan Context 源码位于 `src/Descriptor/SC`，fast_gicp 位于根目录的 `thirdparty/fast_gicp`。可通过 CMake 参数 `RPGO_THIRD_PARTY_DIR`、`RPGO_FAST_GICP_DIR` 或 `RPGO_KISS_MATCHER_DIR` 覆盖默认路径。 [第三方依赖](../../thirdparty/README.md)
+源码位于 `src/RPGO`。工作区从 `src/` 自动发现该包。Scan Context 源码位于 `src/Descriptor/SC`，small_gicp 位于根目录的 `thirdparty/small_gicp`。可通过 CMake 参数 `RPGO_THIRD_PARTY_DIR`、`RPGO_SMALL_GICP_DIR` 或 `RPGO_KISS_MATCHER_DIR` 覆盖默认路径。 [第三方依赖](../../thirdparty/README.md)
 
-## 算法与设备
+## 精配准算法
 
-| registration_algorithm | CPU | CUDA/GPU |
-|---|---|---|
-| gicp | FastGICP，默认 | 不支持 |
-| gicp_st | FastGICPSingleThread | 不支持 |
-| vgicp | FastVGICP | FastVGICPCuda |
-| ndt | 不支持 | NDTCuda |
+| `registration_algorithm` | small_gicp 的 CPU 算法 |
+| --- | --- |
+| `gicp` | 多线程 GICP，默认 |
+| `gicp_st` | 单线程 GICP |
+| `vgicp` | 多线程 VGICP |
 
-`registration_device` 默认 `cpu`，GPU 使用 `cuda` 或别名 `gpu`。`registration_num_threads` 控制 CPU 并行度；`registration_voxel_resolution_m` 控制 VGICP/NDT 内部体素，与点云预降采样大小独立。所有后端共用覆盖率、MSE、修正幅度和几何退化检查。
-
-编译参数 `RPGO_WITH_CUDA=AUTO` 默认自动检测 **Linux nvcc、CUDA toolkit 和 nvbio**。缺少编译环境时正常生成 CPU 版本；`OFF` 强制 CPU 版本，`ON` 要求 CUDA 条件齐全，否则明确报错。是否启用编译不取决于构建机器当前是否接有 GPU，运行时仍默认 CPU。GPU 模式启动时通过 CUDA runtime 查询设备；未编入 CUDA、没有可用 GPU 或组合不受支持时明确拒绝，不静默更换算法。
-
-启动日志显示 CPU 线程数、CUDA 编译状态、可用 GPU 数和实际算法/设备。本项目使用 fast_gicp 上游源码，不修改供应商算法。
+`registration_device` 使用 `cpu`。`registration_num_threads` 控制多线程算法的并行度，`registration_voxel_resolution_m` 控制 VGICP 的内部体素尺寸。
+VGICP 搜索当前体素及 6 个面邻接体素，以保持跨体素边界处的对应关系。
+RPGO 回环和 SuperLIO 重定位共用同一个精配准入口，使用同一套覆盖率、MSE、修正幅度和几何退化检查。
 
 ## 构建
 
@@ -50,7 +47,7 @@ RPGO/
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
+git submodule update --init -- thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential --packages-select rpgo
 source "$WS_DIR/install/setup.bash"
@@ -58,20 +55,18 @@ source "$WS_DIR/install/setup.bash"
 
 只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。工作区的 `colcon.meta` 为 RPGO 启用 TEASER++ 编译，因此首次构建先运行上面的依赖构建命令。
 只需要直接 GICP 时可追加 `--cmake-args -DRPGO_WITH_TEASERPP=OFF`；独立 CMake 构建默认 OFF。
-粗配准由 `coarse_registration_method` 选择。留空时沿用 `enable_teaserpp`，默认关闭。
+粗配准由 `coarse_registration_method` 选择，默认 `none`。NCLT 配准配置使用 `teaserpp`。
 离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
 
 PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`。上游来源和许可证见 [licenses](licenses/README.md)。
 
 移植来源、原始提交、许可证和文件映射见 [licenses/README.md](licenses/README.md)。内部求解器命名空间统一为 `rpgo::detail`，最大团模块为 `rpgo::detail::FMC`；对外接口仍为 `rpgo::Backend` 等。统一使用 `rpgo/core/Backend.hpp`、`rpgo/core/Registration.hpp`、`rpgo/core/MapWriter.hpp`，所有转发头文件已移除，工作区内调用及示例均使用实际定义所在的路径。PCM 为头文件模板实现，位于 `include/rpgo/outlier/`。
 
-GPU 构建需要在工作区根目录执行 `git -C thirdparty/fast_gicp submodule update --init -- thirdparty/nvbio`。CUDA toolkit 与宿主编译器应互相兼容；架构可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 显式指定。WSL 使用 Linux CUDA toolkit，而不是 Windows PATH 中的 nvcc.exe。
-
 纯 C++ 构建与安装（无需 source ROS）：
 
 ```bash
 cmake -S src/RPGO -B build/rpgo_standalone \
-  -DCMAKE_BUILD_TYPE=Release -DRPGO_BUILD_ROS2=OFF -DRPGO_WITH_CUDA=AUTO \
+  -DCMAKE_BUILD_TYPE=Release -DRPGO_BUILD_ROS2=OFF \
   -DGTSAM_DIR=/usr/local/lib/cmake/GTSAM
 cmake --build build/rpgo_standalone --parallel 2
 ctest --test-dir build/rpgo_standalone --output-on-failure
@@ -88,7 +83,7 @@ RPGO 仅保留三维位姿路径：`gtsam::Pose3` / `SE(3)`，包含 XYZ 和 rol
 默认处理链为（PCM 源码内置于 RPGO）：
 
 ```text
-连续 LIO → Scan Context 候选 → fast_gicp 几何验证
+连续 LIO → Scan Context 候选 → small_gicp 精配准与几何验证
         → Kimera PCM3D 一致性图与团选择 → LM 优化 → 校正轨迹 / 地图
 ```
 
@@ -122,12 +117,10 @@ GICP 日志使用 ANSI 局部颜色和首字母大写的字段名：`Initial`、
 
 ```bash
 ros2 launch super_lio_slam vlp32.launch.py rviz:=true
-# 另一个终端，仅启动独立 RPGO 后端，运行默认 CPU：
+# 另一个终端启动 RPGO，默认使用 CPU GICP
 ros2 launch rpgo rpgo.launch.py
-# CPU VGICP：
-ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_device:=cpu
-# CUDA VGICP（需编译及运行设备支持）：
-ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp registration_device:=cuda
+# 选择 VGICP
+ros2 launch rpgo rpgo.launch.py registration_algorithm:=vgicp
 ```
 
 SE(3)-LIO 使用 `ros2 launch se3_lio run.launch.py` 启动前端，在另一个终端用 `ros2 launch rpgo rpgo.launch.py` 启动后端。UrbanNav 前端用 `urbannav.yaml`，RPGO 四类配置选择各自的 `outdoor.yaml`，前后端均设置 `use_sim_time:=true`。TF 为 `map → world → base_link`，可通过 `save_map_on_shutdown:=true` 在退出时保存地图。
@@ -424,14 +417,13 @@ ros2 launch rpgo rpgo.launch.py \
 | `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
 | `descriptor` | 检索描述子，`sc` 或 `solid` |
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
-| `coarse_registration_method` | `none` 直接配准，`teaserpp` 先粗配准后精配准，`kiss_matcher` 为直接配准失败后的粗配准方法 |
-| `enable_teaserpp` | 旧配置兼容项。粗配准方法留空时，`true` 选择 TEASER++ |
+| `coarse_registration_method` | `none` 直接精配准，`teaserpp` 或 `kiss_matcher` 先粗配准再精配准 |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
 | `graph_odom_covariance_mode` | `fixed`（默认）或 `pose_marginals`，从同步的前端位姿协方差近似计算在线里程计边权重 |
 | `pcm_odom_threshold` / `pcm_lc_threshold` | 里程计一致性/回环两两一致性 Mahalanobis 门槛，非米/度；前者负值关闭对应检查 |
-| `registration_algorithm` | `gicp`、`gicp_st`、`vgicp` 或 `ndt`；设备支持矩阵见上文 |
-| `registration_device` | `cpu`、`cuda`（别名 `gpu`）；需满足编译与运行条件 |
+| `registration_algorithm` | `gicp`、`gicp_st` 或 `vgicp` |
+| `registration_device` | `cpu` |
 | `registration_num_threads` | CPU 配准线程数 |
 | `registration_voxel_resolution_m` | VGICP/NDT 内部体素尺寸，米，不是输入预采样尺寸 |
 | `input_mode` | `topics` 接标准点云/里程计；`keyframes` 接 RPGO KeyFrame 消息 |
@@ -534,11 +526,11 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
 
 ### 回环粗配准和精配准
 
-- `teaserpp` 先用 FPFH + TEASER++ 估计完整刚体变换。粗解通过后以该变换为初值执行一次 GICP 精配准，粗解被拒绝时结束该候选。
 - `none` 用描述子偏航和连续里程计提供初值，直接进入精配准。
-- `kiss_matcher` 在直接配准失败后执行 KISS-Matcher 粗配准。粗解通过后再精配准。
+- `teaserpp` 用 FPFH + TEASER++ 计算初始刚体变换。
+- `kiss_matcher` 用 KISS-Matcher 计算初始刚体变换。
 
-在线和离线使用同一流程。精配准结果通过双覆盖率、MSE、修正幅度和几何退化验收后交给 PCM / PGO。
+在线和离线使用同一流程。粗解通过后以该变换为初值执行一次精配准，粗解被拒绝时结束该候选。精配准结果通过双覆盖率、MSE、修正幅度和几何退化验收后交给 PCM / PGO。
 
 KISS-Matcher 位于 [工作区 thirdparty](../../thirdparty/README.md)，依赖 Eigen3、TBB、OpenMP、ROBIN（含 PMC）、FLANN 和 LZ4。启用构建：
 
@@ -561,8 +553,8 @@ NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点�
 ```
 
 启动日志会输出选择的 `coarse_registration_method`、窗口策略和查询预算。
-`TEASER++ h -> q CoarsePass` 只表示粗解通过，接着检查 `GICP ... Initial=TEASER++`；
-只有 `Loop ... Stage=GraphSelected` 才表示被图优化器选中。
+`TEASER++ h -> q CoarsePass` 或 `KISS-Matcher h -> q CoarsePass` 表示粗解通过，接着检查 `GICP ... Initial=TEASER++` 或 `GICP ... Initial=KISS-Matcher`。
+`Loop ... Stage=GraphSelected` 表示回环被图优化器选中。
 NCLT 每次查询软预算为 4000 ms，最多三个候选；队列仍有界。若出现队列丢弃，可降低发布速率（如 `--rate 0.5`）。
 局部 4 组失败帧对与 4 组不同地点对照已验证；这不是完整序列的精度或 PCM 接受率保证。
 
@@ -631,7 +623,7 @@ ros2 run rpgo rpgo_session_recheck \
   --session "$SESSION" --output "$OUT" \
   --config-root "$PWD/src/RPGO/config" \
   --query-begin 3697 --query-end 3727 \
-  --enable-teaserpp true --save-map --map-voxel 0.2
+  --coarse-registration-method teaserpp --save-map --map-voxel 0.2
 ```
 
 `OUT` 必须尚不存在，且不能在源 Session 内；工具拒绝覆盖已有输出。
@@ -648,7 +640,6 @@ ros2 run rpgo rpgo_session_recheck \
 | `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
 | `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
 | `--coarse-registration-method` | `none`、`teaserpp` 或 `kiss_matcher`，覆盖 YAML 中的粗配准方法 |
-| `--enable-teaserpp` | `true` / `false`，覆盖 YAML 开关，适合做消融对照 |
 | `--save-map` | 在完整 Session 之外额外生成校正后的全局 PCD |
 | `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |
 

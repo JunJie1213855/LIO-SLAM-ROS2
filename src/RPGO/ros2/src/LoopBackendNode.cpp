@@ -56,8 +56,8 @@ namespace rpgo_ros
 
     // 设置
     auto &registration = settings.registration;
-    registration.enable_teaserpp = declare_parameter<bool>("enable_teaserpp", false);
-    registration.coarse_registration_method = declare_parameter<std::string>("coarse_registration_method", "");
+    registration.coarse_registration_method = declare_parameter<std::string>(
+        "coarse_registration_method", registration.coarse_registration_method);
     registration.kiss_matcher_voxel = positive("kiss_matcher_voxel_size_m", 0.5);
     registration.kiss_matcher_max_correspondences = bounded("kiss_matcher_max_correspondences", 1000, 3, 10000);
     settings.target_window = declare_parameter<std::string>("registration_target_window", "past");
@@ -251,12 +251,10 @@ namespace rpgo_ros
     session_dir_ = settings.session_dir;
     const auto device = rpgo::detectDevices();
     RCLCPP_INFO(get_logger(),
-                "RPGO devices: CPU threads=%u CUDA compiled=%s GPUs=%d "
-                "status=%s; selected=%s/%s",
-                device.cpu_threads, device.cuda_compiled ? "yes" : "no",
-                device.cuda_device_count, device.cuda_status.c_str(),
+                "RPGO registration: small_gicp %s on CPU with %d thread(s) (%u available)",
                 settings.registration.algorithm.c_str(),
-                settings.registration.device.c_str());
+                settings.registration.algorithm == "gicp_st" ? 1 : settings.registration.num_threads,
+                device.cpu_threads);
 
     const auto output_qos = rclcpp::QoS(1).reliable().transient_local();
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/lio_slam/odom", 10);
@@ -357,7 +355,7 @@ namespace rpgo_ros
     map_thread_ = std::thread(&LoopBackendNode::mapWorker, this);
     RCLCPP_INFO(
         get_logger(),
-        "Loop backend ready: RPGO %s + fast_gicp + %s; input=%s; session=%s",
+        "Loop backend ready: RPGO %s + small_gicp + %s; input=%s; session=%s",
         settings.descriptor == "solid" ? "SOLiD" : "Scan Context",
         settings.graph_solver.c_str(), input_mode_.c_str(),
         session_dir_.empty() ? "off" : session_dir_.c_str());

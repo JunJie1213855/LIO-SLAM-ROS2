@@ -32,7 +32,6 @@ from .rpgo_gui_log import LoopLog, wrap_log
 # section, YAML group, key, label, type, lower bound / choices, upper bound
 PARAMETERS = [
     ('Registration', 'registration', 'registration_algorithm', 'Algorithm', 'choice', ['gicp', 'gicp_st', 'vgicp'], None),
-    ('Registration', 'registration', 'registration_device', 'Device', 'choice', ['cpu'], None),
     ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
     ('Registration', 'backend', 'graph_solver', 'Graph solver', 'choice', ['kimera_pcm', 'isam2'], None),
     ('Registration', 'registration', 'coarse_registration_method', 'Coarse registration', 'choice',
@@ -239,10 +238,9 @@ class OfflineRPGOWindow(MapWindow):
                 sections[section_name].add_child(gui.VGrid(2, .2*em))
             grid = sections[section_name].get_children()[0]
             value = self.profiles[group].get(key)
-            if key == 'coarse_registration_method' and not value:
-                value = 'teaserpp' if self.profiles[group].get('enable_teaserpp') else 'none'
             if value is None:
-                defaults = {'coarse_min_inlier_ratio': .05, 'kiss_matcher_voxel_size_m': .5,
+                defaults = {'coarse_registration_method': 'none', 'coarse_min_inlier_ratio': .05,
+                            'kiss_matcher_voxel_size_m': .5,
                             'kiss_matcher_max_correspondences': 1000}
                 value = defaults.get(key, low if kind in ('int', 'float') else False)
             widget = self.parameter_widget(group, key, kind, value, low, high)
@@ -395,10 +393,6 @@ class OfflineRPGOWindow(MapWindow):
             choices = list(low)
             if key == 'coarse_registration_method':
                 choices = [method for method in choices if method == 'none' or self.capabilities.get(method)]
-            if key == 'registration_algorithm' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
-                choices.append('ndt')
-            if key == 'registration_device' and self.capabilities.get('cuda') and self.capabilities.get('gpu_count', 0):
-                choices.append('cuda')
             for choice in choices:
                 widget.add_item(choice)
             widget.selected_text = str(value) if value in choices else choices[0]
@@ -757,8 +751,6 @@ class OfflineRPGOWindow(MapWindow):
             else: value = float(widget.double_value)
             profiles[group][key] = value
         profiles['adapter'] = yaml.safe_load(Path(self.adapter_edit.text_value).expanduser().read_text())['loop_backend_node']['ros__parameters']
-        registration = profiles['registration']
-        registration['enable_teaserpp'] = registration['coarse_registration_method'] == 'teaserpp'
         return profiles
 
     def start_run(self):

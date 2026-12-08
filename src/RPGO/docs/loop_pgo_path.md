@@ -250,7 +250,7 @@ R_0=R_z(\psi_{\mathrm{SC}}-\psi_{\mathrm{LIO}})R_{HC}^{\mathrm{LIO}},
 
 若该初值未通过 GICP 验收且不同于原始 LIO 初值，后端可用 \(T_{HC}^{\mathrm{LIO}}\) 再验证同一对点云。若子图或当前帧点数不足以进入 GICP，则直接拒绝。两次尝试使用同一套质量门限。
 
-选用 TEASER++ 时，先计算 FPFH + TEASER++ 粗解。粗配准通过后以该变换为唯一初值执行 GICP，继续使用同一套精配准质量门限。
+选用 TEASER++ 或 KISS-Matcher 时，先计算所选方法的粗解。粗配准通过后以该变换为唯一初值执行 GICP，继续使用同一套精配准质量门限。
 NCLT 同时启用反向历史窗口，所有点仍以候选历史帧为锚点。配置及日志见 [RPGO README](../README.md#回环粗配准和精配准)。
 
 ## 9. GICP 精配准的理论
@@ -1028,7 +1028,7 @@ $$
 | 标准话题同步、机体系关键帧与原始位姿 | [GenericLioInput.cpp](../ros2/src/GenericLioInput.cpp)、[ROS 适配节点](../ros2/src/LoopBackendNode.cpp) |
 | Scan Context 描述子和相对偏航 | [Scancontext.cpp](../../../Descriptor/SC/cpp/module/Scancontext/Scancontext.cpp) |
 | 当前锚定的滑窗构图 | [SubmapWindow.cpp](../src/core/SubmapWindow.cpp) |
-| fast_gicp、质量和退化验收 | [GicpRegistration.cpp](../src/core/GicpRegistration.cpp) |
+| small_gicp、质量和退化验收 | [GicpRegistration.cpp](../src/core/GicpRegistration.cpp) |
 | 候选和异步回环提交 | [Backend.cpp](../src/core/Backend.cpp) |
 | Kimera PCM3D / LM 与 iSAM2 图适配 | [GraphOptimizer.cpp](../src/core/GraphOptimizer.cpp) |
 | 后端状态与快照结构 | [Backend.hpp](../include/rpgo/core/Backend.hpp)、[Registration.hpp](../include/rpgo/core/Registration.hpp) |

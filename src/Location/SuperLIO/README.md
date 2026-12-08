@@ -9,21 +9,21 @@ ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环�
 - `src/lio/super_lio.cpp`：IMU 传播、去畸变、固定/自适应采样、点到面迭代 ESKF 与地图更新。
 - `src/lio/ESKF.cpp`：18 维状态和协方差、预测与观测更新。
 - `src/lio/super_lio_reloc.cpp`：局部地图初始化、异步参考地图配准、状态及协方差坐标变换、参考地图跟踪。
-- `src/lio/TeaserCoarseRegistration.cpp` / `RelocationRegistration.cpp`：参考地图 FPFH/TEASER++ 粗配准；精配准复用 RPGO 的 fast_gicp 接口。
+- `src/lio/TeaserCoarseRegistration.cpp` / `RelocationRegistration.cpp`：参考地图 FPFH/TEASER++ 粗配准；精配准复用 RPGO 的 small_gicp 接口。
 - `src/ros/ROSWrapper.cpp`：传感器输入、标准点云/里程计输出、TF 和诊断。
 
 这里不再维护回环关键帧、Scan Context 检索、位姿图或回环工作线程。RPGO 不回写 SuperLIO 的滤波状态。
 
 ## 构建与运行
 
-在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备工作区根目录下的 TEASER++ 和 fast_gicp 子模块。 [第三方依赖](../../../thirdparty/README.md)
+在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备工作区根目录下的 TEASER++ 子模块。 [第三方依赖](../../../thirdparty/README.md)
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 source "${LIVOX_INSTALL:?请先设置 Livox 驱动的 install 目录}/setup.bash"
-git submodule update --init -- thirdparty/fast_gicp thirdparty/teaserpp
+git submodule update --init -- thirdparty/teaserpp
 python3 tools/build_teaserpp.py --jobs 2
 colcon build --executor sequential --packages-select super_lio_slam
 source "$WS_DIR/install/setup.bash"
@@ -90,9 +90,9 @@ ros2 launch super_lio_slam relocation.launch.py \
   map_path:="$REFERENCE_MAP" use_sim_time:=true rviz:=true
 ```
 
-需要 `SUPERLIO_WITH_TEASER=ON`。固定局部 S 系累积地图快照经 FPFH/TEASER++/fast_gicp 对齐参考地图；验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认仅跟踪参考地图。
+需要 `SUPERLIO_WITH_TEASER=ON`。固定局部 S 系累积地图快照经 FPFH + TEASER++ 粗配准和 small_gicp 精配准 对齐参考地图；验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认仅跟踪参考地图。
 
-精配准默认 CPU FastGICP；`config/relocation/relocation.yaml` 同样可配置 `registration_algorithm`、`registration_device`、`registration_num_threads` 和 `registration_voxel_resolution_m`。合法组合与硬件检查见 RPGO README。
+精配准默认使用 small_gicp 的 CPU GICP。可在 `config/relocation/relocation.yaml` 选择 `gicp`、`gicp_st` 或 `vgicp`，并调整线程数和 VGICP 体素尺寸。
 
 状态话题 `/lio/relocation/status`：`WAITING_FOR_STATIONARY_IMU → LOCAL_TRACKING → WORLD_MAP_TRACKING`。可通过配置或 `/initialpose` 提供先验；无先验时尝试全局配准，但不保证找到唯一正确位置。
 

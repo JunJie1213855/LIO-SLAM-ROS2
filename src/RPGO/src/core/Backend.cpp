@@ -1,5 +1,4 @@
 #include "rpgo/core/Backend.hpp"
-#include "rpgo/core/CoarseRegistration.hpp"
 #include "Scancontext.h"
 #include "SessionRecorder.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
@@ -132,7 +131,7 @@ namespace rpgo
           settings_.pcm_lc_threshold);
       log(LogLevel::Info, "Odometry covariance mode=%s", settings_.odom_covariance_mode.c_str());
       log(LogLevel::Info, "Loop registration: coarse_registration_method=%s TargetWindow=%s BudgetMs=%.0f",
-          coarseRegistrationMethod(settings_.registration).data(), settings_.target_window.c_str(),
+          settings_.registration.coarse_registration_method.c_str(), settings_.target_window.c_str(),
           settings_.registration_budget_ms);
       // ！！！！ 工作线程 ！！！！
       worker_ = std::thread(&Impl::worker, this);

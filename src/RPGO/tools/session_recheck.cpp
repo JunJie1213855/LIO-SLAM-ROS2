@@ -80,7 +80,6 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
   v.coarse_max_rmse = .5;
   v.clique_seconds = .1;
 #define R(member, name) field(r, name, v.member)
-  R(enable_teaserpp, "enable_teaserpp");
   R(coarse_registration_method, "coarse_registration_method");
   R(kiss_matcher_voxel, "kiss_matcher_voxel_size_m");
   R(kiss_matcher_max_correspondences, "kiss_matcher_max_correspondences");
@@ -380,8 +379,8 @@ int main(int argc, char **argv) {
         std::cout
             << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
                "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
-               "[--coarse-registration-method none|teaserpp|kiss_matcher] [--enable-teaserpp "
-               "true|false] [--save-map] [--map-voxel M] [--incremental-output]\n"
+               "[--coarse-registration-method none|teaserpp|kiss_matcher] "
+               "[--save-map] [--map-voxel M] [--incremental-output]\n"
                "Reuses saved descriptors, raw odometry "
                "and existing graph loops. Writes a reusable Session; --save-map also exports a "
                "global PCD. Input Session is read-only. Ranges are inclusive. "
@@ -397,7 +396,7 @@ int main(int argc, char **argv) {
         continue;
       }
       require(k == "--session" || k == "--output" || k == "--config-root" || k == "--query-begin" ||
-                  k == "--query-end" || k == "--descriptor" || k == "--enable-teaserpp" ||
+                  k == "--query-end" || k == "--descriptor" ||
                   k == "--map-voxel" || k == "--query-ids" || k == "--coarse-registration-method",
               "Unknown option: " + k);
       require(i + 1 < argc, "Missing value for " + k);
@@ -417,12 +416,6 @@ int main(int argc, char **argv) {
     auto s = settings(fs::canonical(args.at("--config-root")), report["configuration"]);
     if (args.count("--descriptor"))
       s.descriptor = args.at("--descriptor");
-    if (args.count("--enable-teaserpp")) {
-      require(args.at("--enable-teaserpp") == "true" || args.at("--enable-teaserpp") == "false",
-              "Expected true/false");
-      s.registration.enable_teaserpp = args.at("--enable-teaserpp") == "true";
-      s.registration.coarse_registration_method = s.registration.enable_teaserpp ? "teaserpp" : "none";
-    }
     if (args.count("--coarse-registration-method"))
       s.registration.coarse_registration_method = args.at("--coarse-registration-method");
     validateRegistrationSettings(s.registration);
@@ -570,8 +563,7 @@ int main(int argc, char **argv) {
     report["descriptor"] = s.descriptor;
     report["candidate_pose_source"] = "optimized_poses.txt";
     report["cached_descriptors_used"] = true;
-    report["coarse_registration_method"] = std::string(coarseRegistrationMethod(s.registration));
-    report["enable_teaserpp"] = coarseRegistrationMethod(s.registration) == "teaserpp";
+    report["coarse_registration_method"] = s.registration.coarse_registration_method;
     report["existing_loop_measurements"] = old.size();
     report["baseline_active_loops"] = graph.activeLoops().size();
     report["graph_noise_source"] = "current backend YAML; saved loop measurements retained";

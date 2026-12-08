@@ -59,25 +59,41 @@ void testKissMatcher() {
   check(matcher->align(nullptr, target, settings).reason == "few_points",
         "Sparse KISS-Matcher candidate reused a previous result");
 
-  Eigen::Matrix4d odom = truth.matrix();
-  odom(0, 3) += 12;
-  bool kiss_used = false;
+  check(registerSubmaps(source, target, source, settings, truth.matrix()).accepted,
+        "Known good initial pose did not pass direct GICP");
+  std::vector<std::string> stages;
   LoopRegistrationCallbacks callbacks;
-  callbacks.coarse = [&](std::string_view method, const RegistrationResult &result) {
-    kiss_used = method == "kiss_matcher" && result.accepted;
+  callbacks.coarse = [&](std::string_view method, const RegistrationResult &) {
+    stages.emplace_back(std::string(method) + " coarse");
   };
-  const auto fine = registerLoopCandidate(source, target, source, settings, odom, .35,
+  callbacks.fine = [&](std::string_view initial, const Eigen::Matrix4d &,
+                       const RegistrationResult &) {
+    stages.emplace_back(std::string(initial) + " fine");
+  };
+  const auto fine = registerLoopCandidate(source, target, source, settings, truth.matrix(), .35,
                                           false, Eigen::Isometry3d::Identity(), callbacks);
-  check(kiss_used && fine.accepted && (fine.transform - truth.matrix()).norm() < .05,
+  check(fine.accepted && (fine.transform - truth.matrix()).norm() < .05,
         "KISS-Matcher did not initialize shared GICP refinement");
-  std::cout << "PASS KISS-Matcher factory, coarse transform and shared GICP refinement\n";
+  check(stages == std::vector<std::string>{"kiss_matcher coarse", "kiss_matcher fine"},
+        "KISS-Matcher must start with coarse registration and refine exactly once");
+
+  auto strict = settings;
+  strict.kiss_matcher_max_correspondences = 10000;
+  strict.coarse_min_inliers = 10000;
+  stages.clear();
+  const auto rejected = registerLoopCandidate(source, target, source, strict, truth.matrix(), .35,
+                                              false, Eigen::Isometry3d::Identity(), callbacks);
+  check(!rejected.accepted && rejected.reason == "few_kiss_matcher_pairs" &&
+            stages == std::vector<std::string>{"kiss_matcher coarse"} && rejected.fine_ms == 0,
+        "Rejected KISS-Matcher result must skip GICP and retain the rejection reason");
+  std::cout << "PASS KISS-Matcher first, coarse rejection and shared GICP refinement\n";
 }
 
 int main() {
   try {
     testKissMatcher();
     RegistrationSettings s;
-    check(!s.enable_teaserpp, "TEASER++ runtime default must be off");
+    check(s.coarse_registration_method == "none", "Runtime default must use direct registration");
     const auto disabled=teaserRegister(nullptr,nullptr,s);
     check(!disabled.accepted && disabled.reason=="teaser_disabled" && disabled.pairs==0,
           "Disabled TEASER++ computed features");
@@ -94,13 +110,15 @@ int main() {
     check(((*in_candidate)[1].getVector3fMap().cast<double>()-(a.inverse()*b*p.getVector3fMap().cast<double>())).norm()<1e-5,
           "Forward window transform direction incorrect");
     if (!teaserppAvailable()) {
-      s.enable_teaserpp=true; bool rejected=false;
+      s.coarse_registration_method = "teaserpp";
+      bool rejected=false;
       try { validateRegistrationSettings(s); } catch(const std::invalid_argument&) { rejected=true; }
       check(rejected,"Uncompiled TEASER++ silently enabled");
       std::cout<<"PASS disabled runtime, explicit anchor, compile-time OFF guard\n";
       return 0;
     }
-    s.enable_teaserpp=true; s.normal_radius=.8; s.feature_radius=1.6;
+    s.coarse_registration_method = "teaserpp";
+    s.normal_radius=.8; s.feature_radius=1.6;
     s.feature_matching="mutual_ratio";s.max_pairs=500;s.coarse_min_ratio=.05;
     s.coarse_min_inliers=6;s.coarse_max_rmse=.5;s.clique_seconds=.1;s.threads=2;
     s.max_mse=.2;s.max_translation=3;s.max_rotation_deg=180;s.correspondence_distance=3;
@@ -134,8 +152,6 @@ int main() {
     check(stages == std::vector<std::string>{"teaserpp coarse", "teaserpp fine"},
           "TEASER++ mode must start with coarse registration and refine exactly once");
     auto strict = s;
-    strict.coarse_registration_method = "teaserpp";
-    strict.enable_teaserpp = false;
     strict.min_baseline = 10000;
     stages.clear();
     const auto coarse_failure = registerLoopCandidate(source, target, source, strict, truth.matrix(),

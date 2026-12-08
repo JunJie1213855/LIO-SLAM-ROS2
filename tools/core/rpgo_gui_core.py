@@ -199,7 +199,9 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
         for key, value in info.manifest.get(group, {}).items():
             config['descriptor'][prefix + '_' + key] = value
     r = config['registration']
-    coarse_method = r.get('coarse_registration_method') or ('teaserpp' if r.get('enable_teaserpp') else 'none')
+    coarse_method = r.setdefault('coarse_registration_method', 'none')
+    if coarse_method not in ('none', 'teaserpp', 'kiss_matcher'):
+        raise ValueError('coarse_registration_method must be none, teaserpp or kiss_matcher.')
     if coarse_method == 'teaserpp':
         if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
             raise ValueError('FPFH radius must be larger than normal radius.')
@@ -210,7 +212,7 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
         if not 0 < r.get(key, .8) < 1:
             raise ValueError(key + ' must be between 0 and 1.')
     device, algorithm = r.get('registration_device', 'cpu'), r.get('registration_algorithm', 'gicp')
-    if (device == 'cpu' and algorithm == 'ndt') or (device != 'cpu' and algorithm not in ('vgicp', 'ndt')):
+    if device != 'cpu' or algorithm not in ('gicp', 'gicp_st', 'vgicp'):
         raise ValueError('Unsupported algorithm/device pair: ' + algorithm + '/' + device)
     adapter = np.asarray(config['adapter'].get('body_from_sensor', [0.]*6), dtype=float)
     if adapter.shape != (6,) or not np.isfinite(adapter).all():

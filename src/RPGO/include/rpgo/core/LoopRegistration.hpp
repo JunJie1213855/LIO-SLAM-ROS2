@@ -10,6 +10,7 @@ struct LoopRegistrationCallbacks {
 };
 // Shared online/offline verification. Source/current are expressed in query
 // body coordinates, target in historical body coordinates. Returns T_H_Q.
+// A configured coarse registrar supplies the only initial transform for refinement.
 RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &source,
                                          const RegistrationCloud::ConstPtr &target,
                                          const RegistrationCloud::ConstPtr &current,
