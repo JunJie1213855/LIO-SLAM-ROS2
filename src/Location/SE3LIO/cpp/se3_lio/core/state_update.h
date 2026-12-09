@@ -74,6 +74,7 @@ private:
 
     void appendGPSResidual(const State &state);
 
+    // 当前状态和更新状态
     State curr_state_;
     State updated_state_;
 
@@ -81,15 +82,21 @@ private:
     // LiDAR undistorted_cloud_;
 
     std::shared_ptr<ManageMap> map_manager_;
+
+    // voxelmap 查询 plane
     std::unordered_map<VOXEL_LOC, OctoTree *> voxel_map_;
 
+    // 是否收敛
     bool converged_ = false;
     int valid_iter_ = 0;
+
+    // 迭代次数记录
     int number_of_iterations_ = 0;
 
-
+    // eskf 最大迭代此书
     int max_iter_ = 4;
 
+    // lidar 平面观测
     Eigen::Matrix<double, Eigen::Dynamic, 1> h_;
     Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic> h_x_;
     Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic> R_;

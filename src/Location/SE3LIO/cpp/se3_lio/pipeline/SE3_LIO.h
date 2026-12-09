@@ -63,13 +63,23 @@ public:
 
 private:
     SE3_LIO_Config config_;
+
+    // 自适用体素滤波器
     AdaptiveVoxelizer voxelizer_;
 
+    // 量测数据保存
     MeasurementPtr meas_;
+
+    // 状态
     State state_;
 
+    // imu 前向传播器
     se3_lio::StatePredict state_predictor_;
+
+    // 观测更新器
     se3_lio::StateUpdate state_updater_;
+
+    // voxelmap 地图管理
     std::shared_ptr<se3_lio::ManageMap> map_manager_;
 };
 

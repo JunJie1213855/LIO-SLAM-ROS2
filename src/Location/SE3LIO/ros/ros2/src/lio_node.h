@@ -45,32 +45,41 @@ private:
     std::mutex mutex_;
     std::thread thread_;
 
+    // ros pub
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_body_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_map_;
     double last_map_stamp_ = -1.0;
 
+    // ros sub
     rclcpp::Subscription<IMU_MSG_TYPE>::SharedPtr sub_imu_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_lidar_points_;
     rclcpp::Subscription<livox_ros_driver2::msg::CustomMsg>::SharedPtr sub_lidar_livox_;
 
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
+    // imu 和 lidar 数据队列
     std::queue<IMU_MSG_TYPE::SharedPtr> imu_queue_;
     std::queue<LIDAR_MSG_TYPE> lidar_queue_;
 
+    // 数据同步器
     se3_lio::synchronizer::MeasurementSynchronizer synchronizer_;
 
+    // 测量处理 pipeline
     se3_lio::pipeline::SE3_LIO se3_lio_pipeline_;
     se3_lio::pipeline::SE3_LIO_Config se3_lio_config_;
 
+    // 外参
     Eigen::Matrix4d lidar_extrinsic_ = Eigen::Matrix4d::Identity();
 
     nav_msgs::msg::Path path_;
 
+    // 里程计、机体系 id
     std::string odom_frame_id_;
     std::string body_frame_id_;
+
+    // lidar 类型
     std::string lidar_type_;
 
     double lidar_min_range_ = 0.1;

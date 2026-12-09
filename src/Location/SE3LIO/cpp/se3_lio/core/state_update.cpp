@@ -117,8 +117,10 @@ State StateUpdate::updateState() {
             continue;
         };
 
+        // 误差重值
         const auto &[dx_prior, J_prior] = resetErrorState(curr_state_, updated_state_);
 
+        // 新的先验协方差
         CovMatrix new_prior_P =
             J_prior.inverse() * curr_state_.covariance * J_prior.inverse().transpose();
 
@@ -136,10 +138,13 @@ State StateUpdate::updateState() {
         K_h = K * h_;
         K_x.template block<ERR_DIM, 6>(0, 0) = K * h_x_;
 
+        // 估计的更新量
         ErrVector dx_updated = K_h + (K_x - CovMatrix::Identity()) * J_prior.inverse() * dx_prior;
 
+        // 新状态
         State new_state = boxplus(updated_state_, dx_updated);
         new_state.covariance = updated_state_.covariance;
+        // 计算平均残差值
         double mean_residual = 0.0;
         for (int i = 0; i < R_.rows(); i++) {
             mean_residual += fabs(1.0 / R_(i, 0));
@@ -150,6 +155,7 @@ State StateUpdate::updateState() {
         new_state.residual = mean_residual;
         new_state.num_inliers = R_.rows();
 
+        // 收敛性分析
         bool converged_ = true;
         for (int i = 0; i < ERR_DIM; i++) {
             if (fabs(dx_updated(i)) > 0.001) {
@@ -166,6 +172,7 @@ State StateUpdate::updateState() {
             converged_ = true;
         }
 
+        // 如果有效迭代大于1或者到达最大迭代次数，更新误差状态和协方差
         if (valid_iter_ > 1 || iter_num == max_iter_ - 1) {
             ErrVector dx_updated;
             CovMatrix J_updated;

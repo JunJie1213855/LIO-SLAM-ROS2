@@ -61,6 +61,7 @@ void StatePredict::initState() {
     }
 
     if (!is_init_imu_) {
+        // 计算均值加速度和角速度
         for (const auto &imu : measurement_->imu) {
             const auto &imu_acc = imu.linear_acceleration;
             const auto &imu_gyr = imu.angular_velocity;
@@ -72,6 +73,7 @@ void StatePredict::initState() {
         }
     }
 
+    // 初始化角速度零偏、重力和初始化状态协方差
     init_state_.bg = init_mean_gyr_;
     init_state_.grav = -init_mean_acc_ / init_mean_acc_.norm() * 9.81;
     init_state_.covariance = init_cov_;
@@ -81,6 +83,7 @@ void StatePredict::initState() {
     last_imu_ = measurement_->imu.back();
 
     InputType input;
+    // 输入设置为最后一帧imu数据的角速度和加速度重力
     input.gyro = last_imu_.angular_velocity;
     input.acc = last_imu_.linear_acceleration / last_imu_.linear_acceleration.norm() * 9.81;
     inputs_.push_back(input);
@@ -95,6 +98,7 @@ void StatePredict::initState() {
 };
 
 State StatePredict::predictState() {
+    // 初始化
     if (!is_initialized_) {
         if (verbose_) {
             std::cout << "StatePredict() is not initialized, so initialize the state first"
@@ -117,10 +121,12 @@ State StatePredict::predictState() {
     inputs_forward_.clear();
     inputs_backward_.clear();
 
+    // 旋量构造 twist
     Eigen::Vector3d angvel_avr, acc_avr;
     double dt, head_time, tail_time;
     Eigen::Matrix<double, 6, 1> twist;
 
+    // imu 数据获取
     std::vector<IMU> imu_vec = last_imu_vec_;
     imu_vec.insert(imu_vec.end(), measurement_->imu.begin(), measurement_->imu.end());
     std::sort(imu_vec.begin(), imu_vec.end(),
@@ -164,6 +170,7 @@ State StatePredict::predictState() {
         F_x_backward_vec_.clear();
         F_w_backward_vec_.clear();
 
+        // 前向传播
         for (int imu_idx = 0; imu_idx < imu_backward_vec.size() - 1; imu_idx++) {
             IMU imu_head = imu_backward_vec[imu_idx];
             IMU imu_tail = imu_backward_vec[imu_idx + 1];
@@ -171,6 +178,7 @@ State StatePredict::predictState() {
             head_time = imu_head.header.timestamp;
             tail_time = imu_tail.header.timestamp;
 
+            // 角速度和加速度中值滤波
             angvel_avr = 0.5 * (imu_head.angular_velocity + imu_tail.angular_velocity);
             acc_avr = 0.5 * (imu_head.linear_acceleration + imu_tail.linear_acceleration);
             acc_avr = acc_avr * 9.81 / init_mean_acc_.norm();
@@ -185,6 +193,7 @@ State StatePredict::predictState() {
             State pred_state;
             std::tuple<CovMatrix, MeasCovMatrix> cov_tuple;
 
+            // 前向传播一次
             std::tie(pred_state, cov_tuple) =
                 predictStateWithCov(last_state, input, tail_time - head_time);
             pred_state.stamp = tail_time;
@@ -280,7 +289,9 @@ std::tuple<State, CovTuple> StatePredict::predictStateWithCov(State last_state,
     twist.block<3, 1>(0, 0) = last_state.vel;
     twist.block<3, 1>(3, 0) = angvel_hat;
 
+    // Sophus SE(3) 传播
     pred_state.pose = last_state.pose * Sophus::SE3d::exp(twist * dt).matrix();
+    // 局部线速度传播
     pred_state.vel = Sophus::SO3d::exp(-angvel_hat * dt).matrix() * (last_state.vel) +
                      acc_hat * dt;  // Should be updated
 
@@ -310,6 +321,7 @@ std::tuple<State, CovTuple> StatePredict::predictStateWithCov(State last_state,
     F_w.block<3, 3>(B_G, N_B_GYRO) = Eigen::Matrix3d::Identity() * dt;
     F_w.block<3, 3>(B_A, N_B_ACC) = Eigen::Matrix3d::Identity() * dt;
 
+    // 协方差传播 P_{k+1} = F_x P_k F_x^T + F_w Q F_w^T
     pred_state.covariance =
         F_x * last_state.covariance * F_x.transpose() + F_w * Q_ * F_w.transpose();
 
