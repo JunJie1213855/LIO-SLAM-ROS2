@@ -1,5 +1,6 @@
 #include "Scancontext.h"
 #include "rpgo/core/Backend.hpp"
+#include "StageTiming.hpp"
 #include "rpgo/core/CoarseRegistration.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
 #include "rpgo/core/LoopRegistration.hpp"
@@ -494,7 +495,9 @@ int main(int argc, char **argv) {
     require(std::isfinite(map_voxel) && map_voxel >= 0, "Invalid map voxel");
     SCManager sc(s.sc_num_rings, s.sc_num_sectors, s.sc_max_radius, s.sc_lidar_height);
     std::vector<Descriptor> descriptors(n);
+    std::vector<double> descriptor_load_ms(n);
     for (size_t i = 0; i < n; ++i) {
+      const auto load_begin = Clock::now();
       require(fs::is_regular_file(session / "Scans" / (stem(i) + ".pcd")),
               "Missing scan " + stem(i));
       auto &d = descriptors[i];
@@ -516,6 +519,7 @@ int main(int argc, char **argv) {
         }
         d.key = sc.makeRingkeyFromScancontext(d.context);
       }
+      descriptor_load_ms[i] = elapsed(load_begin);
       raw[i] = raw[i] * s.body_from_sensor.inverse();
       saved[i] = saved[i] * s.body_from_sensor.inverse();
     }
@@ -532,14 +536,23 @@ int main(int argc, char **argv) {
     }
     std::ofstream log(output / "registration.log");
     log.exceptions(std::ios::badbit | std::ios::failbit);
+    StageTiming timing(output / "timing");
+    for (size_t i = 0; i < n; ++i)
+      timing.add("descriptor_load", i, times[i], descriptor_load_ms[i]);
     std::cout << "Loaded " << n << " cached " << s.descriptor << " descriptors and " << old.size()
               << " existing loops; restoring graph" << std::endl;
     GraphOptimizer graph(s);
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
+      const auto update_begin = Clock::now();
       graph.addNode(i, raw[i], i ? raw[i - 1] : raw[i], i ? saved[i - 1] : raw[i]);
+      timing.add("odometry_update", i, times[i], elapsed(update_begin));
+    }
     for (size_t i = 0; i < old.size(); ++i) {
       const auto &e = old[i];
+      const auto graph_begin = Clock::now();
       graph.addLoop(e.h, e.q, e.transform);
+      const double graph_ms = elapsed(graph_begin);
+      timing.add("pgo_restore", e.q, times[e.q], graph_ms, e.h, i + 1, graph.activeLoops().size());
       if (i % 10 == 0)
         std::cout << "Restored loops " << i + 1 << '/' << old.size() << std::endl;
     }
@@ -551,7 +564,9 @@ int main(int argc, char **argv) {
         v.emplace_back(values.at<gtsam::Pose3>(i).matrix());
       return v;
     };
+    const auto baseline_begin = Clock::now();
     const auto baseline = estimate();
+    timing.add("baseline_pose_estimate", n - 1, times.back(), elapsed(baseline_begin));
     writePoses(output / "baseline_poses.txt", baseline, s.body_from_sensor);
     report["source_session"] = session.string();
     report["query_begin"] = begin;
@@ -576,6 +591,7 @@ int main(int argc, char **argv) {
     auto cloud = [&](size_t i) {
       if (cache.count(i))
         return cache.at(i);
+      const auto load_begin = Clock::now();
       Cloud::Ptr sensor(new Cloud), body(new Cloud);
       require(pcl::io::loadPCDFile((session / "Scans" / (stem(i) + ".pcd")).string(), *sensor) == 0,
               "Cannot load scan");
@@ -587,7 +603,9 @@ int main(int argc, char **argv) {
           finite.push_back(p);
         }
       pcl::transformPointCloud(finite, *body, s.body_from_sensor.matrix().cast<float>().eval());
-      return cache[i] = downsample(body, s.cloud_voxel_size, s.cloud_max_points);
+      auto result = downsample(body, s.cloud_voxel_size, s.cloud_max_points);
+      timing.add("scan_load", i, times[i], elapsed(load_begin));
+      return cache[i] = result;
     };
     auto window = [&](size_t anchor, bool forward, size_t query) {
       SubmapWindow w(s.submap);
@@ -612,7 +630,8 @@ int main(int argc, char **argv) {
         last_loop = e.q;
     std::vector<Attempt> attempts;
     std::map<std::string, size_t> query_outcomes;
-    auto record_query = [&](size_t q, const char *reason) {
+    auto record_query = [&](size_t q, const char *reason, Clock::time_point started) {
+      timing.add("query_total", q, times[q], elapsed(started));
       ++query_outcomes[reason];
       std::cout << "QueryStatus query=" << q << " reason=" << reason << std::endl;
     };
@@ -620,12 +639,12 @@ int main(int argc, char **argv) {
     for (size_t q : query_ids) {
       std::cout << "Progress " << ++processed_queries << '/' << query_ids.size() << " query=" << q
                 << std::endl;
+      const auto started = Clock::now();
       if (last_loop && q - *last_loop < size_t(s.loop_min_interval)) {
         ++cooldown_skipped;
-        record_query(q, "cooldown");
+        record_query(q, "cooldown", started);
         continue;
       }
-      auto started = Clock::now();
       struct Match {
         size_t h;
         double key, score, yaw;
@@ -634,7 +653,7 @@ int main(int argc, char **argv) {
       auto &query = descriptors[q];
       if (query.context.squaredNorm() == 0 ||
           (s.descriptor == "solid" && query.key.squaredNorm() == 0)) {
-        record_query(q, "empty_query_descriptor");
+        record_query(q, "empty_query_descriptor", started);
         continue;
       }
       bool has_history = false, inside_radius = false, has_unused_pair = false;
@@ -662,7 +681,8 @@ int main(int argc, char **argv) {
           reason = "outside_optimized_radius";
         else if (!has_unused_pair)
           reason = "existing_loops_only";
-        record_query(q, reason);
+        timing.add("candidate_search", q, times[q], elapsed(started));
+        record_query(q, reason, started);
         continue;
       }
       auto less = [](const Match &a, const Match &b) {
@@ -695,13 +715,16 @@ int main(int argc, char **argv) {
       std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
         return std::pair{a.score, a.h} < std::pair{b.score, b.h};
       });
+      timing.add("candidate_search", q, times[q], elapsed(started));
       if (matches.empty()) {
-        record_query(q, "descriptor_threshold");
+        record_query(q, "descriptor_threshold", started);
         continue;
       }
+      const auto source_begin = Clock::now();
       auto source_window = window(q, false, q + 1);
       const auto source = source_window.cloud(s.registration.voxel, s.registration.max_source),
                  current = downsample(cloud(q), s.registration.voxel, s.registration.max_source);
+      timing.add("source_submap", q, times[q], elapsed(source_begin));
       std::vector<size_t> chosen;
       bool passed_registration = false, selected_at_insert = false;
       for (const auto &m : matches) {
@@ -713,14 +736,19 @@ int main(int argc, char **argv) {
         const auto relative =
             (raw[m.h] * s.body_from_sensor).inverse() * (raw[q] * s.body_from_sensor);
         const bool forward = s.target_window == "auto" && relative.linear()(0, 0) < 0;
+        const auto target_begin = Clock::now();
         auto target_window = window(m.h, forward, q);
         if (source_window.sharesFrames(target_window))
           continue;
         chosen.push_back(m.h);
         const auto target =
             target_window.cloudAt(raw[m.h], s.registration.voxel, s.registration.max_target);
+        timing.add("target_submap", q, times[q], elapsed(target_begin), m.h);
         Attempt a{m.h, q, m.score, m.yaw, {}, {}, {}};
         LoopRegistrationCallbacks cb;
+        cb.fine_timing = [&](double duration) {
+          timing.add("fine_registration", q, times[q], duration, m.h);
+        };
         cb.fine = [&](std::string_view initial, const Eigen::Matrix4d &seed,
                       const RegistrationResult &r) {
           a.initial = initial;
@@ -731,6 +759,7 @@ int main(int argc, char **argv) {
         };
         cb.coarse = [&](std::string_view method, const RegistrationResult &r) {
           a.coarse_reason = r.reason;
+          timing.add("coarse_registration", q, times[q], r.coarse_ms, m.h);
           log << (method == "teaserpp" ? "TEASER++ " : "KISS-Matcher ")
               << m.h << " -> " << q << " Stage=" << r.reason << " Pairs=" << r.pairs
               << " Inliers=" << r.coarse_inliers << " RMSE=" << r.coarse_rmse
@@ -741,10 +770,13 @@ int main(int argc, char **argv) {
                                          s.descriptor == "solid", s.body_from_sensor, cb);
         if (a.result.accepted) {
           passed_registration = true;
+          const auto graph_begin = Clock::now();
           graph.addLoop(m.h, q, a.result.transform);
+          const double graph_ms = elapsed(graph_begin);
           measurements.emplace(std::pair{m.h, q}, a.result.transform);
           a.inserted = true;
           const auto active = graph.activeLoops();
+          timing.add("pgo", q, times[q], graph_ms, m.h, measurements.size(), active.size());
           a.selected = std::find(active.begin(), active.end(), std::pair{m.h, q}) != active.end();
           selected_at_insert = a.selected;
           log << "Loop " << m.h << " -> " << q
@@ -768,9 +800,11 @@ int main(int argc, char **argv) {
         reason = "graph_not_selected";
       else if (chosen.empty())
         reason = "overlapping_submaps";
-      record_query(q, reason);
+      record_query(q, reason, started);
     }
+    const auto estimate_begin = Clock::now();
     const auto final = estimate();
+    timing.add("pose_update", n - 1, times.back(), elapsed(estimate_begin));
     const auto active = graph.activeLoops();
     writePoses(output / "optimized_poses.txt", final, s.body_from_sensor);
     graphFile(output / "singlesession_posegraph.g2o", final, raw, measurements, active, s);
@@ -830,14 +864,19 @@ int main(int argc, char **argv) {
       std::vector<OptimizedMapFrame> frames;
       for (size_t i = 0; i < n; ++i)
         frames.push_back({final[i], cloud(i)});
+      const auto export_begin = Clock::now();
       report["map_points"] =
           writeOptimizedMap(frames, (output / "optimized_map.pcd").string(), map_voxel);
+      timing.add("map_export", n - 1, times.back(), elapsed(export_begin));
       report["map_voxel_m"] = map_voxel;
     }
     csv.close();
     log.close();
     std::cout << "Saving reusable Session" << std::endl;
+    const auto save_begin = Clock::now();
     saveSessionData(session, output, n, manifest, s, incremental);
+    timing.add("session_finalize", n - 1, times.back(), elapsed(save_begin));
+    timing.finish();
     report["scope"] =
         "Offline loop supplementation with all original graph nodes and saved loop measurements; "
         "current YAML noise; no LIO rerun and no ground-truth accuracy claim";

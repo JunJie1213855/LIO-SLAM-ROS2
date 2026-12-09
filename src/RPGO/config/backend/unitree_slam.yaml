@@ -8,7 +8,7 @@ loop_backend_node:
     solid_min_range: 0.5
     solid_max_range: 60.0
     solid_voxel_size: 0.3
-    graph_solver: "kimera_pcm"  # PCM3D + LM; isam2 restores the legacy Huber backend
+    graph_solver: "kimera_pcm"  # 在线 PCM3D + iSAM2；isam2 使用 Huber + iSAM2
     pcm_odom_threshold: -1.0    # negative disables raw-odometry consistency rejection
     pcm_lc_threshold: 5.0       # Mahalanobis pairwise threshold, not meters/radians
     keyframe_cloud_voxel_size: 0.2

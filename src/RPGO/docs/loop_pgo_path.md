@@ -1,6 +1,6 @@
 # Scan Context 闭环检测、GICP 配准与 PCM / PGO 的理论和实现
 
-本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与图优化。默认 `graph_solver=kimera_pcm` 使用 Kimera PCM3D + LM；本文关于 Huber、iSAM2 调用的细节对应可选的 `graph_solver=isam2` 模式。参数与切换命令见 [RPGO README](../README.md#kimera-pcm-回环筛选)。参考地图重定位使用独立的 [TEASER++ 与 GICP 流程](../../../docs/relocation_math.md#6-粗配准与精配准)。
+本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与图优化。默认 `graph_solver=kimera_pcm` 使用 Kimera PCM3D 选择回环，再使用 iSAM2 增量求解。`graph_solver=isam2` 则使用带 Huber 核的回环因子。参数与切换命令见 [RPGO README](../README.md#kimera-pcm-回环筛选)。参考地图重定位使用独立的 [TEASER++ 与 GICP 流程](../../../docs/relocation_math.md#6-粗配准与精配准)。
 
 文中“闭环”和“回环”含义相同。**检索到候选、得到配准变换、接收图约束、完成地图更新是四个不同阶段。** 数学推导、当前实现和未实现的扩展分别说明，参数以实际加载 YAML 为准。
 
@@ -8,7 +8,7 @@
 
 位姿与 PCM 均采用 `gtsam::Pose3`（SE(3)，六自由度）。本包已移除二维 PCM 和二维导出分支；Scan Context 仍以极坐标矩阵描述三维点云。
 
-通用 ROS 适配层从标准点云和里程计输入构造同一时刻的机体系关键帧和原始 LIO 位姿。后端建立里程计因子，并对符合时间与距离门限的历史关键帧做 Scan Context 匹配。候选通过多帧子图 GICP 和质量检查后，提交给图后端。默认由 Kimera PCM3D 选择相互一致的回环集合，再以 LM 优化；`isam2` 模式直接加入带 Huber 核的 iSAM2 图。优化结果用于发布轨迹、重建地图以及计算 map→world 修正。
+通用 ROS 适配层从标准点云和里程计输入构造同一时刻的机体系关键帧和原始 LIO 位姿。后端建立里程计因子，并对符合时间与距离门限的历史关键帧做 Scan Context 匹配。候选通过多帧子图 GICP 和质量检查后，提交给图后端。默认由 Kimera PCM3D 选择相互一致的回环集合，再将集合中增加或撤销的因子提交给 iSAM2。`isam2` 模式直接加入带 Huber 核的回环因子。优化结果用于发布轨迹、重建地图以及计算 map→world 修正。
 
 ## 2. 坐标系与变量
 
@@ -95,7 +95,7 @@ factors.add(BetweenFactor<Pose3>(i - 1, i, delta, odometry_noise));
 initial.insert(i, Pose3(previous_optimized.matrix()).compose(delta));
 ```
 
-上述代码省略了命名空间和成员前缀。`between()` 形成原始相对测量，`compose()` 形成优化地图系中的新节点初值。初值与最终估计是不同概念：默认 `kimera_pcm` 模式新增里程计节点时传播位姿，在回环更新时由 PCM 选择约束并调用 LM；`isam2` 模式则在新增节点时调用 iSAM2 更新。后端读取求解器中的当前估计，写入新节点的 `map_pose`。
+上述代码省略了命名空间和成员前缀。`between()` 形成原始相对测量，`compose()` 形成优化地图系中的新节点初值。两种在线模式都用 iSAM2 增量加入里程计节点。回环更新时，默认模式由 PCM 选取约束，再对 iSAM2 提交变化。后端读取新节点的当前估计，写入 `map_pose`。
 
 ## 4. Scan Context 闭环候选检测
 
@@ -576,7 +576,7 @@ $$
 }
 $$
 
-其中 \(L^\top L=\Sigma^{-1}\)，\(\mathcal E_o,\mathcal E_l\) 分别是里程计边和回环边。在 `isam2` 模式，回环使用 Huber 鲁棒损失；在 `kimera_pcm` 模式，回环集合由 PCM 选取，使用高斯噪声及 LM，当前未启用 GNC。
+其中 \(L^\top L=\Sigma^{-1}\)，\(\mathcal E_o,\mathcal E_l\) 分别是里程计边和回环边。在线 `isam2` 模式的回环使用 Huber 鲁棒损失。在线 `kimera_pcm` 模式由 PCM 选取回环集合，使用高斯噪声和 iSAM2 增量求解。
 
 这也解释了优化后一般：
 
@@ -748,7 +748,7 @@ $$
 
 鲁棒权重依赖残差，因此图中加入回环后，重线性化和额外迭代也会改变鲁棒权重，不能将一次线性求解等同于完整非线性收敛。
 
-## 15. iSAM2 和 Bayes tree（isam2 模式）
+## 15. 在线增量求解与 iSAM2 Bayes tree
 
 PGO 定义要优化的目标；iSAM2 是高效增量求解该目标的方法，两者不是两个独立的位姿优化目标。
 
@@ -758,9 +758,9 @@ PGO 定义要优化的目标；iSAM2 是高效增量求解该目标的方法，�
 
 1. 找到与新增因素及需重线性化变量有关的树区域。
 2. 移除受影响部分，保留可复用的子树。
-2. 重新线性化相关非线性因子。
-3. 必要时重新排序受影响变量以控制填充。
-4. 对受影响区域重新消元并接回树。
+3. 重新线性化相关非线性因子。
+4. 必要时重新排序受影响变量以控制填充。
+5. 对受影响区域重新消元并接回树。
 6. 求解或传播增量，更新当前估计。
 
 它并非每一帧都从头构造和求解整个批量问题。但大跨度回环可能影响大范围轨迹，不能保证任意回环都只有常数耗时。
@@ -770,8 +770,9 @@ PGO 定义要优化的目标；iSAM2 是高效增量求解该目标的方法，�
 当前设置：
 
 ~~~text
-relinearizeThreshold = 0.01
-relinearizeSkip      = 1
+relinearizeThreshold = 0.001
+wildfireThreshold = 0.0001
+enableRelinearization = false  # 在回环更新时显式检查
 ~~~
 
 新增里程计节点：
@@ -784,18 +785,15 @@ estimate current node
 迟到回环提交：
 
 ~~~text
-isam.update(loop_factor, empty_initial_values,
-            force_relinearize=true, forceFullSolve=true)
-repeat 3 times:
-    isam.update(empty_factors, empty_initial_values, same_update_parameters)
+isam.update(added_loop_factors, empty_initial_values,
+            removeFactorIndices=revoked_loop_slots, force_relinearize=true)
+repeat up to 3 times:
+    result = isam.update(empty_factors, empty_initial_values, force_relinearize=true)
+    if result.variablesRelinearized == 0: break
 estimate all existing nodes
 ~~~
 
-空更新不重复加入回环因子，也不重复创建节点。
-
-force_relinearize 使该次更新检查重线性化而不受常规检查间隔限制，并不表示忽略全部阈值、强制每一个历史变量都重新线性化。forceFullSolve 控制增量求解范围，不等于保证全局最优或每次进行完整批量非线性优化。
-
-固定的额外三次更新用于改善迟到约束下的线性化和鲁棒权重，仍不是经过收敛判据验证的任意精度保证。
+在线优化在回环事件显式检查重线性化阈值，额外空更新最多三次。PCM 保持同一组因子时可跳过 iSAM2 更新。`forceFullSolve` 保持关闭，更新范围取决于回环影响的 Bayes tree 区域。
 
 ## 16. 异步回环的节点和时间一致性
 
@@ -1030,7 +1028,7 @@ $$
 | 当前锚定的滑窗构图 | [SubmapWindow.cpp](../src/core/SubmapWindow.cpp) |
 | small_gicp、质量和退化验收 | [GicpRegistration.cpp](../src/core/GicpRegistration.cpp) |
 | 候选和异步回环提交 | [Backend.cpp](../src/core/Backend.cpp) |
-| Kimera PCM3D / LM 与 iSAM2 图适配 | [GraphOptimizer.cpp](../src/core/GraphOptimizer.cpp) |
+| Kimera PCM3D 筛选与 iSAM2 图适配 | [GraphOptimizer.cpp](../src/core/GraphOptimizer.cpp) |
 | 后端状态与快照结构 | [Backend.hpp](../include/rpgo/core/Backend.hpp)、[Registration.hpp](../include/rpgo/core/Registration.hpp) |
 | 图与候选配置 | [slam.yaml](../config/backend/slam.yaml) |
 | 室内 / 室外配准配置 | [室内](../config/registration/loop_indoor_gicp.yaml)、[室外](../config/registration/loop_outdoor_gicp.yaml) |

@@ -4,7 +4,7 @@ loop_backend_node:
     # 未提供该参数时，仍使用节点默认的 SC 及原有几何设置。
     enable_loop_closing: true
     session_dir: ""
-    graph_solver: "kimera_pcm"  # PCM3D + LM; isam2 restores the legacy Huber backend
+    graph_solver: "kimera_pcm"  # 在线 PCM3D + iSAM2；isam2 使用 Huber + iSAM2
     pcm_odom_threshold: -1.0    # negative disables raw-odometry consistency rejection
     pcm_lc_threshold: 5.0       # Mahalanobis pairwise threshold, not meters/radians
     keyframe_cloud_voxel_size: 0.2

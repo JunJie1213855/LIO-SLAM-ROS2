@@ -84,7 +84,7 @@ RPGO 仅保留三维位姿路径：`gtsam::Pose3` / `SE(3)`，包含 XYZ 和 rol
 
 ```text
 连续 LIO → Scan Context 候选 → small_gicp 精配准与几何验证
-        → Kimera PCM3D 一致性图与团选择 → LM 优化 → 校正轨迹 / 地图
+        → Kimera PCM3D 一致性筛选 → iSAM2 增量优化 → 校正轨迹 / 地图
 ```
 
 此版本 Kimera 使用启发式最大团搜索，不保证求得数学上的全局最大团。PCM 的外点是回环约束，不是点云中的动态物体；它不能自动删除行人、车辆或过期地图点。
@@ -93,7 +93,7 @@ ROS 参数（也可直接通过 `rpgo.launch.py` 同名参数覆盖）：
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
-| `graph_solver` | `kimera_pcm` | PCM3D + LM；`isam2` 恢复原 Huber + iSAM2 后端 |
+| `graph_solver` | `kimera_pcm` | 在线使用 PCM3D + iSAM2；`isam2` 使用 Huber + iSAM2 |
 | `pcm_odom_threshold` | `-1.0` | 与原始里程计的一致性 Mahalanobis 距离门限；负数关闭此检查，避免直接否定累积漂移较大的真回环 |
 | `pcm_lc_threshold` | `5.0` | 回环两两一致性的 Mahalanobis 距离门限，必须为正，不是米或弧度 |
 
@@ -101,7 +101,7 @@ ROS 参数（也可直接通过 `rpgo.launch.py` 同名参数覆盖）：
 
 ```bash
 ros2 launch rpgo rpgo.launch.py graph_solver:=kimera_pcm pcm_lc_threshold:=5.0
-# 使用原后端进行对比：
+# 使用 Huber 核处理配准通过的回环
 ros2 launch rpgo rpgo.launch.py graph_solver:=isam2
 ```
 
@@ -109,7 +109,7 @@ GICP 的绿色 `Accept` 表示通过几何验收；`Loop ... Accept` 且 `Stage=
 
 GICP 日志使用 ANSI 局部颜色和首字母大写的字段名：`Initial`、`MSE`、`Overlap`、`CurrentOverlap`、`Inliers`、`InfoRatio`、`FineMs`、`Stage`、`Algorithm`、`Device`。`Rejected` 和未达到门限的已计算指标标红；通过验收时 `Accept`、`Overlap` 和 `CurrentOverlap` 标绿。数值旁附比较符及门限，与代码的严格/非严格边界一致。尚未计算的指标显示 `N/A`；例如覆盖率检查提前拒绝时，不能把信息矩阵尚未计算的比值当作零值退化。点数不足时额外输出 `SourcePoints` / `TargetPoints` / `CurrentPoints`，修正量过大时额外输出 `RefinementTranslation` / `RefinementRotation`。通过 `tee` 保存的原始日志会保留颜色转义序列，程序解析前可先剥离 ANSI 控制码。
 
-为保持里程计链与回环边可区分，后端仅检索非相邻历史节点。所有 Kimera 调用仍在后端图锁内串行执行；新增里程计节点只传播位姿，回环到来时批量 LM 优化，长序列应关注日志中的 `graph` 耗时。
+为保持里程计链与回环边可区分，后端仅检索非相邻历史节点。在线节点持续复用内存中的因子图和 iSAM2 状态。新关键帧只添加相邻里程计边，新回环只将 PCM 选中集合中变化的回环因子提交给 iSAM2。PCM 重选回环时，iSAM2 会移除旧集合中被撤销的因子。长序列可查看计时文件中的 `pgo` 阶段。离线 Session 补检的 `kimera_pcm` 仍使用批量 LM。
 
 ## 连接 SuperLIO 或其他 LIO
 
@@ -204,7 +204,7 @@ backend.saveMap("optimized.pcd", 0.2);
 
 这些运算均为 SE(3) 变换复合。首节点使用原始位姿并添加先验；之后的原始绝对位姿不会直接作为地图系位姿。回环更新全部图节点的 `map_pose`，保留原始 `odom_pose` 和里程计测量。异步回环返回时，校正使用图中最新节点，回环边仍连接原来的两个端点。
 
-默认 `kimera_pcm` 模式在新增里程计节点时传播位姿，回环更新时执行 PCM 筛选与 LM；`isam2` 模式在新增节点时也调用 iSAM2 更新。上述新节点初值规则两种模式共用，优化器可进一步调整估计。
+两种在线模式都通过 iSAM2 增量加入里程计节点。默认 `kimera_pcm` 在回环更新时执行 PCM 筛选，再把回环因子的增删交给 iSAM2。`isam2` 模式使用带 Huber 核的回环因子。
 
 公式、数值示例与代码对应见 [关键帧与里程计图的建立](docs/loop_pgo_path.md#3-关键帧与里程计图的建立) 和 [最新 map→world 修正和前端输出](docs/loop_pgo_path.md#18-最新-mapworld-修正和前端输出)。
 
@@ -419,7 +419,8 @@ ros2 launch rpgo rpgo.launch.py \
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
 | `coarse_registration_method` | `none` 直接精配准，`teaserpp` 或 `kiss_matcher` 先粗配准再精配准 |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
-| `graph_solver` | `kimera_pcm`：PCM3D + LM；`isam2`：Huber + iSAM2 |
+| `timing_dir` | 独立计时输出目录，须为新目录；留空时随 Session 写入 `session_dir/timing/` |
+| `graph_solver` | 在线可选 `kimera_pcm`（PCM3D + iSAM2）或 `isam2`（Huber + iSAM2） |
 | `graph_odom_covariance_mode` | `fixed`（默认）或 `pose_marginals`，从同步的前端位姿协方差近似计算在线里程计边权重 |
 | `pcm_odom_threshold` / `pcm_lc_threshold` | 里程计一致性/回环两两一致性 Mahalanobis 门槛，非米/度；前者负值关闭对应检查 |
 | `registration_algorithm` | `gicp`、`gicp_st` 或 `vgicp` |
@@ -480,6 +481,15 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 保存文件按 [Open3D 全量显示](../../docs/6.visualization.md) 查看；
 `save_map_voxel_size:=0` 仍仅能保存后端已保留的点，并不等于原始雷达所有点。
 
+## 阶段耗时
+
+在线录制 Session 时会在 `$RUN/session/timing/` 写出计时文件。单独记录耗时可在 Launch 命令追加 `timing_dir:="$RUN/timing"`。离线补检将计时随结果写入 `$OUT/timing/`，GUI 更新结果时同步更新该目录。
+
+- `timing.csv` 的前三列为 `sequence_id`、`timestamp_ns` 和 `duration_ms`，分别对应 Session 中从 0 开始的关键帧号、原始传感器时间戳（纳秒）和本阶段耗时（毫秒）。`stage` 标记阶段，候选相关记录带 `historical_id`。异步线程按记录产生顺序写入，按帧查看时可按 `sequence_id` 排序。
+- `pgo` 记录提交新回环后求解器执行 PCM 和图优化的耗时。根据求解器配置，iSAM2 直接做增量优化。 `loop_count` 是累计提交给图的回环数，`active_loop_count` 是该次更新后生效的回环数。离线恢复旧约束单独记为 `pgo_restore`。常规里程计节点更新记为 `odometry_update`，回环优化后的位姿读取和写回记为 `pose_update`。
+- 在线阶段还包括点云滤波、描述子提取、候选检索、Session 写入、排队等待、子图组装、粗配准和精配准。精配准耗时包含覆盖率、残差和退化验收，多个初值各记一条。离线另计缓存描述子和扫描读取。处理总耗时与子阶段有重叠，子图生成也可能包含扫描读取。
+- `timing_summary.csv` 在正常结束后按阶段统计样本数、总耗时、均值、最小值、中位数（P50）、P95 和最大值。只统计实际执行的阶段，冷却跳过或队列丢弃的配准任务没有粗、精配准计时。
+
 
 <a id="nclt"></a>
 ## NCLT 长时间室外建图配置
@@ -490,7 +500,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 
 | Launch 参数 | 文件 | 选择依据 |
 | --- | --- | --- |
-| `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 优化地图系候选半径、PCM3D + LM；降低长序列在线地图重建开销 |
+| `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 优化地图系候选半径、在线 PCM3D + iSAM2，降低长序列在线地图重建开销 |
 | `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
 | `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
 | `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | TEASER++ → CPU GICP（2 线程）、反向历史窗口、0.5 m 预采样、3 m 对应距离和双覆盖率 >80% |
@@ -651,6 +661,7 @@ ros2 run rpgo rpgo_session_recheck \
 - `baseline_poses.txt`：恢复已有图后的基线轨迹；当前 YAML 的图噪声用于重建，报告给出它与原保存轨迹的最大平移差。
 - `candidates.csv`：描述子分数、初始化分支、粗/精配准原因、几何指标、插入时及最终的 PCM 选边、约束平移残差前后对比。未计算的指标留空。
 - `registration.log`、`summary.yaml`：配准诊断、有效开关、配置快照、旧/新回环保留数量及轨迹变化。
+- `timing/`：逐阶段耗时明细与汇总。
 - `optimized_map.pcd`：仅 `--save-map` 时生成，保留强度。
 
 单段优化后，可把 `--output` 或 `result/` 直接传给 HBA 或 BALM2 的 `session_dir`。

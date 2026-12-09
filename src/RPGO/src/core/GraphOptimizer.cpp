@@ -10,9 +10,12 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace rpgo {
 namespace {
+using LoopFactor = gtsam::BetweenFactor<gtsam::Pose3>;
+
 gtsam::SharedNoiseModel diagonal(double rotation, double translation) {
   gtsam::Vector6 sigma;
   sigma << rotation, rotation, rotation, translation, translation, translation;
@@ -24,11 +27,21 @@ bool validCovariance(const PoseCovariance& p) {
   const Eigen::LLT<PoseCovariance> chol(p);
   return chol.info() == Eigen::Success;
 }
+
+std::vector<LoopFactor::shared_ptr> loopFactors(const gtsam::NonlinearFactorGraph& graph) {
+  std::vector<LoopFactor::shared_ptr> loops;
+  for (const auto& factor : graph) {
+    const auto edge = std::dynamic_pointer_cast<LoopFactor>(factor);
+    if (edge && std::max(edge->key1(), edge->key2()) - std::min(edge->key1(), edge->key2()) > 1)
+      loops.push_back(edge);
+  }
+  return loops;
+}
 }  // namespace
 
 class GraphOptimizer::Impl {
  public:
-  explicit Impl(const Settings& s) {
+  Impl(const Settings& s, UpdateMode mode) : incremental(mode == UpdateMode::Incremental) {
     if (s.graph_solver != "kimera_pcm" && s.graph_solver != "isam2")
       throw std::invalid_argument("graph_solver must be kimera_pcm or isam2");
     if (s.odom_covariance_mode != "fixed" && s.odom_covariance_mode != "pose_marginals")
@@ -41,38 +54,83 @@ class GraphOptimizer::Impl {
     odometry = diagonal(s.odom_rotation_sigma, s.odom_translation_sigma);
     const auto gaussian = diagonal(s.loop_rotation_sigma, s.loop_translation_sigma);
 
-    // 采用 kimera pcm 进行优化
-    if (s.graph_solver == "kimera_pcm") 
-    {
+    if (s.graph_solver == "kimera_pcm") {
       rpgo::detail::RobustSolverParams params;
       params.setPcm3DParams(s.pcm_odom_threshold, s.pcm_lc_threshold,
                             rpgo::detail::Verbosity::QUIET);
       params.solver = rpgo::detail::Solver::LM;
-      // Retain all verified hypotheses for later clique reselection. GNC is off.
       kimera = std::make_unique<rpgo::detail::RobustSolver>(params);
       loop = gaussian;  // PCM uses Gaussian covariance for Mahalanobis checks.
-    } 
-    // 采用 gtsam 的 isam2 进行优化
-    else 
-    {
-      gtsam::ISAM2Params params;
-      params.relinearizeThreshold = 0.01;
-      params.relinearizeSkip = 1;
-      isam = std::make_unique<gtsam::ISAM2>(params);
+    } else {
       loop = gtsam::noiseModel::Robust::Create(
           gtsam::noiseModel::mEstimator::Huber::Create(s.loop_huber_k), gaussian);
     }
+    if (incremental || !kimera) {
+      gtsam::ISAM2Params params;
+      params.relinearizeThreshold = incremental ? 1e-3 : 0.01;
+      params.relinearizeSkip = 1;
+      // Odometry between loop events extends the last published trajectory.
+      // Online loop updates explicitly request threshold-based relinearization.
+      params.enableRelinearization = !incremental;
+      params.findUnusedFactorSlots = incremental && static_cast<bool>(kimera);
+      if (incremental)
+        params.optimizationParams = gtsam::ISAM2GaussNewtonParams(1e-4);
+      isam = std::make_unique<gtsam::ISAM2>(params);
+    }
   }
+
+  gtsam::FactorIndices updateIncrementally(const gtsam::NonlinearFactorGraph& additions,
+                                            gtsam::FactorIndices removals = {}) {
+    gtsam::ISAM2UpdateParams params;
+    params.force_relinearize = true;
+    params.removeFactorIndices = std::move(removals);
+    auto result = isam->update(additions, {}, params);
+    params.removeFactorIndices.clear();
+    // Allow large corrections to be relinearized before publishing poses.
+    for (int pass = 0; pass < 3; ++pass) {
+      if (isam->update({}, {}, params).variablesRelinearized == 0)
+        break;
+    }
+    return std::move(result.newFactorsIndices);
+  }
+
+  void synchronizePcmLoops() {
+    gtsam::NonlinearFactorGraph additions;
+    decltype(pcm_loop_slots) retained;
+    // PCM retains factor identity across clique reselection. Track identities as
+    // two hypotheses can measure the same pair with different transforms.
+    for (const auto& factor : loopFactors(kimera->getFactorsUnsafe())) {
+      if (const auto old = pcm_loop_slots.find(factor); old != pcm_loop_slots.end())
+        retained.insert(*old);
+      else
+        additions.push_back(factor);
+    }
+    gtsam::FactorIndices removals;
+    for (const auto& [factor, slot] : pcm_loop_slots) {
+      if (!retained.contains(factor))
+        removals.push_back(slot);
+    }
+    if (additions.empty() && removals.empty())
+      return;
+
+    const auto slots = updateIncrementally(additions, std::move(removals));
+    for (std::size_t i = 0; i < additions.size(); ++i)
+      retained.emplace(std::static_pointer_cast<LoopFactor>(additions.at(i)), slots.at(i));
+    pcm_loop_slots = std::move(retained);
+  }
+
+  const bool incremental;
   std::unique_ptr<rpgo::detail::RobustSolver> kimera;
   std::unique_ptr<gtsam::ISAM2> isam;
   gtsam::SharedNoiseModel prior, odometry, loop;
   bool use_pose_marginals = false;
   std::optional<PoseCovariance> previous_covariance;
   std::vector<std::pair<std::size_t, std::size_t>> isam_loops;
+  std::unordered_map<LoopFactor::shared_ptr, gtsam::FactorIndex> pcm_loop_slots;
 };
 
-GraphOptimizer::GraphOptimizer(const Settings& settings)
-    : impl_(std::make_unique<Impl>(settings)) {}
+GraphOptimizer::GraphOptimizer(const Settings& settings, UpdateMode mode)
+    : impl_(std::make_unique<Impl>(settings, mode)) {}
 GraphOptimizer::~GraphOptimizer() = default;
 
 std::optional<PoseCovariance> GraphOptimizer::addNode(
@@ -108,11 +166,10 @@ std::optional<PoseCovariance> GraphOptimizer::addNode(
     initial.insert(i, gtsam::Pose3(previous_optimized.matrix()).compose(delta));                // 设置该边的初始化值
   }
 
-  // 
   if (m.kimera)
-    m.kimera->update(factors, initial, false);  // 里程计更新 Propagate odometry; solve on loop changes.
-  else
-    m.isam->update(factors, initial);           // 回环更新
+    m.kimera->update(factors, initial, false);
+  if (m.isam)
+    m.isam->update(factors, initial);
   m.previous_covariance = std::move(current_covariance);
   return edge_covariance;
 }
@@ -125,38 +182,49 @@ void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
   gtsam::NonlinearFactorGraph factors;
   factors.add(gtsam::BetweenFactor<gtsam::Pose3>(h, i, gtsam::Pose3(transform), m.loop));
 
-  // 两种求解器回环添加
   if (m.kimera) {
-    m.kimera->update(factors);
+    m.kimera->update(factors, {}, !m.incremental);
+    if (m.incremental)
+      m.synchronizePcmLoops();
   } else {
-    gtsam::ISAM2UpdateParams parameters;
-    parameters.force_relinearize = true;
-    parameters.forceFullSolve = true;
-    m.isam->update(factors, gtsam::Values{}, parameters);
-    for (int k = 0; k < 3; ++k)
-      m.isam->update(gtsam::NonlinearFactorGraph{}, gtsam::Values{}, parameters);
+    if (m.incremental) {
+      m.updateIncrementally(factors);
+    } else {
+      gtsam::ISAM2UpdateParams params;
+      params.force_relinearize = true;
+      params.forceFullSolve = true;
+      m.isam->update(factors, {}, params);
+      for (int pass = 0; pass < 3; ++pass)
+        m.isam->update({}, {}, params);
+    }
     m.isam_loops.emplace_back(h, i);
   }
 }
 
+Eigen::Isometry3d GraphOptimizer::pose(std::size_t index) const {
+  const auto& m = *impl_;
+  const auto value = m.isam ? m.isam->calculateEstimate<gtsam::Pose3>(index)
+                           : m.kimera->calculateEstimate().at<gtsam::Pose3>(index);
+  return Eigen::Isometry3d(value.matrix());
+}
+
 gtsam::Values GraphOptimizer::estimate() const {
   const auto& m = *impl_;
-  // 计算估计值
-  return m.kimera ? m.kimera->calculateEstimate() : m.isam->calculateEstimate();
+  return m.isam ? m.isam->calculateEstimate() : m.kimera->calculateEstimate();
 }
-// 给 kimera rpgo 优化器计算回环的参数，用于 PCM 检验
 std::vector<std::pair<std::size_t, std::size_t>> GraphOptimizer::activeLoops() const {
   const auto& m = *impl_;
-  // 如果没有 kimera 优化器，直接返回 isam2 的回环
   if (!m.kimera) return m.isam_loops;
   std::vector<std::pair<std::size_t, std::size_t>> loops;
-  // Kimera's selected graph may drop a previously selected hypothesis.
-  for (const auto& factor : m.kimera->getFactorsUnsafe()) {
-    const auto* edge = dynamic_cast<const gtsam::BetweenFactor<gtsam::Pose3>*>(factor.get());
-    if (!edge) continue;
-    const auto h = std::min(edge->key1(), edge->key2());
-    const auto i = std::max(edge->key1(), edge->key2());
-    if (i > h + 1) loops.emplace_back(h, i);
+  auto append = [&](const LoopFactor& edge) {
+    loops.emplace_back(std::min(edge.key1(), edge.key2()), std::max(edge.key1(), edge.key2()));
+  };
+  if (m.incremental) {
+    for (const auto& entry : m.pcm_loop_slots)
+      append(*entry.first);
+  } else {
+    for (const auto& edge : loopFactors(m.kimera->getFactorsUnsafe()))
+      append(*edge);
   }
   std::sort(loops.begin(), loops.end());
   loops.erase(std::unique(loops.begin(), loops.end()), loops.end());

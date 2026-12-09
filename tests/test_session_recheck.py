@@ -178,6 +178,17 @@ class SessionRecheckTest(unittest.TestCase):
         report = yaml.safe_load((output / 'summary.yaml').read_text())
         self.assertEqual(report['existing_loop_measurements'], 1)
         self.assertEqual(report['final_active_loops'], 1)
+        with (output / 'timing/timing.csv').open() as records:
+            restored, = [row for row in csv.DictReader(records) if row['stage'] == 'pgo_restore']
+        self.assertEqual(restored['sequence_id'], '2')
+        self.assertEqual(restored['timestamp_ns'], '2000000000')
+        self.assertEqual(restored['historical_id'], '0')
+        self.assertEqual(restored['loop_count'], '1')
+        self.assertEqual(restored['active_loop_count'], '1')
+        with (output / 'timing/timing_summary.csv').open() as records:
+            stages = {row['stage']: row for row in csv.DictReader(records)}
+        self.assertEqual(stages['pgo_restore']['count'], '1')
+        self.assertAlmostEqual(float(stages['pgo_restore']['mean_ms']), float(restored['duration_ms']))
         written = (output / 'singlesession_posegraph.g2o').read_text()
         self.assertEqual(written.count('EDGE_SE3:QUAT 0 2 '), 1)
         self.assertEqual(graph.read_text(), original)

@@ -71,7 +71,7 @@ namespace rpgo
     double loop_translation_sigma = 0.25;
     double loop_rotation_sigma = 0.05;
     double loop_huber_k = 1.5;  // Legacy isam2 mode only.
-    std::string graph_solver = "kimera_pcm";  // kimera_pcm (PCM3D + LM) or isam2.
+    std::string graph_solver = "kimera_pcm";  // Online: PCM3D + iSAM2 or Huber + iSAM2.
     double pcm_odom_threshold = -1.0;  // Negative disables raw-odometry consistency gate.
     double pcm_lc_threshold = 5.0;  // Mahalanobis distance, not meters/radians.
     std::string descriptor = "sc";  // sc or solid
@@ -83,6 +83,7 @@ namespace rpgo
     double solid_min_range = 3.0, solid_max_range = 80.0, solid_voxel_size = 0.4;
     Eigen::Isometry3d body_from_sensor = Eigen::Isometry3d::Identity();
     std::string session_dir;
+    std::string timing_dir; // Empty records under session_dir/timing when a Session is saved.
   };
 
   enum class LogLevel

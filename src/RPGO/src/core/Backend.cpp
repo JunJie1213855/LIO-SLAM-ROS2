@@ -1,6 +1,7 @@
 #include "rpgo/core/Backend.hpp"
 #include "Scancontext.h"
 #include "SessionRecorder.hpp"
+#include "StageTiming.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
 #include "rpgo/core/LoopRegistration.hpp"
 #include "rpgo/core/MapWriter.hpp"
@@ -121,12 +122,21 @@ namespace rpgo
   public:
     Impl(Settings settings, Callbacks callbacks)
         : settings_(std::move(settings)), callbacks_(std::move(callbacks)),
-          extractor_(solidConfig(settings_)), source_(settings_.submap), graph_(settings_)
+          extractor_(solidConfig(settings_)), source_(settings_.submap),
+          graph_(settings_, GraphOptimizer::UpdateMode::Incremental)
     {
       validate(settings_);
       if (!settings_.session_dir.empty())
         recorder_ = std::make_unique<SessionRecorder>(settings_);
-      log(LogLevel::Info, "Graph solver=%s PCM odom_threshold=%.3f lc_threshold=%.3f",
+      auto timing_dir = std::filesystem::path(settings_.timing_dir);
+      if (timing_dir.empty() && recorder_)
+        timing_dir = std::filesystem::path(settings_.session_dir) / "timing";
+      if (!timing_dir.empty())
+      {
+        timing_ = std::make_unique<StageTiming>(timing_dir);
+        log(LogLevel::Info, "RPGO timings: %s", std::filesystem::absolute(timing_dir).string().c_str());
+      }
+      log(LogLevel::Info, "Graph solver=%s update=incremental_isam2 PCM odom_threshold=%.3f lc_threshold=%.3f",
           settings_.graph_solver.c_str(), settings_.pcm_odom_threshold,
           settings_.pcm_lc_threshold);
       log(LogLevel::Info, "Odometry covariance mode=%s", settings_.odom_covariance_mode.c_str());
@@ -144,6 +154,17 @@ namespace rpgo
       queue_cv_.notify_all();
       if (worker_.joinable())
         worker_.join();
+      if (timing_)
+      {
+        try
+        {
+          timing_->finish();
+        }
+        catch (const std::exception &e)
+        {
+          log(LogLevel::Error, "%s", e.what());
+        }
+      }
     }
     template <class... Args>
     void log(LogLevel level, const char *format, Args... args) const noexcept
@@ -194,7 +215,17 @@ namespace rpgo
       std::lock_guard<std::mutex> lock(graph_mutex_);
       if (faulted_)
         throw std::runtime_error("Cannot finalize a faulted session");
+      const auto begin = Clock::now();
       recorder_->finish(snapshot_, loop_measurements_);
+      record("session_finalize", snapshot_.frames.size() - 1,
+             snapshot_.frames.back().stamp_ns, milliseconds(begin));
+    }
+    void record(std::string_view stage, std::size_t sequence, std::int64_t stamp_ns, double duration,
+                std::optional<std::size_t> historical = {}, std::optional<std::size_t> loops = {},
+                std::optional<std::size_t> active = {})
+    {
+      if (timing_)
+        timing_->add(stage, sequence, stamp_ns, duration, historical, loops, active);
     }
     void notify(const Snapshot &snapshot, bool loop) const noexcept
     {
@@ -293,6 +324,7 @@ namespace rpgo
           {index, (input.stamp_ns - origin) * 1e-9, input.odom_from_body, cloud});
       Task task;
       task.index = index;
+      task.stamp_ns = input.stamp_ns;
       task.cloud = cloud;
       task.source = source;
       const auto descriptor_begin = Clock::now();
@@ -318,8 +350,9 @@ namespace rpgo
       }
       const double descriptor_ms = milliseconds(descriptor_begin);
       const auto search_begin = Clock::now();
-      if (cooled && descriptor.context.squaredNorm() > 0 &&
-          (!use_solid || descriptor.key.squaredNorm() > 0))
+      const bool searched = cooled && descriptor.context.squaredNorm() > 0 &&
+                            (!use_solid || descriptor.key.squaredNorm() > 0);
+      if (searched)
       {
         struct Match
         {
@@ -426,8 +459,10 @@ namespace rpgo
         }
       }
       const double search_ms = milliseconds(search_begin);
+      double session_write_ms = 0;
       if (recorder_)
       {
+        const auto write_begin = Clock::now();
         try
         {
           recorder_->add(index, *finite);
@@ -437,7 +472,9 @@ namespace rpgo
           faulted_ = true;
           throw;
         }
+        session_write_ms = milliseconds(write_begin);
       }
+      double odometry_update_ms;
       {
         // Serialize graph mutations + external notifications, but release
         // graph_mutex_ before user code runs. snapshot() is therefore safe inside
@@ -454,7 +491,9 @@ namespace rpgo
           snapshot_.frames.push_back(std::move(frame));
           try
           {
+            const auto update_begin = Clock::now();
             addGraphNode(index, input.odom_pose_covariance);
+            odometry_update_ms = milliseconds(update_begin);
           }
           catch (...)
           {
@@ -474,6 +513,16 @@ namespace rpgo
       last_id_ = input.id;
       if (!task.candidates.empty())
         enqueue(std::move(task));
+      const double ingest_ms = milliseconds(begin);
+      record("cloud_filter", index, input.stamp_ns, filter_ms);
+      if (settings_.enable_loop_closing)
+        record("descriptor_extract", index, input.stamp_ns, descriptor_ms);
+      if (searched)
+        record("candidate_search", index, input.stamp_ns, search_ms);
+      if (recorder_)
+        record("session_write", index, input.stamp_ns, session_write_ms);
+      record("odometry_update", index, input.stamp_ns, odometry_update_ms);
+      record("ingest_total", index, input.stamp_ns, ingest_ms);
       std::size_t pending, dropped;
       {
         std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -489,7 +538,7 @@ namespace rpgo
             "ms search=%.1f ms ingest=%.1f ms registration_pending=%zu "
             "dropped_tasks=%zu",
             static_cast<unsigned long long>(input.id), index + 1, filter_ms,
-            descriptor_ms, search_ms, milliseconds(begin), pending, dropped);
+            descriptor_ms, search_ms, ingest_ms, pending, dropped);
       }
       return {true, index, {}};
     }
@@ -498,8 +547,7 @@ namespace rpgo
       const auto& frame = snapshot_.frames[i];
       const auto& previous = snapshot_.frames[i ? i - 1 : 0];
       graph_.addNode(i, frame.odom_pose, previous.odom_pose, previous.map_pose, raw_covariance);
-      snapshot_.frames[i].map_pose =
-          Eigen::Isometry3d(graph_.estimate().at<gtsam::Pose3>(i).matrix());
+      snapshot_.frames[i].map_pose = graph_.pose(i);
       // 计算回环地图位姿和 odom 位姿的差值
       snapshot_.map_from_odom =
           snapshot_.frames[i].map_pose * snapshot_.frames[i].odom_pose.inverse();
@@ -515,6 +563,7 @@ namespace rpgo
     struct Task
     {
       std::size_t index = 0;
+      std::int64_t stamp_ns = 0;
       Cloud::ConstPtr cloud;
       SubmapWindow source;
       std::vector<Candidate> candidates;
@@ -527,9 +576,13 @@ namespace rpgo
     {
       const auto &s = settings_.registration;
       
+      const auto source_begin = Clock::now();
       const auto source = task.source.cloud(s.voxel, s.max_source); // 源点云
-      const auto target = c.target.cloudAt(c.anchor_odom, s.voxel, s.max_target);
       const auto current = downsample(task.cloud, s.voxel, s.max_source);
+      record("source_submap", task.index, task.stamp_ns, milliseconds(source_begin), c.historical);
+      const auto target_begin = Clock::now();
+      const auto target = c.target.cloudAt(c.anchor_odom, s.voxel, s.max_target);
+      record("target_submap", task.index, task.stamp_ns, milliseconds(target_begin), c.historical);
 
       // 计算源点云和目标点云相对位姿
       const Eigen::Matrix4d odom =
@@ -537,6 +590,10 @@ namespace rpgo
            task.source.entries().back().odom_pose)
               .matrix();
       LoopRegistrationCallbacks callbacks;
+      if (timing_)
+        callbacks.fine_timing = [&](double duration) {
+          record("fine_registration", task.index, task.stamp_ns, duration, c.historical);
+        };
       callbacks.fine = [&](std::string_view initial, const Eigen::Matrix4d &seed,
                            const RegistrationResult &result) {
         const detail::RegistrationLogContext diagnostic{
@@ -545,6 +602,7 @@ namespace rpgo
         log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
       };
       callbacks.coarse = [&](std::string_view method, const RegistrationResult &coarse) {
+        record("coarse_registration", task.index, task.stamp_ns, coarse.coarse_ms, c.historical);
         log(LogLevel::Info,
             "%s %zu -> %zu %s: Pairs=%zu CoarseInliers=%zu CoarseRMSE=%.4fm(<=%.4f) CoarseMs=%.1f Stage=%s TargetWindow=%s TargetFrames=%zu",
             method == "teaserpp" ? "TEASER++" : "KISS-Matcher",
@@ -564,10 +622,12 @@ namespace rpgo
     bool commit(std::size_t i, std::size_t h,
                 const RegistrationResult &observation)
     {
-      const auto begin = Clock::now();
       std::lock_guard<std::mutex> event_lock(event_mutex_);
       Snapshot update;
       bool selected = false;
+      std::int64_t stamp_ns;
+      std::size_t loop_count;
+      double graph_ms, pose_update_ms;
       {
         std::lock_guard<std::mutex> lock(graph_mutex_);
         if (faulted_ || i >= snapshot_.frames.size() || h + 1 >= i ||
@@ -580,13 +640,18 @@ namespace rpgo
         try
         {
           // 添加回环边
+          const auto graph_begin = Clock::now();
           graph_.addLoop(h, i, observation.transform);
+          graph_ms = milliseconds(graph_begin);
+          loop_count = ++submitted_loops_;
           if (recorder_)
             loop_measurements_.emplace(std::pair{h, i}, Eigen::Isometry3d(observation.transform));
+          const auto pose_begin = Clock::now();
           const auto estimate = graph_.estimate();
           for (std::size_t j = 0; j < snapshot_.frames.size(); ++j)
             snapshot_.frames[j].map_pose =
                 Eigen::Isometry3d(estimate.at<gtsam::Pose3>(j).matrix());
+          pose_update_ms = milliseconds(pose_begin);
         }
         catch (...)
         {
@@ -594,6 +659,7 @@ namespace rpgo
           throw;
         }
         const auto active = graph_.activeLoops();
+        stamp_ns = snapshot_.frames[i].stamp_ns;
         snapshot_.loops = active;
         selected = std::find(active.begin(), active.end(), std::pair{h, i}) != active.end();
         if (selected) last_loop_ = i;
@@ -602,6 +668,8 @@ namespace rpgo
         ++snapshot_.revision;
         update = snapshot_;
       }
+      record("pgo", i, stamp_ns, graph_ms, h, loop_count, update.loops.size());
+      record("pose_update", i, stamp_ns, pose_update_ms, h);
       // This is a graph event even when PCM rejects the new hypothesis.
       // false denotes ingestion and would republish a duplicate KeyFrame.
       notify(update, true);
@@ -611,7 +679,7 @@ namespace rpgo
           h, i, selected ? "\033[1;32mAccept\033[0m" : "\033[1;31mRejected\033[0m",
           settings_.graph_solver.c_str(), observation.mse,
           selected ? "\033[1;32m" : "", observation.overlap, selected ? "\033[0m" : "",
-          milliseconds(begin), update.loops.size(), update.frames.size() - 1,
+          graph_ms, update.loops.size(), update.frames.size() - 1,
           selected ? "GraphSelected" : "\033[1;31mPCMNotSelected\033[0m");
       return selected;
     }
@@ -651,6 +719,8 @@ namespace rpgo
           busy_ = true;
         }
         const auto begin = Clock::now();
+        const double queue_wait_ms = std::chrono::duration<double, std::milli>(begin - task.enqueued).count();
+        record("queue_wait", task.index, task.stamp_ns, queue_wait_ms);
         try
         {
           for (const auto &c : task.candidates)
@@ -684,12 +754,11 @@ namespace rpgo
           log(LogLevel::Error, "Registration task %zu failed: %s", task.index,
               e.what());
         }
+        const double work_ms = milliseconds(begin);
+        record("registration_task_total", task.index, task.stamp_ns, work_ms);
         log(LogLevel::Info,
             "Registration timing frame=%zu queue_wait=%.1f ms work=%.1f ms",
-            task.index,
-            std::chrono::duration<double, std::milli>(begin - task.enqueued)
-                .count(),
-            milliseconds(begin));
+            task.index, queue_wait_ms, work_ms);
         {
           std::lock_guard<std::mutex> lock(queue_mutex_);
           busy_ = false;
@@ -706,6 +775,8 @@ namespace rpgo
     Snapshot snapshot_;
     LoopMeasurements loop_measurements_;
     std::unique_ptr<SessionRecorder> recorder_;
+    std::unique_ptr<StageTiming> timing_;
+    std::size_t submitted_loops_ = 0;
     solid::Extractor extractor_;
     SubmapWindow source_;
     struct Descriptor
@@ -747,6 +818,11 @@ namespace rpgo
     frames.reserve(state.frames.size());
     for (const auto &f : state.frames)
       frames.push_back({f.map_pose, f.cloud});
-    return writeOptimizedMap(frames, path, voxel_size);
+    const auto begin = Clock::now();
+    const auto points = writeOptimizedMap(frames, path, voxel_size);
+    if (!state.frames.empty())
+      impl_->record("map_export", state.frames.size() - 1, state.frames.back().stamp_ns,
+                    milliseconds(begin));
+    return points;
   }
 } // namespace rpgo

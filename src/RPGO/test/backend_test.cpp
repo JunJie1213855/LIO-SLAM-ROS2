@@ -3,9 +3,11 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <pcl/io/pcd_io.h>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <unistd.h>
 
@@ -109,6 +111,9 @@ int main() {
     settings.loop_translation_sigma = 0.02;
     settings.loop_rotation_sigma = 0.01;
     settings.registration.num_threads = 2;
+    const auto timing_path = std::filesystem::temp_directory_path() /
+                             ("rpgo-timing-" + std::to_string(getpid()));
+    settings.timing_dir = timing_path.string();
     std::uint64_t last_revision = 0;
     std::size_t updates = 0;
     rpgo::Backend *pointer = nullptr;
@@ -126,7 +131,8 @@ int main() {
       check(pointer->snapshot().revision == snapshot.revision,
             "snapshot() cannot be called from update callback");
     };
-    rpgo::Backend backend(settings, callbacks);
+    auto owned_backend = std::make_unique<rpgo::Backend>(settings, callbacks);
+    auto &backend = *owned_backend;
     pointer = &backend;
     for (std::uint64_t i = 0; i < 5; ++i) {
       rpgo::Keyframe keyframe;
@@ -181,6 +187,45 @@ int main() {
       expected += f.cloud->size();
     check(points == expected, "Full map export lost retained frame points");
     std::filesystem::remove(path);
+    owned_backend.reset();
+    std::ifstream samples(timing_path / "timing.csv");
+    std::string line;
+    std::getline(samples, line);
+    check(line == "sequence_id,timestamp_ns,duration_ms,stage,historical_id,loop_count,active_loop_count",
+          "Timing CSV header is invalid");
+    std::size_t filter_samples = 0, pgo_samples = 0;
+    while (std::getline(samples, line)) {
+      std::istringstream row(line);
+      std::string sequence, stamp, duration, stage, historical, loop_count, active;
+      std::getline(row, sequence, ',');
+      std::getline(row, stamp, ',');
+      std::getline(row, duration, ',');
+      std::getline(row, stage, ',');
+      const auto index = std::stoull(sequence);
+      check(index < snapshot.frames.size() && std::stoll(stamp) == snapshot.frames[index].stamp_ns,
+            "Timing record has the wrong Session index or sensor timestamp");
+      check(std::stod(duration) >= 0, "A stage has a negative duration");
+      if (stage == "cloud_filter")
+        ++filter_samples;
+      if (stage == "pgo") {
+        ++pgo_samples;
+        std::getline(row, historical, ',');
+        std::getline(row, loop_count, ',');
+        std::getline(row, active);
+        check(std::stoull(historical) < index && std::stoull(loop_count) == pgo_samples &&
+                  std::stoull(active) <= pgo_samples,
+              "PGO timing is missing its loop counts or candidate ID");
+      }
+    }
+    check(filter_samples == 5 && pgo_samples > 0, "Missing filter or PGO timings");
+    std::ifstream summary(timing_path / "timing_summary.csv");
+    auto pgo_prefix = "pgo," + std::to_string(pgo_samples) + ",";
+    bool summarized_pgo = false;
+    while (std::getline(summary, line))
+      summarized_pgo |= line.starts_with(pgo_prefix);
+    check(summarized_pgo, "Timing summary did not count all PGO samples");
+    std::filesystem::remove_all(timing_path);
+    settings.timing_dir.clear();
     // A 1ns boundary test uses an epoch far from zero and single-frame submaps.
     settings.loop_min_time_separation_s = 30;
     settings.submap.max_frames = 1;

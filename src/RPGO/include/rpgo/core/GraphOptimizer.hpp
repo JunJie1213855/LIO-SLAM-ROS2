@@ -8,7 +8,8 @@ namespace rpgo {
 // Internal graph adapter. The backend serializes all calls under graph_mutex_.
 class GraphOptimizer {
  public:
-  explicit GraphOptimizer(const Settings& settings);
+  enum class UpdateMode { Batch, Incremental };
+  explicit GraphOptimizer(const Settings& settings, UpdateMode mode = UpdateMode::Batch);
   ~GraphOptimizer();
 
   // 添加里程计前后节点和对应的里程计边
@@ -22,6 +23,7 @@ class GraphOptimizer {
   void addLoop(std::size_t historical, std::size_t current,
                const Eigen::Matrix4d& transform);
   // 估计
+  Eigen::Isometry3d pose(std::size_t index) const;
   gtsam::Values estimate() const;
   std::vector<std::pair<std::size_t, std::size_t>> activeLoops() const;
 

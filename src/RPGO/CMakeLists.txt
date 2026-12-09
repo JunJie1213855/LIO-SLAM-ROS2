@@ -44,6 +44,7 @@ endif()
 add_library(rpgo_core SHARED
   src/core/Backend.cpp
   src/core/SessionRecorder.cpp
+  src/core/StageTiming.cpp
   src/core/GraphOptimizer.cpp
   src/core/GenericSolver.cpp
   src/core/RobustSolver.cpp
@@ -192,7 +193,7 @@ option(RPGO_BUILD_SESSION_RECHECK "Build offline cached-session correction tool"
 if(RPGO_BUILD_SESSION_RECHECK)
   find_package(yaml-cpp REQUIRED)
   add_executable(rpgo_session_recheck tools/session_recheck.cpp)
-  target_include_directories(rpgo_session_recheck PRIVATE ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
+  target_include_directories(rpgo_session_recheck PRIVATE src/core ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
   target_link_libraries(rpgo_session_recheck PRIVATE rpgo::rpgo gtsam yaml-cpp)
   set_target_properties(rpgo_session_recheck PROPERTIES INSTALL_RPATH "$ORIGIN/..;$ORIGIN/../${CMAKE_INSTALL_LIBDIR};$<TARGET_FILE_DIR:gtsam>")
   if(RPGO_BUILD_ROS2)

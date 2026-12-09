@@ -230,6 +230,7 @@ namespace rpgo_ros
     settings.descriptor = declare_parameter<std::string>("descriptor", "sc");
     settings.enable_loop_closing = declare_parameter<bool>("enable_loop_closing", true);
     settings.session_dir = declare_parameter<std::string>("session_dir", "");
+    settings.timing_dir = declare_parameter<std::string>("timing_dir", "");
     settings.solid_candidate_count = bounded("solid_candidate_count", 30, 1, 100);
     settings.solid_num_range = declare_parameter<int>("solid_num_range", 40);
     settings.solid_num_angle = declare_parameter<int>("solid_num_angle", 60);
