@@ -68,13 +68,13 @@ $$
 ~~~text
 加载参考 PCD，建立参考体素地图与近邻索引
     ↓
-等待短暂静止 / 低动态 IMU 初始化
+读取有效 IMU 融合姿态并加载配置初值
     ↓
 固定局部系 S 中运行 LIO
     ↓
 去畸变、局部地图匹配、更新 S 系累积体素地图、冻结配准快照
     ↓
-后台 FPFH → TEASER++ → GICP，估计 T_W_S
+后台 TEASER++ 或 KISS-Matcher → GICP，估计 T_W_S
     ↓
 粗精配准、几何退化、重力方向等验收
     ↓
@@ -88,7 +88,7 @@ WORLD_MAP_TRACKING
 主要状态包括：
 
 - LOAD_REFERENCE_MAP：加载参考地图。
-- WAITING_FOR_STATIONARY_IMU：等待初始化条件满足。
+- WAITING_FOR_IMU_ORIENTATION：等待与扫描时刻接近的有效 IMU 姿态。
 - LOCAL_TRACKING：在局部地图中持续跟踪。
 - LOCAL_TRACKING_DEGRADED：局部有效匹配不足，暂不接管重定位结果。
 - WORLD_MAP_TRACKING：已经切换到参考地图。
@@ -102,11 +102,11 @@ WORLD_MAP_TRACKING
 
 ### 3.1 初始化的物理意义
 
-在短暂静止或足够低动态时，平均角速度可用于估计陀螺偏置，平均加速度方向可用于估计重力方向。
+重定位默认使用 `imu_orientation` 模式，直接采用 IMU 消息提供的姿态作为初始旋转，局部位置设为零，局部重力设为 Z 轴负方向。消息四元数应有效，`orientation_covariance[0]` 应非负，姿态应将 IMU 机体系旋转到 Z 轴向上的参考系。选用的 IMU 样本与扫描结束时刻相差最多 0.1 秒。
 
-当前实现检查样本数、持续时间、角速度幅值，以及加速度和角速度的波动。默认至少 50 个 IMU 样本、0.3 s；满足条件后执行重力对齐。加速度计初始偏置设为零，并用重力模长与平均加速度模长的比值设置加速度尺度。
+初始陀螺偏置、加速度偏置和局部系速度分别由 `relocation.initial_gyro_bias_rad_s`、`relocation.initial_accel_bias_m_s2`、`relocation.initial_velocity_local_m_s` 提供，默认零值，加速度尺度为 1。运动启动的精度受这些初值及外部姿态质量影响。参考地图重力对齐提供目标系重力方向，当前 IMU 的姿态来源于消息。
 
-这不是完全动态的惯性冷启动。若初始化期间存在明显线加速度，直接把平均加速度方向解释为重力会产生姿态误差。
+显式选择 `stationary` 模式时，使用短暂静止数据估计重力方向与陀螺偏置，检查样本数、持续时间和 IMU 波动。
 
 ### 3.2 局部状态传播
 

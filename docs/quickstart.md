@@ -454,7 +454,7 @@ ros2 launch super_lio_slam relocation.launch.py \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
 
-另一个终端按第三节回放。先保持短暂静止完成 IMU 初始化，跟踪状态依次为 `WAITING_FOR_STATIONARY_IMU`、`LOCAL_TRACKING`、`WORLD_MAP_TRACKING`。
+另一个终端按第三节回放。重定位默认使用 IMU 消息中的融合姿态直接启动，支持 UrbanNav `session-2` 等移动片段。跟踪状态依次为 `WAITING_FOR_IMU_ORIENTATION`、`LOCAL_TRACKING`、`WORLD_MAP_TRACKING`。消息须包含有效的 Z 轴向上参考系姿态，零偏和初速度由重定位 YAML 设置。
 
 ```bash
 ros2 topic echo /lio/relocation/status \

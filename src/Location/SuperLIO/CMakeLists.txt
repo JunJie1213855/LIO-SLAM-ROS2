@@ -187,7 +187,8 @@ if(BUILD_TESTING)
   target_link_libraries(relocation_motion_test PRIVATE lio)
   add_test(NAME relocation_motion_test COMMAND relocation_motion_test)
   add_test(NAME relocation_motion_adaptive_test COMMAND relocation_motion_test adaptive)
-  set_tests_properties(relocation_motion_test relocation_motion_adaptive_test PROPERTIES TIMEOUT 45
+  add_test(NAME relocation_orientation_test COMMAND relocation_motion_test imu_orientation)
+  set_tests_properties(relocation_motion_test relocation_motion_adaptive_test relocation_orientation_test PROPERTIES TIMEOUT 45
     RUN_SERIAL TRUE
     ENVIRONMENT "ROS_DOMAIN_ID=49;ROS_LOCALHOST_ONLY=1")
 endif()

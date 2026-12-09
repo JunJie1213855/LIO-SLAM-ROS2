@@ -22,7 +22,7 @@ namespace LI2Sup
     void process() override;
 
   private:
-    // Bootstrap：静止 IMU 初始化；Local：S 系建图并异步配准；World：地图 W 系定位。
+    // Bootstrap：加载 IMU 初始姿态；Local：S 系建图并异步配准；World：地图 W 系定位。
     // Failed 用于时间回退等无法安全延续当前会话的错误。
     enum class Stage
     {
@@ -57,6 +57,10 @@ namespace LI2Sup
     std::deque<LocalPose> prior_pose_history_;
     super_lio_slam::RegistrationSettings settings_;
     std::deque<IMUData> initialization_imu_;
+    std::string imu_initialization_mode_ = "imu_orientation";
+    BASIC::V3 initial_gyro_bias_ = BASIC::V3::Zero();
+    BASIC::V3 initial_accel_bias_ = BASIC::V3::Zero();
+    BASIC::V3 initial_velocity_ = BASIC::V3::Zero();
     std::size_t imu_samples_ = 50;
     int registration_min_frames_ = 5, min_plane_points_ = 30;
     double init_duration_ = .3, max_gyro_ = .15, max_gyro_std_ = .02, max_accel_std_ = .15;
@@ -78,6 +82,7 @@ namespace LI2Sup
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr local_map_preview_pub_;
     bool visualize_local_map_ = true;
+    bool visualize_reference_before_alignment_ = false;
     double local_map_preview_interval_ = 0.5;
     double last_local_map_preview_time_ = -1;
     std::size_t local_map_preview_max_points_ = 50000;

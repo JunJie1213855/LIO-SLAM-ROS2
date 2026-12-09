@@ -114,7 +114,11 @@ ros2 launch super_lio_slam relocation.launch.py \
 
 精配准默认使用 small_gicp 的 CPU GICP。可在 `config/relocation/relocation.yaml` 选择 `gicp`、`gicp_st` 或 `vgicp`，并调整线程数和 VGICP 体素尺寸。
 
-状态话题 `/lio/relocation/status`：`WAITING_FOR_STATIONARY_IMU → LOCAL_TRACKING → WORLD_MAP_TRACKING`。可通过配置或 `/initialpose` 提供先验；无先验时尝试全局配准，但不保证找到唯一正确位置。
+默认状态流程为 `WAITING_FOR_IMU_ORIENTATION → LOCAL_TRACKING → WORLD_MAP_TRACKING`，通过 `/lio/relocation/status` 发布。收到有效 IMU 姿态即可启动局部建图。可通过配置或 `/initialpose` 提供地图位姿先验。
+
+重定位前，RViz 显示黄色局部地图、当前扫描和局部轨迹，默认视角使用 `world`，启动时即可显示参考地图。成功接管参考地图后，局部预览清除，显示参考地图和校正后的轨迹，场景文字、终端 `Relocation succeeded: method=kiss_matcher` 与 `WORLD_MAP_TRACKING` 状态标绿。启动时的 `Relocation coarse profile` 用于确认配置，最终成功以接管日志为准。
+
+当前 YAML 将 `relocation.visualize_reference_before_alignment` 设为 `true`，支持提前显示参考地图并使用 RViz 的初始位姿工具。参考地图按 Transient Local QoS 发布，晚打开 RViz 也能收到。
 
 [重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。
 
@@ -160,3 +164,25 @@ ros2 launch super_lio_slam relocation.launch.py \
 配准算法、线程和设备参数见 [RPGO 参数说明](../../RPGO/README.md#parameters)。
 观测数绘图的 `--topic` 指定消息话题，`--history` 保留最近样本数，
 `--refresh-ms` 为界面刷新间隔（毫秒），不改变消息接收频率。
+
+### 移动片段使用已有 IMU 姿态启动
+
+重定位默认使用 `imu_orientation` 模式，可从 UrbanNav 的 `session-2` 等移动片段直接启动。UrbanNav 的 `/imu/data` 提供融合姿态。消息四元数必须有效，`orientation_covariance[0]` 应非负，姿态应把 IMU 机体系转到 Z 轴向上的坐标系。首帧采用距离扫描结束不超过 0.1 秒的 IMU 姿态，后续使用原有 IMU 传播、LiDAR 观测和 KISS-Matcher/GICP 重定位流程。
+
+```bash
+export WS=/home/ros/ros_ws/LIO-SLAM-ROS2
+source /opt/ros/humble/setup.bash
+source "$WS/install/setup.bash"
+export SUPERLIO_WARN_MISSING_TIME=0
+export SENSOR_CONFIG="$WS/src/Location/SuperLIO/config/common/urbannav.yaml"
+export RELOCATION_CONFIG="$WS/src/Location/SuperLIO/config/relocation/relocation.yaml"
+export REFERENCE_MAP="$WS/maps/urbannav/se3_teaser/optimized_map.pcd"
+ros2 launch super_lio_slam relocation.launch.py \
+  sensor_config:="$SENSOR_CONFIG" relocation_config:="$RELOCATION_CONFIG" \
+  map_path:="$REFERENCE_MAP" coarse_registration_method:=kiss_matcher \
+  use_sim_time:=true rviz:=true
+```
+
+此模式的零偏和初速度从 `relocation.initial_gyro_bias_rad_s`、`relocation.initial_accel_bias_m_s2`、`relocation.initial_velocity_local_m_s` 读取，默认零值。初速度在局部 S 系，零偏在 IMU 系。已知标定和初速度时应填写实际值，运动中启动的精度受这些初值影响。参考地图重力对齐提供目标坐标系的重力方向，当前 IMU 姿态由消息提供。
+
+没有有效姿态消息时，默认模式显示 `WAITING_FOR_IMU_ORIENTATION`。加载有效初值后进入 `LOCAL_TRACKING`。显式选择 `stationary` 时可使用静止样本估计姿态与陀螺仪零偏。

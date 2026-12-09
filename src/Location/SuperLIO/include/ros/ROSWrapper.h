@@ -122,6 +122,7 @@ namespace LI2Sup
     nav_msgs::msg::Path path_;
     geometry_msgs::msg::PoseStamped msg2uav_;
     sensor_msgs::msg::PointCloud2 global_map_msg_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr global_map_pub_;
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
     BASIC::V3 last_path_point_ = BASIC::V3(0, 0, -100);

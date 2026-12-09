@@ -5,6 +5,7 @@
 #include <queue>
 #include <deque>
 #include <string>
+#include <optional>
 
 #include "basic/alias.h"
 #include "basic/Manifold.h"
@@ -120,6 +121,7 @@ struct IMUData{
   double secs = 0.0;
   BASIC::V3 acc = BASIC::V3::Zero();
   BASIC::V3 gyr = BASIC::V3::Zero();
+  std::optional<Eigen::Quaternionf> orientation;
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 

@@ -391,6 +391,11 @@ namespace LI2Sup
     data.gyr = V3(msg->angular_velocity.x,
                   msg->angular_velocity.y,
                   msg->angular_velocity.z);
+    Eigen::Quaternionf orientation(msg->orientation.w, msg->orientation.x,
+                                   msg->orientation.y, msg->orientation.z);
+    if (msg->orientation_covariance[0] >= 0 && orientation.coeffs().allFinite() &&
+        std::abs(orientation.norm() - 1.0f) < 0.1f)
+      data.orientation = orientation.normalized();
 
     if (data.secs < last_timestamp_imu_)
     {
@@ -947,34 +952,16 @@ namespace LI2Sup
     pcl::toROSMsg(*global_map, global_map_msg_);
     global_map_msg_.header.frame_id = "world";
 
-    static auto global_map_pub =
-        this->create_publisher<sensor_msgs::msg::PointCloud2>(
-            "/lio/global_map", 10);
-
-    static auto global_map_timer =
-        this->create_wall_timer(
-            std::chrono::seconds(1),
-            [this]()
-            {
-              static int count = -1;
-              static int publish_interval = 1;
-
-              count++;
-              if (count % publish_interval != 0)
-              {
-                return;
-              }
-
-              count = 0;
-              publish_interval++;
-              if (publish_interval > 10)
-              {
-                publish_interval = 10;
-              }
-              // The immutable reference map has no acquisition time. Zero requests latest TF.
-              global_map_msg_.header.stamp = builtin_interfaces::msg::Time{};
-              global_map_pub->publish(global_map_msg_);
-            });
+    if (!global_map_pub_)
+    {
+      rclcpp::PublisherOptions options;
+      options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+      global_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+          "/lio/global_map", rclcpp::QoS(1).reliable().transient_local(), options);
+    }
+    // The reference is available before IMU initialization and retained for late RViz subscribers.
+    global_map_msg_.header.stamp = builtin_interfaces::msg::Time{};
+    global_map_pub_->publish(global_map_msg_);
   }
 
   void ROSWrapper::commitRelocationFrame(double sensor_time)

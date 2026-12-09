@@ -15,6 +15,8 @@ relocation_node:
     relocation.debug_snapshot_dir: ""  # optional: latest actual source.pcd + snapshot.json
     # Yellow display-only local voxel map; removed on successful handoff.
     relocation.visualize_local_map: true
+    # 配准前显示黄色局部地图；设为 true 可同时显示参考地图以手动给定初值。
+    relocation.visualize_reference_before_alignment: true
     relocation.local_map_visualization_interval_s: 0.5
     relocation.local_map_visualization_max_points: 200000
     relocation.use_initial_pose: false
@@ -23,8 +25,15 @@ relocation_node:
     relocation.registration_min_frames: 5
     relocation.registration_interval_s: 1.0
     relocation.local_min_plane_points: 30
-    # Brief stationary/low-dynamics bootstrap, followed by moving accumulation.
-    # This is not a fully dynamic IMU cold-start initializer.
+    # stationary 等待静止。imu_orientation 使用 IMU 消息的有效姿态，适合已提供融合姿态的数据。
+    # IMU 姿态须将机体系旋转到 Z 轴向上的参考系；orientation_covariance[0] 不可为 -1。
+    relocation.imu_initialization_mode: imu_orientation
+    # 以下初值仅在 imu_orientation 模式使用。零偏在 IMU 系，初速度在局部系 S。
+    # 零值是初始假设，有标定或外部速度时填写实际值。
+    relocation.initial_gyro_bias_rad_s: [0.0, 0.0, 0.0]
+    relocation.initial_accel_bias_m_s2: [0.0, 0.0, 0.0]
+    relocation.initial_velocity_local_m_s: [0.0, 0.0, 0.0]
+    # 以下静止门限仅用于 stationary 模式。
     relocation.imu_init_samples: 50
     relocation.imu_init_duration_s: 0.3
     relocation.imu_max_gyro_rad_s: 0.05
@@ -36,7 +45,7 @@ relocation_node:
     relocation.registration_rotation_sigma_deg: 2.0
 
     # 粗配准可选 teaserpp、kiss_matcher，之后执行 GICP 精配准及质量验收。
-    coarse_registration_method: teaserpp
+    coarse_registration_method: kiss_matcher
     # KISS-Matcher 内部采样体素，单位米，同时影响特征邻域与内部噪声界。
     kiss_matcher_voxel_size_m: 0.5
     # 特征对应点上限，增大可能增加计算量，仅选 kiss_matcher 时生效。

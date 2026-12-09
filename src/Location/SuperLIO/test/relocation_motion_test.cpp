@@ -23,6 +23,7 @@ Motion motion(double time) {
 }
 int main(int argc,char** argv) {
   const bool adaptive = argc > 1 && std::string(argv[1]) == "adaptive";
+  const bool orientation_mode = argc > 1 && std::string(argv[1]) == "imu_orientation";
   rclcpp::init(argc,argv);
   int exit_code=0;
   try {
@@ -60,9 +61,14 @@ int main(int argc,char** argv) {
       {"lio.sensor.imu_na",.1},{"lio.sensor.imu_ng",.1},
       {"lio.sensor.imu_nba",.0001},{"lio.sensor.imu_nbg",.0001},
       {"relocation.registration_min_frames",8},
+      {"relocation.imu_init_samples",orientation_mode ? 10000 : 50},
       {"relocation.registration_interval_s",.5},{"registration_voxel_size_m",.3},
+      {"relocation.local_map_visualization_interval_s",.1},
       {"fpfh_normal_radius_m",.8},{"fpfh_feature_radius_m",1.6}
     };
+    // Exercise the production default for orientation startup, with explicit legacy coverage.
+    if (!orientation_mode)
+      params.emplace_back("relocation.imu_initialization_mode", "stationary");
     rclcpp::NodeOptions options; options.use_intra_process_comms(true); options.parameter_overrides(params);
     auto wrapper=std::make_shared<ROSWrapper>(options);
     auto lio=std::make_shared<SuperLIOReLoc>();lio->setROSWrapper(wrapper);lio->init();
@@ -70,6 +76,20 @@ int main(int argc,char** argv) {
     std::vector<nav_msgs::msg::Odometry> poses;
     std::vector<nav_msgs::msg::Path> paths;
     std::vector<geometry_msgs::msg::TransformStamped> transforms;
+    bool saw_local_map = false, saw_local_clear = false, saw_success_marker = false;
+    rclcpp::SubscriptionOptions preview_options;
+    preview_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+    auto preview_sub=sensor->create_subscription<visualization_msgs::msg::Marker>(
+        "/lio/relocation/local_map_preview", rclcpp::QoS(10).reliable().transient_local(),
+        [&](visualization_msgs::msg::Marker::ConstSharedPtr marker) {
+          if (marker->id == 0 && marker->action == visualization_msgs::msg::Marker::ADD && !marker->points.empty())
+            saw_local_map = true;
+          if (marker->id == 0 && marker->action == visualization_msgs::msg::Marker::DELETE)
+            saw_local_clear = true;
+          if (marker->id == 1 && marker->text.find("Relocation succeeded") != std::string::npos &&
+              marker->color.g > marker->color.r)
+            saw_success_marker = true;
+        }, preview_options);
     auto odom_sub=sensor->create_subscription<nav_msgs::msg::Odometry>("/lio/odom",1000,
         [&](nav_msgs::msg::Odometry::ConstSharedPtr msg){poses.push_back(*msg);});
     auto path_sub=sensor->create_subscription<nav_msgs::msg::Path>("/lio/path",1000,
@@ -88,6 +108,11 @@ int main(int argc,char** argv) {
       while(last_imu<start+.11) {
         last_imu+=.005;const auto m=motion(last_imu);
         auto imu=std::make_unique<sensor_msgs::msg::Imu>();imu->header.stamp=stamp(base+last_imu);
+        if (orientation_mode) {
+          imu->orientation.z=std::sin(m.yaw/2);
+          imu->orientation.w=std::cos(m.yaw/2);
+          imu->orientation_covariance[0]=last_imu < .2 ? -1.0 : .01;
+        }
         imu->angular_velocity.z=m.rate;
         imu->linear_acceleration.x=m.acc*std::cos(m.yaw);
         imu->linear_acceleration.y=-m.acc*std::sin(m.yaw);imu->linear_acceleration.z=9.81;
@@ -126,6 +151,8 @@ int main(int argc,char** argv) {
       if(path.poses.empty())handoff=rclcpp::Time(path.header.stamp).seconds();
     }
     require(handoff>0,"handoff did not explicitly clear the provisional path");
+    require(saw_local_map && saw_local_clear && saw_success_marker,
+            "Missing local map preview, handoff clear, or green success marker");
     require(!paths.empty() && !paths.back().poses.empty() &&
             rclcpp::Time(paths.back().poses.front().header.stamp).seconds()>=handoff,
             "world path retained provisional poses");

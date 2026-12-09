@@ -41,7 +41,8 @@ namespace LI2Sup
     std_msgs::msg::String msg;
     msg.data = status;
     status_pub_->publish(msg);
-    RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation state: %s", status.c_str());
+    const auto display = status == "WORLD_MAP_TRACKING" ? decisionText(true, status) : status;
+    RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation state: %s", display.c_str());
   }
 
   void SuperLIOReLoc::init()
@@ -66,6 +67,18 @@ namespace LI2Sup
       return result;
     };
     registration_min_frames_ = integer("relocation.registration_min_frames", 5, 1, 100000);
+    imu_initialization_mode_ = node.declare_parameter<std::string>("relocation.imu_initialization_mode", "imu_orientation");
+    if (imu_initialization_mode_ != "stationary" && imu_initialization_mode_ != "imu_orientation")
+      throw std::invalid_argument("relocation.imu_initialization_mode must be stationary or imu_orientation");
+    auto vector_parameter = [&](const char *name) {
+      const auto values = node.declare_parameter<std::vector<double>>(name, {0.0, 0.0, 0.0});
+      if (values.size() != 3 || !std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); }))
+        throw std::invalid_argument(std::string(name) + " must contain three finite numbers");
+      return V3(values[0], values[1], values[2]);
+    };
+    initial_gyro_bias_ = vector_parameter("relocation.initial_gyro_bias_rad_s");
+    initial_accel_bias_ = vector_parameter("relocation.initial_accel_bias_m_s2");
+    initial_velocity_ = vector_parameter("relocation.initial_velocity_local_m_s");
     for (const auto &[name, value] : node.get_node_parameters_interface()->get_parameter_overrides())
       if (name.rfind("relocation.window_", 0) == 0 || name.rfind("relocation.keyframe_", 0) == 0)
         RCLCPP_WARN(node.get_logger(), "%s is obsolete and ignored: relocation registers the cumulative S-frame LIO map", name.c_str());
@@ -169,7 +182,7 @@ namespace LI2Sup
     local_map_preview_interval_ = positive("relocation.local_map_visualization_interval_s", 0.5);
     local_map_preview_max_points_ = integer("relocation.local_map_visualization_max_points", 50000, 100, 1000000);
     local_map_preview_pub_ = node.create_publisher<visualization_msgs::msg::Marker>(
-        "/lio/relocation/local_map_preview", rclcpp::QoS(1).reliable().transient_local(), status_options);
+        "/lio/relocation/local_map_preview", rclcpp::QoS(2).reliable().transient_local(), status_options);
     setStatus("LOAD_REFERENCE_MAP");
     std::string map_path = node.declare_parameter<std::string>("relocation.map_path", "");
     if (map_path.empty())
@@ -196,12 +209,14 @@ namespace LI2Sup
     reference_tree_.setInputCloud(reference_cloud_);
     // 局部地图与先验地图并存：未定位时 Observe() 只查询局部地图，成功后再切换 ivox_。
     local_ivox_ = ivox_;
-    data_wrapper_->set_global_map(reference_cloud_);
+    visualize_reference_before_alignment_ = node.declare_parameter<bool>("relocation.visualize_reference_before_alignment", false);
+    if (visualize_reference_before_alignment_)
+      data_wrapper_->set_global_map(reference_cloud_);
 
     // 设置初始化位姿猜测回调函数
     data_wrapper_->setRelocationInitialPoseCallback([this](const auto &msg)
                                                     { receivePrior(msg); });
-    setStatus("WAITING_FOR_STATIONARY_IMU");
+    setStatus(imu_initialization_mode_ == "imu_orientation" ? "WAITING_FOR_IMU_ORIENTATION" : "WAITING_FOR_STATIONARY_IMU");
     registration_thread_ = std::thread(&SuperLIOReLoc::registrationWorker, this);
     RCLCPP_INFO(node.get_logger(), "Relocation reference loaded: %zu -> %zu points, voxel=%.3f m, %s",
                 loaded_points, points.size(), reference_voxel, map_path.c_str());
@@ -216,48 +231,77 @@ namespace LI2Sup
 
   bool SuperLIOReLoc::initializeLocal()
   {
-    // 样本数、持续时间和 IMU 波动共同把关；仅样本充足不能证明适合做静止初始化。
-    for (const auto &imu : measures_.imu)
+    M3 rotation;
+    V3 gyro_bias = initial_gyro_bias_, accel_bias = initial_accel_bias_;
+    V3 velocity = initial_velocity_;
+    float imu_scale = 1.0f;
+    IMUData seed;
+    if (imu_initialization_mode_ == "imu_orientation")
     {
-      if (!imu.acc.allFinite() || !imu.gyr.allFinite() || imu.gyr.norm() > max_gyro_)
+      const auto found = std::find_if(measures_.imu.rbegin(), measures_.imu.rend(), [&](const IMUData &imu) {
+        return imu.orientation && imu.acc.allFinite() && imu.gyr.allFinite() &&
+               imu.secs <= measures_.lidar.end_time &&
+               measures_.lidar.end_time - imu.secs <= 0.1;
+      });
+      if (found == measures_.imu.rend())
+      {
+        RCLCPP_WARN_THROTTLE(data_wrapper_->get_logger(), *data_wrapper_->get_clock(), 5000,
+                            "Relocation waiting for a valid IMU orientation within 0.1 s of the scan");
+        return false;
+      }
+      seed = *found;
+      rotation = seed.orientation->toRotationMatrix();
+    }
+    else
+    {
+      // 样本数、持续时间和 IMU 波动共同把关；仅样本充足不能证明适合做静止初始化。
+      for (const auto &imu : measures_.imu)
+      {
+        if (!imu.acc.allFinite() || !imu.gyr.allFinite() || imu.gyr.norm() > max_gyro_)
+        {
+          initialization_imu_.clear();
+          continue;
+        }
+        initialization_imu_.push_back(imu);
+      }
+      // 剔除过多的 imu 采样数据
+      while (initialization_imu_.size() > std::max<std::size_t>(imu_samples_ * 4, 1000))
+        initialization_imu_.pop_front();
+      RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(), *data_wrapper_->get_clock(), 5000,
+                           "Relocation IMU initialization: samples=%zu scan_points=%zu", initialization_imu_.size(), measures_.lidar.pc->size());
+      // 防止过少的 imu 采样数据
+      if (initialization_imu_.size() < imu_samples_ ||
+          initialization_imu_.back().secs - initialization_imu_.front().secs < init_duration_)
+        return false;
+      // 均值
+      V3 mean_acc = V3::Zero(), mean_gyro = V3::Zero(), acc_square = V3::Zero(), gyro_square = V3::Zero();
+      for (const auto &imu : initialization_imu_)
+      {
+        mean_acc += imu.acc;
+        mean_gyro += imu.gyr;
+        acc_square += imu.acc.cwiseProduct(imu.acc);
+        gyro_square += imu.gyr.cwiseProduct(imu.gyr);
+      }
+      const float n = initialization_imu_.size();
+      // 均值
+      mean_acc /= n;
+      mean_gyro /= n;
+      // 三轴方差之和开方是整体波动尺度，用来排除明显运动；不参与后续配准评分。
+      const float acc_std = (acc_square / n - mean_acc.cwiseProduct(mean_acc)).cwiseMax(0).sum();
+      const float gyro_std = (gyro_square / n - mean_gyro.cwiseProduct(mean_gyro)).cwiseMax(0).sum();
+      if (std::sqrt(acc_std) > max_accel_std_ || std::sqrt(gyro_std) > max_gyro_std_ || mean_acc.norm() < 1e-3)
       {
         initialization_imu_.clear();
-        continue;
+        return false;
       }
-      initialization_imu_.push_back(imu);
+      // 将静止比力方向对齐到 S 系 +Z，得到重力对齐姿态；此时仍不知道 S 相对 W 的位置和偏航。
+      rotation = Quat::FromTwoVectors(mean_acc, V3::UnitZ()).toRotationMatrix();
+      gyro_bias = mean_gyro;
+      accel_bias.setZero();
+      velocity.setZero();
+      imu_scale = g_gravity_norm / mean_acc.norm();
+      seed = initialization_imu_.back();
     }
-    // 剔除过多的 imu 采样数据
-    while (initialization_imu_.size() > std::max<std::size_t>(imu_samples_ * 4, 1000))
-      initialization_imu_.pop_front();
-    RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(), *data_wrapper_->get_clock(), 5000,
-                         "Relocation IMU initialization: samples=%zu scan_points=%zu", initialization_imu_.size(), measures_.lidar.pc->size());
-    // 防止过少的 imu 采样数据
-    if (initialization_imu_.size() < imu_samples_ ||
-        initialization_imu_.back().secs - initialization_imu_.front().secs < init_duration_)
-      return false;
-    // 均值
-    V3 mean_acc = V3::Zero(), mean_gyro = V3::Zero(), acc_square = V3::Zero(), gyro_square = V3::Zero();
-    for (const auto &imu : initialization_imu_)
-    {
-      mean_acc += imu.acc;
-      mean_gyro += imu.gyr;
-      acc_square += imu.acc.cwiseProduct(imu.acc);
-      gyro_square += imu.gyr.cwiseProduct(imu.gyr);
-    }
-    const float n = initialization_imu_.size();
-    // 均值
-    mean_acc /= n;
-    mean_gyro /= n;
-    // 三轴方差之和开方是整体波动尺度，用来排除明显运动；不参与后续配准评分。
-    const float acc_std = (acc_square / n - mean_acc.cwiseProduct(mean_acc)).cwiseMax(0).sum();
-    const float gyro_std = (gyro_square / n - mean_gyro.cwiseProduct(mean_gyro)).cwiseMax(0).sum();
-    if (std::sqrt(acc_std) > max_accel_std_ || std::sqrt(gyro_std) > max_gyro_std_ || mean_acc.norm() < 1e-3)
-    {
-      initialization_imu_.clear();
-      return false;
-    }
-    // 将静止比力方向对齐到 S 系 +Z，得到重力对齐姿态；此时仍不知道 S 相对 W 的位置和偏航。
-    const M3 rotation = Quat::FromTwoVectors(mean_acc, V3::UnitZ()).toRotationMatrix();
     ESKF::Options options;
     options.gyro_var_ = g_imu_ng;
     options.acce_var_ = g_imu_na;
@@ -267,13 +311,14 @@ namespace LI2Sup
     options.quit_eps_ = g_kf_quit_eps;
 
     // kf 初始化
-    kf_->SetInitialConditions(options, mean_gyro, V3::Zero(), g_gravity_norm / mean_acc.norm(), V3(0, 0, -g_gravity_norm));
+    kf_->SetInitialConditions(options, gyro_bias, accel_bias, imu_scale, V3(0, 0, -g_gravity_norm));
 
     // 设置初始预测
-    kf_->InitializePrediction(SysState(measures_.lidar.end_time, SO3(rotation)), initialization_imu_.back());
+    kf_->InitializePrediction(SysState(measures_.lidar.end_time, SO3(rotation), V3::Zero(), velocity, gyro_bias, accel_bias), seed);
+    RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation initialized: mode=%s", imu_initialization_mode_.c_str());
     scan_undistort_full_->clear();
 
-    // Only one stationary scan seeds the local map. Moving scans use propagation/deskew below.
+    // The first scan seeds the local map. Subsequent scans use propagation and deskew.
     for (const auto &p : *measures_.lidar.pc)
     {
       const V3 body = g_lidar_imu * V3(p.x, p.y, p.z);
@@ -535,6 +580,8 @@ namespace LI2Sup
     // ROS 前后均使用 world 标签：此处清空局部 Path 和黄色预览，随后 Output 发布真实 W 系结果。
     data_wrapper_->commitRelocationFrame(kf_->GetNavState().timestamp);
     publishLocalMapPreview(true);
+    if (!visualize_reference_before_alignment_)
+      data_wrapper_->set_global_map(reference_cloud_);
     stage_ = Stage::World;
     ++generation_;
     stopping_ = true;
@@ -547,8 +594,8 @@ namespace LI2Sup
     }
     setStatus("WORLD_MAP_TRACKING");
     RCLCPP_INFO(data_wrapper_->get_logger(),
-                "Relocation committed: snapshot=%.6f latest=%.6f preserved_time=%.6f mse=%.4f overlap=%.3f %s stage=%s",
-                result->stamp, measures_.lidar.end_time, latest_time, mse, overlap,
+                "\033[32mRelocation succeeded: method=%s\033[0m snapshot=%.6f latest=%.6f preserved_time=%.6f mse=%.4f overlap=%.3f %s stage=%s",
+                settings_.coarse_registration_method.c_str(), result->stamp, measures_.lidar.end_time, latest_time, mse, overlap,
                 decisionText(true, "accepted").c_str(), decisionText(true, "latest_scan_quality_passed").c_str());
     return true;
   }
@@ -699,7 +746,7 @@ namespace LI2Sup
         point.x = xyz[index]; point.y = xyz[index + 1]; point.z = xyz[index + 2];
         marker.points.push_back(point);
       }
-      marker.scale.x = marker.scale.y = 0.08;
+      marker.scale.x = marker.scale.y = 0.04;
       marker.color.r = 1.0;
       marker.color.g = 0.8;
       marker.color.b = 0.1;
@@ -708,6 +755,22 @@ namespace LI2Sup
     }
     // A latched DELETE also clears the preview for RViz subscribers joining
     // after handoff; stopping publication alone would leave the last map visible.
+    local_map_preview_pub_->publish(marker);
+    marker.id = 1;
+    marker.action = Marker::ADD;
+    marker.type = Marker::TEXT_VIEW_FACING;
+    marker.points.clear();
+    const auto position = kf_->GetSE3().t_;
+    marker.pose.position.x = position.x();
+    marker.pose.position.y = position.y();
+    marker.pose.position.z = position.z() + 2.0;
+    marker.scale.z = 0.8;
+    marker.color.r = clear ? 0.1 : 1.0;
+    marker.color.g = clear ? 1.0 : 0.8;
+    marker.color.b = 0.1;
+    marker.color.a = 1.0;
+    marker.text = clear ? "Relocation succeeded: " + settings_.coarse_registration_method
+                        : "Local mapping / waiting for relocation";
     local_map_preview_pub_->publish(marker);
   }
 
