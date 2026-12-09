@@ -1,4 +1,5 @@
 #include "lio/super_lio_reloc.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,9 +48,6 @@ namespace LI2Sup
   {
     // 阅读主线：init 加载参考地图 -> process 局部 LIO -> enqueueRegistration 冻结快照
     // -> registrationWorker 求 T_W_S -> commitRegistration 验证并接管最新 ESKF 状态。
-#ifndef SUPERLIO_WITH_TEASER
-    throw std::runtime_error("Motion-compensated relocation requires SUPERLIO_WITH_TEASER=ON");
-#endif
     SuperLIO::init();
     auto &node = *data_wrapper_;
     debug_snapshot_dir_ = node.declare_parameter<std::string>("relocation.debug_snapshot_dir", "");
@@ -97,6 +95,17 @@ namespace LI2Sup
 
     // 设置
     auto &s = settings_;
+    s.coarse_registration_method = node.declare_parameter<std::string>("coarse_registration_method", "teaserpp");
+    if (s.coarse_registration_method != "teaserpp" && s.coarse_registration_method != "kiss_matcher")
+      throw std::invalid_argument("Relocation coarse_registration_method must be teaserpp or kiss_matcher");
+#ifndef SUPERLIO_WITH_TEASER
+    if (s.coarse_registration_method == "teaserpp")
+      throw std::runtime_error("TEASER++ relocation requires SUPERLIO_WITH_TEASER=ON");
+#endif
+    if (s.coarse_registration_method == "kiss_matcher" && !rpgo::kissMatcherAvailable())
+      throw std::runtime_error("KISS-Matcher relocation requires rebuilding rpgo with RPGO_WITH_KISS_MATCHER=ON");
+    s.kiss_matcher_voxel = positive("kiss_matcher_voxel_size_m", .5);
+    s.kiss_matcher_max_correspondences = integer("kiss_matcher_max_correspondences", 1000, 3, 1000000);
     s.algorithm = node.declare_parameter<std::string>("registration_algorithm", "gicp");
     s.device = node.declare_parameter<std::string>("registration_device", "cpu");
     s.num_threads = integer("registration_num_threads", 4, 1, 256);
@@ -196,9 +205,13 @@ namespace LI2Sup
     registration_thread_ = std::thread(&SuperLIOReLoc::registrationWorker, this);
     RCLCPP_INFO(node.get_logger(), "Relocation reference loaded: %zu -> %zu points, voxel=%.3f m, %s",
                 loaded_points, points.size(), reference_voxel, map_path.c_str());
-    RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: matcher=%s pairs<=%d clique=%s budget=%.2f s voxel=%.2f normal=%.2f feature=%.2f",
-                s.feature_matching.c_str(), s.max_pairs, clique_mode.c_str(), s.clique_seconds,
-                s.voxel, s.normal_radius, s.feature_radius);
+    if (s.coarse_registration_method == "kiss_matcher")
+      RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: method=kiss_matcher voxel=%.2f m correspondences<=%d",
+                  s.kiss_matcher_voxel, s.kiss_matcher_max_correspondences);
+    else
+      RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: method=teaserpp matcher=%s pairs<=%d clique=%s budget=%.2f s voxel=%.2f normal=%.2f feature=%.2f",
+                  s.feature_matching.c_str(), s.max_pairs, clique_mode.c_str(), s.clique_seconds,
+                  s.voxel, s.normal_radius, s.feature_radius);
   }
 
   bool SuperLIOReLoc::initializeLocal()

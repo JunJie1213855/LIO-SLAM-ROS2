@@ -1,4 +1,5 @@
 #include "lio/Registration.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -103,6 +104,8 @@ namespace super_lio_slam
                                     const RegistrationCloud::ConstPtr &target,
                                     const RegistrationSettings &s, const Eigen::Matrix4d *hint)
   {
+    if (s.coarse_registration_method == "kiss_matcher")
+      return rpgo::makeCoarseRegistration(s)->align(source, target, s);
     RegistrationResult out;
     out.used_hint = hint != nullptr;
     const auto begin = std::chrono::steady_clock::now();

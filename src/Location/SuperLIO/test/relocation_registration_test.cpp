@@ -1,4 +1,6 @@
 #include "lio/Registration.h"
+#include "lio/RelocationRegistration.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -66,6 +68,32 @@ int main() {
       return result;
     };
     const auto src = filtered(source), dst = filtered(target);
+    auto kiss_settings = settings;
+    kiss_settings.coarse_registration_method = "kiss_matcher";
+    kiss_settings.kiss_matcher_voxel = .3;
+    if (rpgo::kissMatcherAvailable()) {
+      for (const bool use_hint : {false, true}) {
+        RelocationSnapshot task;
+        task.local_map = source;
+        task.current_cloud = source;
+        task.reference = target;
+        if (use_hint)
+          task.world_from_local_hint = truth.matrix();
+        const auto result = registerRelocation(task, kiss_settings, 0, 10);
+        std::cout << "KISS relocation hint=" << use_hint << " reason="
+                  << result.registration.reason << std::endl;
+        require(result.registration.accepted, "KISS relocation rejected known transform");
+        require((result.registration.transform - truth.matrix()).norm() < .12,
+                "KISS relocation returned incorrect W<-S transform");
+        require(result.registration.coarse_ms > 0 && result.registration.pairs > 0,
+                "KISS coarse metrics were lost during fine registration");
+      }
+      require(!coarseRegister(one(0), one(0), kiss_settings).accepted,
+              "KISS accepted sparse input");
+    } else {
+      require(coarseRegister(src, dst, kiss_settings).reason == "kiss_matcher_not_built",
+              "Missing KISS library was not reported");
+    }
 #ifdef SUPERLIO_WITH_TEASER
     auto coarse = coarseRegister(src, dst, settings);
     std::cout << "coarse " << coarse.reason << " pairs=" << coarse.pairs

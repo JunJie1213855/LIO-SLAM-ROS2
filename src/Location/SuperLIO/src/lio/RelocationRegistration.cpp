@@ -136,7 +136,7 @@ namespace super_lio_slam
       }
       else // 无先验，直接粗匹配
       {
-        // teaser++ 粗配准
+        // 按配置执行全局粗配准，返回 T_W_S。
         result = coarseRegister(source, target, settings);
       }
 

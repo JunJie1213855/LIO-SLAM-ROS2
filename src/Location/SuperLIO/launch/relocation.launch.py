@@ -1,4 +1,4 @@
-"""Motion-compensated local LIO -> TEASER++ / GICP -> world-map tracking."""
+"""Motion-compensated local LIO -> coarse registration / GICP -> world-map tracking."""
 import os
 from pathlib import Path
 from launch import LaunchDescription
@@ -27,6 +27,9 @@ def _relocation_node(context):
     mode=LaunchConfiguration('downsample_mode').perform(context)
     if mode:
         overrides['lio.downsample.mode']=mode
+    coarse=LaunchConfiguration('coarse_registration_method').perform(context)
+    if coarse:
+        overrides['coarse_registration_method']=coarse
     return [Node(package='super_lio_slam',executable='relocation_node',name='relocation_node',namespace='',
                  output='screen',parameters=[LaunchConfiguration('sensor_config'),
                  LaunchConfiguration('relocation_config'),overrides],additional_env={'LD_LIBRARY_PATH':library_path},
@@ -42,6 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument('downsample_mode',default_value='',choices=['','fixed','adaptive'],
                               description='LIO sampling; empty uses sensor YAML (default fixed)'),
         DeclareLaunchArgument('relocation_config',default_value=config('relocation/relocation.yaml')),
+        DeclareLaunchArgument('coarse_registration_method',default_value='',choices=['','teaserpp','kiss_matcher'],
+                              description='Coarse alignment method; empty uses relocation YAML'),
         DeclareLaunchArgument('map_path',default_value='',description='Absolute reference PCD path; empty uses YAML'),
         DeclareLaunchArgument('use_sim_time',default_value='false',choices=['true','false']),
         DeclareLaunchArgument('rviz',default_value='true',choices=['true','false']),

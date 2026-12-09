@@ -1,7 +1,7 @@
 {
   "names": {
     "rpgo": {
-      "cmake-args": ["-DRPGO_WITH_TEASERPP=ON"]
+      "cmake-args": ["-DRPGO_WITH_TEASERPP=ON", "-DRPGO_WITH_KISS_MATCHER=ON"]
     },
     "open_lmm": {
       "cmake-args": [

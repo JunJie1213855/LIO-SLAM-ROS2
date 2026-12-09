@@ -35,7 +35,13 @@ relocation_node:
     relocation.registration_position_sigma_m: 0.2
     relocation.registration_rotation_sigma_deg: 2.0
 
-    # Global coarse profile aligned with register_ws/teaserpp_registration.
+    # 粗配准可选 teaserpp、kiss_matcher，之后执行 GICP 精配准及质量验收。
+    coarse_registration_method: teaserpp
+    # KISS-Matcher 内部采样体素，单位米，同时影响特征邻域与内部噪声界。
+    kiss_matcher_voxel_size_m: 0.5
+    # 特征对应点上限，增大可能增加计算量，仅选 kiss_matcher 时生效。
+    kiss_matcher_max_correspondences: 1000
+    # 以下 FPFH / TEASER++ 参数在选择 teaserpp 时生效。
     registration_voxel_size_m: 0.3
     registration_min_points: 100
     # Point caps apply to the whole map after voxel filtering; 0 disables a cap.
