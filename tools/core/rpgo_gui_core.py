@@ -32,11 +32,9 @@ class SessionInfo:
 
 def inspect_session(path):
     path = Path(path).expanduser().resolve(strict=True)
-    if not (path / 'session.yaml').is_file() and (path / 'session/session.yaml').is_file():
-        path = path / 'session'
     if (path / 'session.incomplete').exists():
         raise ValueError('Session is not finalized (session.incomplete exists).')
-    for name in ['session.yaml', 'optimized_poses.txt', 'odom_poses.txt', 'times.txt', 'singlesession_posegraph.g2o']:
+    for name in ['session.yaml', 'optimized_poses.txt', 'odom_poses.txt', 'times.txt', 'posegraph.g2o']:
         if not (path / name).is_file():
             raise ValueError('Missing Session file: ' + name)
     manifest = yaml.safe_load((path / 'session.yaml').read_text())
@@ -48,14 +46,12 @@ def inspect_session(path):
         raise ValueError('Session pose counts do not match the manifest.')
     if not (path / 'Scans').is_dir():
         raise ValueError('Missing Scans directory.')
-    descriptors = tuple(kind for kind, folder in [('solid', 'SOLiDs'), ('sc', 'SCDs')]
+    descriptors = tuple(kind for kind, folder in [('solid', 'SOLiDs'), ('sc', 'SCs')]
                         if (path / folder).is_dir())
     if not descriptors:
-        raise ValueError('No cached SOLiDs or SCDs found.')
-    maps = [path / 'optimized_map.pcd']
-    if not (path / 'summary.yaml').is_file():
-        maps.append(path.parent / 'optimized_map.pcd')
-    return SessionInfo(path, manifest, poses, next((p for p in maps if p.is_file()), None), descriptors)
+        raise ValueError('No cached SOLiDs or SCs found.')
+    map_path = path / 'optimized_map.pcd'
+    return SessionInfo(path, manifest, poses, map_path if map_path.is_file() else None, descriptors)
 
 
 def load_session_cloud(session, poses, map_path, cancelled, progress=None):
@@ -256,7 +252,7 @@ def publish_result(staged, result):
     """Publish a complete correction, reusing unchanged files by hard link."""
     if ((staged / 'recheck.incomplete').exists()
             or any(not (staged / name).is_file() for name in
-                   ('summary.yaml', 'session.yaml', 'optimized_poses.txt', 'singlesession_posegraph.g2o'))):
+                   ('summary.yaml', 'session.yaml', 'optimized_poses.txt', 'posegraph.g2o'))):
         raise ValueError('Backend did not finalize its result.')
     if staged == result:
         if (staged / 'session.incomplete').exists():

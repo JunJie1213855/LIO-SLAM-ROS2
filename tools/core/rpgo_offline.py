@@ -3,7 +3,6 @@
 import argparse
 from contextlib import nullcontext
 import copy
-import json
 from importlib.util import find_spec
 import multiprocessing as mp
 import os
@@ -432,7 +431,7 @@ class OfflineRPGOWindow(MapWindow):
         self.window.show_dialog(dialog)
 
     def choose_session(self):
-        self.file_dialog(True, 'Choose Session or run directory',
+        self.file_dialog(True, 'Choose Session directory',
                          self.session_edit.text_value or str(ROOT / 'maps'), self.load_session)
 
     def error(self, text):
@@ -512,13 +511,13 @@ class OfflineRPGOWindow(MapWindow):
         busy = self.running or self.loading
         for widget in self.run_controls:
             widget.enabled = not busy
-        self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities.get('query_ids'))
+        self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities)
         self.cancel_button.enabled = busy
         self.open_button.enabled = self.latest_result is not None
         self.mode.enabled = not busy and self.session_info is not None
         self.view_mode.enabled = not busy and self.latest_result is not None
         self.update_coarse_controls()
-        if not self.capabilities.get('query_ids') and not busy:
+        if not self.capabilities and not busy:
             self.status_label.text = 'Build the latest rpgo_session_recheck first.'
         self.redraw()
 
@@ -748,7 +747,7 @@ class OfflineRPGOWindow(MapWindow):
         if self.running or self.loading:
             return
         try:
-            if self.session_info is None or not self.capabilities.get('query_ids'):
+            if self.session_info is None or not self.capabilities:
                 raise ValueError('Load a Session and build the current offline backend first.')
             previous = self.latest_result
             source = self.session_info.path
@@ -756,8 +755,6 @@ class OfflineRPGOWindow(MapWindow):
             if previous is None:
                 previous = (source if (source / 'summary.yaml').is_file() else
                             find_previous_result(source, output_root))
-            if previous is not None and not self.capabilities.get('incremental_output'):
-                raise ValueError('Build the latest rpgo_session_recheck first.')
             run, command = prepare_job(self.session_info, self.selected, self.collect_profiles(),
                                        output_root, self.binary,
                                        self.save_map.checked, self.map_voxel.double_value,
@@ -767,7 +764,7 @@ class OfflineRPGOWindow(MapWindow):
             if result == source and self.original_pose_path.parent == source:
                 snapshot = run / 'original'
                 snapshot.mkdir()
-                for name in ('optimized_poses.txt', 'singlesession_posegraph.g2o'):
+                for name in ('optimized_poses.txt', 'posegraph.g2o'):
                     shutil.copyfile(source / name, snapshot / name)
                 self.original_pose_path = snapshot / 'optimized_poses.txt'
                 self.original_map_path = self.view_map_path = None

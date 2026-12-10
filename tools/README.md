@@ -45,13 +45,14 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 ## 查看地图：view_global_map.py
 
 默认使用 Open3D，黑色背景、自动居中、按强度着色；读取原 PCD 的全部有限坐标点，
-不默认降采样、不限制点数。地图旁的 Session/HBA/BA 优化位姿可自动识别，
+不默认降采样、不限制点数。自动读取与 PCD 同目录的 `optimized_poses.txt`，
 以圆球、轨迹和帧号显示。三个桌面查看器共用点云读取、位姿读取和强度配色逻辑。
 
 ### 同一地图对比三个后端
 
 ```bash
-MAP="$PWD/maps/nclt/2012-02-02_solid_bGRCTo/optimized_map.pcd"
+SESSION=/absolute/path/to/session
+MAP="$SESSION/optimized_map.pcd"
 
 python3 tools/view_global_map.py "$MAP" --viewer open3d --label-step 10
 python3 tools/view_global_map.py "$MAP" --viewer iridescence --label-step 10
@@ -85,7 +86,7 @@ python3 tools/view_global_map.py "$MAP" \
 | `--point-size` | `1.0` | 桌面查看器的点尺寸，按屏幕直径设置；抗锯齿与 DPI 可能造成视觉差异 |
 | `--alpha` | `1.0` | 点云不透明度，范围 0–1；Rerun 写入 RGBA 颜色 |
 | `--poses FILE` | 自动查找 | 指定与地图同坐标系的位姿文件 |
-| `--pose-format` | `auto` | `auto`、`kitti`、`tum` 或 `hba` |
+| `--pose-format` | `auto` | 自动识别 KITTI 或 TUM。HBA 七列位姿需显式指定 `hba` |
 | `--no-poses` | 关闭 | 只显示点云，不读取位姿；与 `--poses` 互斥 |
 | `--pose-radius` | `0.5` | 位姿圆球半径，米 |
 | `--label-step` | `1` | 每隔 N 个位姿显示编号；帧号从 0 开始 |
@@ -163,7 +164,7 @@ python3 tools/rpgo_offline_gui.py \
 需要已构建的 `rpgo_session_recheck` 和 Open3D、NumPy、SciPy、PyYAML。
 后端构建与 KISS-Matcher 配置见 [RPGO README](../src/RPGO/README.md)。
 
-1. 点击“浏览 / Browse”选择 Session，或包含 `session/` 的运行目录。
+1. 点击“浏览 / Browse”直接选择含 `session.yaml` 的 Session 目录。
 2. 按 `T` 切换俯视，使用“框选添加 / Box Add”选择多个补检区域；可移除、替换、撤销或按帧号添加。
 3. 调整精配准算法、粗配准方法、描述子检索、GICP 质量与 PCM 阈值，点击“运行补检 / Run selected”。
 4. 右侧独立日志面板显示进度：接收及原因绿色，拒绝及原因红色；配准通过但 PCM 未选中也算拒绝。
@@ -185,7 +186,7 @@ python3 tools/rpgo_offline_gui.py \
 | `--lod-max-points` / `--lod-idle-ms` | `500000` / `300` | 交互点数预算和静止恢复延时 |
 
 每次运行保存配置、`query_ids.txt`、`job.json` 和完整 `backend.log`。
-`result/` 是可直接用于对齐和 BA 的 Session，包含 `Scans/`、源数据已有的 `SCDs/` 或 `SOLiDs/`、校正位姿、原始里程计、时间戳和位姿图。
+`result/` 是可直接用于对齐和 BA 的 Session，包含 `Scans/`、源数据已有的 `SCs/` 或 `SOLiDs/`、校正位姿、原始里程计、时间戳和 `posegraph.g2o`。
 同目录保存 `summary.yaml`、`candidates.csv`、`registration.log`，选择导出地图时额外生成 `optimized_map.pcd`。输出位于源 Session 外。
 中文字体使用系统 Noto CJK，缺失时可安装 `sudo apt install fonts-noto-cjk`。
 完整操作与快捷键见 [离线 RPGO GUI](../docs/6.visualization.md#交互式离线-rpgo-gui)。

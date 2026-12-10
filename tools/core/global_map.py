@@ -181,7 +181,6 @@ def set_cloud_colors(cloud, channels, color_by):
 class PoseTrack:
     path: Path
     matrices: np.ndarray
-    anchor_restored: bool = False
 
     @property
     def positions(self):
@@ -200,8 +199,6 @@ def read_pose_matrices(path, pose_format='auto'):
             pose_format = 'kitti'
         elif width == 8:
             pose_format = 'tum'
-        elif width == 7 and path.name in ('pose.json', 'pose_initial.json'):
-            pose_format = 'hba'
         else:
             raise ValueError('Cannot infer pose format; specify --pose-format kitti, tum or hba')
     matrices = np.tile(np.eye(4), (len(rows), 1, 1))
@@ -234,13 +231,8 @@ def load_pose_track(source, explicit=None, pose_format='auto', disabled=False):
     if explicit is not None:
         path = explicit.expanduser().resolve(strict=True)
     else:
-        candidates = [source.parent / 'hba_optimized_poses_map.txt',
-                      source.parent / 'session' / 'optimized_poses.txt',
-                      source.parent / 'optimized_poses.txt']
-        if (source.parent / 'hba_input.json').is_file():
-            candidates.insert(1, source.parent / 'pose.json')
-        path = next((p for p in candidates if p.is_file()), None)
-        if path is None:
+        path = source.with_name('optimized_poses.txt')
+        if not path.is_file():
             return None
     matrices = read_pose_matrices(path, pose_format)
     manifest = path.parent / 'session.yaml'
@@ -248,18 +240,7 @@ def load_pose_track(source, explicit=None, pose_format='auto', disabled=False):
         expected = yaml.safe_load(manifest.read_text()).get('keyframes')
         if expected is not None and expected != len(matrices):
             raise ValueError('Session pose count differs from session.yaml')
-    restored = False
-    metadata = path.parent / 'hba_input.json'
-    if path.name == 'pose.json' and metadata.is_file():
-        anchor = np.asarray(json.loads(metadata.read_text())['map_from_first_sensor'], dtype=float)
-        if anchor.shape != (4, 4) or not np.isfinite(anchor).all():
-            raise ValueError('Invalid HBA map anchor')
-        if np.allclose(matrices[0], np.eye(4), atol=1e-5):
-            matrices = anchor @ matrices
-            restored = True
-        elif not np.allclose(matrices[0], anchor, atol=1e-5):
-            raise ValueError('HBA pose gauge is ambiguous; provide map-frame KITTI poses with --poses')
-    return PoseTrack(path, matrices, restored)
+    return PoseTrack(path, matrices)
 
 
 def show_open3d(cloud, channels, args, poses=None):
@@ -284,7 +265,7 @@ def main():
     parser.add_argument('--lod-idle-ms', type=float, default=300., help='Open3D: restore full display after camera is idle for this long')
     parser.add_argument('--rerun-save', type=Path, help='Rerun: save an .rrd recording instead of opening a window')
     pose_input = parser.add_mutually_exclusive_group()
-    pose_input.add_argument('--poses', type=Path, help='Map-frame poses; default finds matching Session/HBA poses')
+    pose_input.add_argument('--poses', type=Path, help='Map-frame poses; defaults to optimized_poses.txt beside the PCD')
     pose_input.add_argument('--no-poses', action='store_true', help='Disable pose auto-detection')
     parser.add_argument('--pose-format', choices=['auto', 'kitti', 'tum', 'hba'], default='auto')
     parser.add_argument('--pose-radius', type=float, default=0.5, help='Pose sphere radius in metres')
@@ -323,7 +304,6 @@ def main():
             'color_by': args.color_by, 'color_range': limits, 'alpha': args.alpha,
             'pose_source': str(poses.path) if poses else None,
             'pose_count': len(poses.matrices) if poses else 0,
-            'pose_anchor_restored': poses.anchor_restored if poses else False,
             'interaction_lod': args.lod,
             'load_seconds': round(time.monotonic()-started, 3)}), flush=True)
         if not args.check_only:

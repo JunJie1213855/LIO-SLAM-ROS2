@@ -1,6 +1,5 @@
 """Check scalar attributes stay aligned with display points and coloring."""
 from pathlib import Path
-import json
 import tempfile
 import unittest
 
@@ -66,28 +65,24 @@ class GlobalMapDisplayTest(unittest.TestCase):
             poses = np.tile(np.eye(4), (2, 1, 1))
             poses[:, :3, 3] = [[10, 20, 3], [11, 22, 4]]
             np.savetxt(session/'optimized_poses.txt', poses[:, :3, :].reshape(-1, 12))
-            track = load_pose_track(root/'optimized_map.pcd')
+            self.assertIsNone(load_pose_track(root/'optimized_map.pcd'))
+            track = load_pose_track(session/'optimized_map.pcd')
             self.assertEqual(track.path, session/'optimized_poses.txt')
             np.testing.assert_allclose(track.matrices, poses)
-            self.assertFalse(track.anchor_restored)
-            self.assertIsNone(load_pose_track(root/'optimized_map.pcd', disabled=True))
+            self.assertIsNone(load_pose_track(session/'optimized_map.pcd', disabled=True))
             (session/'session.yaml').write_text('keyframes: 3\n')
             with self.assertRaisesRegex(ValueError, 'pose count'):
-                load_pose_track(root/'optimized_map.pcd')
+                load_pose_track(session/'optimized_map.pcd')
 
-    def test_hba_relative_poses_restore_map_anchor_and_prefer_exported_sidecar(self):
+    def test_hba_pose_requires_an_explicit_path_and_format(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            anchor = np.array([[0,-1,0,10], [1,0,0,20], [0,0,1,3], [0,0,0,1]], dtype=float)
-            (root/'hba_input.json').write_text(json.dumps({'map_from_first_sensor': anchor.tolist()}))
-            np.savetxt(root/'pose.json', [[0,0,0,1,0,0,0], [2,0,0,1,0,0,0]])
-            track = load_pose_track(root/'optimized_map.pcd')
-            self.assertTrue(track.anchor_restored)
-            np.testing.assert_allclose(track.positions, [[10,20,3], [10,22,3]])
-            np.savetxt(root/'hba_optimized_poses_map.txt', track.matrices[:, :3, :].reshape(-1, 12))
-            track = load_pose_track(root/'optimized_map.pcd')
-            self.assertFalse(track.anchor_restored)
-            self.assertEqual(track.path.name, 'hba_optimized_poses_map.txt')
+            path = root/'pose.json'
+            np.savetxt(path, [[10,20,3,1,0,0,0], [10,22,3,1,0,0,0]])
+            self.assertIsNone(load_pose_track(root/'optimized_map.pcd'))
+            with self.assertRaisesRegex(ValueError, 'Cannot infer'):
+                load_pose_track(root/'optimized_map.pcd', explicit=path)
+            track = load_pose_track(root/'optimized_map.pcd', explicit=path, pose_format='hba')
             np.testing.assert_allclose(track.positions, [[10,20,3], [10,22,3]])
 
     def test_pose_formats_and_invalid_rotation_are_not_silently_misread(self):

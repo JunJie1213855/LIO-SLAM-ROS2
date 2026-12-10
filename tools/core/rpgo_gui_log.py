@@ -14,15 +14,10 @@ REASONS = {
     'invalid_initial_transform': ('初始变换无效', 'Invalid initial transform'),
     'few_gicp_points': ('GICP 输入点数不足', 'Too few GICP input points'),
     'few_points': ('输入点数不足', 'Too few input points'),
-    'few_features': ('有效 FPFH 特征不足', 'Too few valid FPFH features'),
-    'few_fpfh_pairs': ('FPFH 对应点不足', 'Too few FPFH correspondences'),
-    'degenerate_pairs': ('粗配准对应点退化', 'Degenerate coarse correspondences'),
-    'invalid_teaser_transform': ('TEASER++ 变换无效', 'Invalid TEASER++ transform'),
     'invalid_kiss_matcher_transform': ('KISS-Matcher 变换无效', 'Invalid KISS-Matcher transform'),
     'few_kiss_matcher_pairs': ('KISS-Matcher 对应点不足', 'Too few KISS-Matcher correspondences'),
     'few_coarse_inliers': ('粗配准内点不足', 'Too few coarse inliers'),
     'coarse_rmse_exceeded': ('粗配准残差超限', 'Coarse RMSE exceeds threshold'),
-    'degenerate_coarse_inliers': ('粗配准内点退化', 'Degenerate coarse inliers'),
 }
 DECISION = re.compile(r'^Query (\d+) <- (\d+) (\S+).*\bgraph=(selected|not_selected)\b')
 QUERY_STATUS = re.compile(r'^QueryStatus query=(\d+) reason=(\w+)$')
@@ -30,7 +25,6 @@ QUERY_REASONS = {
     'cooldown': ('回环冷却间隔内', 'Within loop cooldown'),
     'empty_query_descriptor': ('查询帧描述子为空', 'Empty query descriptor'),
     'no_history': ('无满足时间间隔的历史帧', 'No history satisfies the time gap'),
-    'outside_odom_radius': ('原始里程计检索半径内无候选', 'No history within the raw odometry radius'),
     'outside_optimized_radius': ('优化轨迹检索半径内无候选', 'No history within the optimized pose radius'),
     'existing_loops_only': ('范围内候选均已有回环约束', 'All nearby pairs already have loop constraints'),
     'empty_history_descriptors': ('候选历史帧描述子均为空', 'All matching history descriptors are empty'),
@@ -109,15 +103,11 @@ class LoopLog:
     def finalize(self, report):
         self.final_new = int(report['new_final_selected_loops'])
         self.final_total = int(report['final_active_loops'])
-        if 'query_outcomes' in report:
-            self.query_outcomes = Counter(report['query_outcomes'])
+        self.query_outcomes = Counter(report['query_outcomes'])
 
     def query_summary(self, language):
         zh = language == 'zh'
         if not self.query_outcomes:
-            if self.final_new is not None:
-                return ('后端未提供逐帧诊断，请更新后重新运行。' if zh else
-                        'Update the backend and rerun for per-frame diagnostics.')
             return ''
         total = sum(self.query_outcomes.values())
         lines = [f'补检诊断（已检查 {total} 帧）' if zh else f'Diagnostics ({total} frames checked)']

@@ -184,7 +184,7 @@ def render_rpgo_view(requests, frames, closing):
                 _, session, pose_path, map_path, with_cloud = scene
                 poses = read_pose_matrices(pose_path)
                 positions = np.ascontiguousarray(poses[:, :3, 3], dtype=np.float32)
-                edges = read_loop_edges(pose_path.parent / 'singlesession_posegraph.g2o', len(positions))
+                edges = read_loop_edges(pose_path.parent / 'posegraph.g2o', len(positions))
                 cloud_data = load_session_cloud(session, poses, map_path, closing.is_set) if with_cloud else None
                 if closing.is_set():
                     break

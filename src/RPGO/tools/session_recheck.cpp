@@ -313,7 +313,7 @@ void saveSessionData(const fs::path &session, const fs::path &output, size_t cou
                      const YAML::Node &source_manifest, const Settings &s, bool incremental) {
   if (!incremental) {
     for (const auto &[directory, extension] :
-         {std::pair{"Scans", ".pcd"}, std::pair{"SCDs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
+         {std::pair{"Scans", ".pcd"}, std::pair{"SCs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
       const auto input = session / directory;
       if (input.filename() != "Scans" && !fs::exists(input))
         continue;
@@ -492,7 +492,7 @@ int main(int argc, char **argv) {
         d.key = Eigen::Map<Eigen::VectorXd>(r[0].data(), r[0].size());
         d.context = Eigen::Map<Eigen::VectorXd>(r[1].data(), r[1].size());
       } else {
-        auto r = rows(session / "SCDs" / (stem(i) + ".scd"));
+        auto r = rows(session / "SCs" / (stem(i) + ".scd"));
         require(r.size() == size_t(s.sc_num_rings), "Invalid cached SC rows");
         d.context.resize(s.sc_num_rings, s.sc_num_sectors);
         for (int j = 0; j < s.sc_num_rings; ++j) {
@@ -506,7 +506,7 @@ int main(int argc, char **argv) {
       raw[i] = raw[i] * s.body_from_sensor.inverse();
       saved[i] = saved[i] * s.body_from_sensor.inverse();
     }
-    const auto old = loops(session / "singlesession_posegraph.g2o", n, s.body_from_sensor);
+    const auto old = loops(session / "posegraph.g2o", n, s.body_from_sensor);
     std::map<std::pair<size_t, size_t>, Eigen::Matrix4d> measurements;
     for (const auto &e : old)
       measurements.emplace(std::pair{e.h, e.q}, e.transform);
@@ -790,7 +790,7 @@ int main(int argc, char **argv) {
     timing.add("pose_update", n - 1, times.back(), elapsed(estimate_begin));
     const auto active = graph.activeLoops();
     writePoses(output / "optimized_poses.txt", final, s.body_from_sensor);
-    graphFile(output / "singlesession_posegraph.g2o", final, raw, measurements, active, s);
+    graphFile(output / "posegraph.g2o", final, raw, measurements, active, s);
     std::ofstream csv(output / "candidates.csv");
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << "historical,query,descriptor_distance,initial,coarse_stage,fine_stage,source_overlap,"

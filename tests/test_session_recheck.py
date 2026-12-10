@@ -21,7 +21,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.session = self.root / 'session'
         self.config = self.root / 'config'
-        for name in ['Scans', 'SCDs']:
+        for name in ['Scans', 'SCs']:
             (self.session / name).mkdir(parents=True)
         for name in ['backend', 'registration', 'descriptor', 'adapter']:
             (self.config / name).mkdir(parents=True)
@@ -44,12 +44,12 @@ class SessionRecheckTest(unittest.TestCase):
         graph = [f'VERTEX_SE3:QUAT {i} {i} 0 0 0 0 0 1' for i in range(3)]
         info = ' '.join('1' if r == c else '0' for r in range(6) for c in range(r, 6))
         graph += [f'EDGE_SE3:QUAT {i} {i+1} 1 0 0 0 0 0 1 {info}' for i in range(2)]
-        (self.session / 'singlesession_posegraph.g2o').write_text('\n'.join(graph) + '\n')
+        (self.session / 'posegraph.g2o').write_text('\n'.join(graph) + '\n')
         payload = b''.join(struct.pack('<ffff', k * .5, k % 2, 0, 10 + k) for k in range(20))
         header = b'VERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\nWIDTH 20\nHEIGHT 1\nPOINTS 20\nDATA binary\n'
         for i in range(3):
             (self.session / 'Scans' / f'{i:06d}.pcd').write_bytes(header + payload)
-            (self.session / 'SCDs' / f'{i:06d}.scd').write_text('1 2 3 4\n4 3 2 1\n')
+            (self.session / 'SCs' / f'{i:06d}.scd').write_text('1 2 3 4\n4 3 2 1\n')
 
     def run_tool(self, output, *extra, query=0):
         return subprocess.run([str(BINARY), '--session', str(self.session), '--output', str(output),
@@ -95,7 +95,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual(report['query_outcomes'], {'registration_rejected': 1})
         candidates = (output / 'candidates.csv').read_text().splitlines()
         self.assertEqual(candidates[1].split(',')[:2], ['0', '2'])
-        edges = [line.split()[1:6] for line in (output / 'singlesession_posegraph.g2o').read_text().splitlines()
+        edges = [line.split()[1:6] for line in (output / 'posegraph.g2o').read_text().splitlines()
                  if line.startswith('EDGE_SE3:QUAT')]
         self.assertEqual(edges, [['0', '1', '1', '0', '0'], ['1', '2', '1', '0', '0']])
 
@@ -152,7 +152,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual(manifest['version'], 1)
         self.assertEqual(manifest['keyframes'], 3)
         self.assertEqual(manifest['pose_convention'], 'parent_from_sensor')
-        for directory in ('Scans', 'SCDs', 'SOLiDs'):
+        for directory in ('Scans', 'SCs', 'SOLiDs'):
             for item in (self.session / directory).iterdir():
                 exported = output / directory / item.name
                 self.assertEqual(exported.read_bytes(), item.read_bytes())
@@ -164,7 +164,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual({p for p in self.session.rglob('*') if p.is_file()}, set(originals))
 
     def test_restore_identical_saved_loops_only_once(self):
-        graph = self.session / 'singlesession_posegraph.g2o'
+        graph = self.session / 'posegraph.g2o'
         info = ['1' if row == col else '0' for row in range(6) for col in range(row, 6)]
         edge = 'EDGE_SE3:QUAT 0 2 2 0 0 0 0 0 1 ' + ' '.join(info)
         original = graph.read_text() + (edge + '\n') * 3
@@ -187,7 +187,7 @@ class SessionRecheckTest(unittest.TestCase):
             stages = {row['stage']: row for row in csv.DictReader(records)}
         self.assertEqual(stages['pgo_restore']['count'], '1')
         self.assertAlmostEqual(float(stages['pgo_restore']['mean_ms']), float(restored['duration_ms']))
-        written = (output / 'singlesession_posegraph.g2o').read_text()
+        written = (output / 'posegraph.g2o').read_text()
         self.assertEqual(written.count('EDGE_SE3:QUAT 0 2 '), 1)
         self.assertEqual(graph.read_text(), original)
         self.assertFalse((output / 'optimized_map.pcd').exists())
@@ -200,7 +200,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertTrue((replay / 'session.yaml').is_file())
 
     def test_reject_conflicting_measurement_or_information_for_same_endpoint_pair(self):
-        graph = self.session / 'singlesession_posegraph.g2o'
+        graph = self.session / 'posegraph.g2o'
         original = graph.read_text()
         info = ['1' if row == col else '0' for row in range(6) for col in range(row, 6)]
         edge = ['EDGE_SE3:QUAT', '0', '2', '2', '0', '0', '0', '0', '0', '1', *info]

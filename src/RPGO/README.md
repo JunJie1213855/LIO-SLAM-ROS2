@@ -613,7 +613,7 @@ python3 tools/rpgo_offline_gui.py \
 ## 现有 Session 离线回环补检与校正
 
 `rpgo_session_recheck` 读取已有 Session 的逐帧 PCD、缓存描述子、`odom_poses.txt`、
-`optimized_poses.txt` 和 `singlesession_posegraph.g2o`。恢复全部图节点和已有回环测量后，
+`optimized_poses.txt` 和 `posegraph.g2o`。恢复全部图节点和已有回环测量后，
 对指定查询区间重新检索、配准并交给 PCM/PGO。配准与在线后端共用 `registerLoopCandidate`。
 无需重新运行 LIO、播放原始数据或启动 ROS 节点。
 
@@ -655,10 +655,10 @@ ros2 run rpgo rpgo_session_recheck \
 | `--save-map` | 在完整 Session 之外额外生成校正后的全局 PCD |
 | `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |
 
-`--output` 本身就是可以独立移动的 RPGO Session。GUI 的对应目录是每次运行的 `result/`。
+`--output` 本身就是可以独立移动的 RPGO Session。GUI 首次生成 `result/`，后续补检更新同一个目录。
 
-- `Scans/`、`SCDs/`、`SOLiDs/` 保存传感器局部扫描和源 Session 已有的描述子缓存。整段复制，帧号和内容沿用源数据。只有一种缓存时输出同一种。
-- `odom_poses.txt` 和 `times.txt` 沿用源 Session。`optimized_poses.txt` 与 `singlesession_posegraph.g2o` 保存校正后的全量位姿和图，原来的关键帧编号可直接对应。位姿是 KITTI 3×4，约定为 `parent_from_sensor`。
+- `Scans/`、`SCs/`、`SOLiDs/` 保存传感器局部扫描和源 Session 已有的描述子缓存。整段复制，帧号和内容沿用源数据。只有一种缓存时输出同一种。
+- `odom_poses.txt` 和 `times.txt` 沿用源 Session。`optimized_poses.txt` 与 `posegraph.g2o` 保存校正后的全量位姿和图，原来的关键帧编号可直接对应。位姿是 KITTI 3×4，约定为 `parent_from_sensor`。
 - `session.yaml` 记录帧数、坐标约定和描述子几何配置，以及本次补检使用的描述子与图求解器。
 - `baseline_poses.txt`：恢复已有图后的基线轨迹；当前 YAML 的图噪声用于重建，报告给出它与原保存轨迹的最大平移差。
 - `candidates.csv`：描述子分数、初始化分支、粗/精配准原因、几何指标、插入时及最终的 PCM 选边、约束平移残差前后对比。未计算的指标留空。

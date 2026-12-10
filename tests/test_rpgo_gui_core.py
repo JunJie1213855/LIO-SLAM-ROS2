@@ -63,6 +63,16 @@ class GUIJobTest(unittest.TestCase):
         self.assertEqual(len(session.poses), 3)
         self.assertEqual(find_previous_result(self.info.path, run.parent), run/'result')
 
+    def test_inspection_requires_the_session_directory_and_its_own_map(self):
+        session = self.fixture.root/'recording'/'session'
+        shutil.copytree(self.info.path, session)
+        (session.parent/'optimized_map.pcd').touch()
+        with self.assertRaisesRegex(ValueError, 'Missing Session file: session.yaml'):
+            inspect_session(session.parent)
+        self.assertIsNone(inspect_session(session).map_path)
+        (session/'optimized_map.pcd').touch()
+        self.assertEqual(inspect_session(session).map_path, session/'optimized_map.pcd')
+
     def test_empty_selection_and_source_output_are_rejected(self):
         with self.assertRaisesRegex(ValueError,'Select at least'):
             prepare_job(self.info, [], self.profiles,self.fixture.root/'jobs',BINARY)
@@ -74,7 +84,7 @@ class GUIJobTest(unittest.TestCase):
         previous = self.fixture.root/'previous'/'result'
         shutil.copytree(self.info.path, previous)
         (previous/'summary.yaml').write_text('new_final_selected_loops: 1\n')
-        graph = previous/'singlesession_posegraph.g2o'
+        graph = previous/'posegraph.g2o'
         information = ' '.join('1' if r == c else '0' for r in range(6) for c in range(r, 6))
         with graph.open('a') as stream:
             stream.write(f'EDGE_SE3:QUAT 0 2 2 0 0 0 0 0 1 {information}\n')

@@ -69,7 +69,7 @@ ZH = {
     'Correction completed.': '校正完成。', 'From ID must not exceed To ID.': '起始帧号不能大于结束帧号。',
     'Load a Session and build the current offline backend first.': '请先加载 Session 并编译最新离线后端。',
     'Backend did not finalize its result.': '后端未生成完整结果。', 'OK': '确定',
-    'Choose Session or run directory': '选择 Session 或运行目录', 'YAML files': 'YAML 文件',
+    'Choose Session directory': '选择 Session 目录', 'YAML files': 'YAML 文件',
 }
 
 PATTERNS = [
