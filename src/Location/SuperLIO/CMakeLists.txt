@@ -45,34 +45,20 @@ find_package(Glog REQUIRED)
 find_package(gflags REQUIRED)
 find_package(rpgo CONFIG REQUIRED)
 
-option(SUPERLIO_WITH_TEASER "Enable TEASER++ for reference-map relocation" ON)
-if(SUPERLIO_WITH_TEASER)
-  find_package(teaserpp CONFIG REQUIRED HINTS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../install/teaserpp")
-endif()
 
 # Record the actual libraries selected by CMake, for isolated launch-time lookup.
 # ROS and /usr/local can both provide libgtsam.so.4 with incompatible ABIs.
 set(SUPERLIO_RUNTIME_LIBRARY_DIRS "$<TARGET_FILE_DIR:gtsam>")
-if(SUPERLIO_WITH_TEASER)
-  string(APPEND SUPERLIO_RUNTIME_LIBRARY_DIRS "\n$<TARGET_FILE_DIR:teaserpp::teaser_registration>")
-endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime_library_dirs.txt"
   CONTENT "${SUPERLIO_RUNTIME_LIBRARY_DIRS}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_library_dirs.txt"
   DESTINATION share/${PROJECT_NAME}/config)
 
 add_library(relocation_registration STATIC
-  src/lio/TeaserCoarseRegistration.cpp
   src/lio/RelocationRegistration.cpp)
 set_target_properties(relocation_registration PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(relocation_registration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-find_package(OpenMP REQUIRED)
-target_link_libraries(relocation_registration PUBLIC rpgo::rpgo OpenMP::OpenMP_CXX)
-if(SUPERLIO_WITH_TEASER)
-  target_compile_definitions(relocation_registration PUBLIC SUPERLIO_WITH_TEASER)
-  target_link_libraries(relocation_registration PUBLIC teaserpp::teaser_registration)
-endif()
+target_link_libraries(relocation_registration PUBLIC rpgo::rpgo)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CloudPose.msg"

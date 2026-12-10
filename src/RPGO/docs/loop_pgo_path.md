@@ -1,6 +1,6 @@
 # Scan Context 闭环检测、GICP 配准与 PCM / PGO 的理论和实现
 
-本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与图优化。默认 `graph_solver=kimera_pcm` 使用 Kimera PCM3D 选择回环，再使用 iSAM2 增量求解。`graph_solver=isam2` 则使用带 Huber 核的回环因子。参数与切换命令见 [RPGO README](../README.md#kimera-pcm-回环筛选)。参考地图重定位使用独立的 [TEASER++ 与 GICP 流程](../../../docs/relocation_math.md#6-粗配准与精配准)。
+本文对应当前在线回环实现，介绍 Scan Context 候选筛选、多帧子图配准与图优化。默认 `graph_solver=kimera_pcm` 使用 Kimera PCM3D 选择回环，再使用 iSAM2 增量求解。`graph_solver=isam2` 则使用带 Huber 核的回环因子。参数与切换命令见 [RPGO README](../README.md#kimera-pcm-回环筛选)。参考地图重定位使用独立的 [KISS-Matcher 与 GICP 流程](../../../docs/relocation_math.md#6-粗配准与精配准)。
 
 文中“闭环”和“回环”含义相同。**检索到候选、得到配准变换、接收图约束、完成地图更新是四个不同阶段。** 数学推导、当前实现和未实现的扩展分别说明，参数以实际加载 YAML 为准。
 
@@ -250,7 +250,7 @@ R_0=R_z(\psi_{\mathrm{SC}}-\psi_{\mathrm{LIO}})R_{HC}^{\mathrm{LIO}},
 
 若该初值未通过 GICP 验收且不同于原始 LIO 初值，后端可用 \(T_{HC}^{\mathrm{LIO}}\) 再验证同一对点云。若子图或当前帧点数不足以进入 GICP，则直接拒绝。两次尝试使用同一套质量门限。
 
-选用 TEASER++ 或 KISS-Matcher 时，先计算所选方法的粗解。粗配准通过后以该变换为唯一初值执行 GICP，继续使用同一套精配准质量门限。
+选用 KISS-Matcher 时，先计算所选方法的粗解。粗配准通过后以该变换为唯一初值执行 GICP，继续使用同一套精配准质量门限。
 NCLT 同时启用反向历史窗口，所有点仍以候选历史帧为锚点。配置及日志见 [RPGO README](../README.md#回环粗配准和精配准)。
 
 ## 9. GICP 精配准的理论

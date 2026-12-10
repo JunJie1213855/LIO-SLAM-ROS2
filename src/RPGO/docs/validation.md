@@ -24,7 +24,7 @@
 ```bash
 source /opt/ros/humble/setup.bash
 source install/refactor_ros/setup.bash
-export LD_LIBRARY_PATH=/usr/local/lib:$PWD/install/teaserpp/lib:${LD_LIBRARY_PATH:-}
+export LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH:-}
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export ROS_LOCALHOST_ONLY=1
 export CYCLONEDDS_URI=file://$PWD/src/Location/SuperLIO/config/common/cyclonedds_wsl.xml

@@ -7,10 +7,6 @@ find_package(PCL REQUIRED COMPONENTS common io filters kdtree registration featu
 find_package(GTSAM REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenMP REQUIRED)
-option(RPGO_WITH_TEASERPP "Build optional FPFH/TEASER++ loop coarse registration" OFF)
-if(RPGO_WITH_TEASERPP)
-  find_package(teaserpp REQUIRED CONFIG HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../install/teaserpp")
-endif()
 
 get_filename_component(RPGO_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
 get_filename_component(RPGO_SHARED_THIRD_PARTY_DIR "${RPGO_SOURCE_ROOT}/../../thirdparty" ABSOLUTE)
@@ -26,7 +22,7 @@ set(RPGO_THIRD_PARTY_DIR "${RPGO_SHARED_THIRD_PARTY_DIR}" CACHE PATH "Third-part
 set(RPGO_SMALL_GICP_DIR "${RPGO_THIRD_PARTY_DIR}/small_gicp" CACHE PATH "small_gicp source root")
 add_subdirectory("${RPGO_SMALL_GICP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/small_gicp" EXCLUDE_FROM_ALL)
 
-option(RPGO_WITH_KISS_MATCHER "Build optional KISS-Matcher coarse registration" OFF)
+option(RPGO_WITH_KISS_MATCHER "Build KISS-Matcher coarse registration" ON)
 set(RPGO_KISS_MATCHER_DIR "${RPGO_THIRD_PARTY_DIR}/kiss-matcher-simplify"
     CACHE PATH "Shared KISS-Matcher source root")
 if(RPGO_WITH_KISS_MATCHER)
@@ -52,7 +48,6 @@ add_library(rpgo_core SHARED
   src/core/GicpRegistration.cpp
   src/core/CoarseRegistration.cpp
   src/core/KissMatcherRegistration.cpp
-  src/core/TeaserRegistration.cpp
   src/core/LoopRegistration.cpp
   src/core/SubmapWindow.cpp
   src/core/MapWriter.cpp
@@ -77,18 +72,11 @@ target_include_directories(rpgo_core PUBLIC
 target_include_directories(rpgo_core PRIVATE ${RPGO_SCAN_CONTEXT_DIR} ${RPGO_SOLID_DIR}/include)
 target_link_libraries(rpgo_core PUBLIC Eigen3::Eigen ${PCL_LIBRARIES}
   PRIVATE gtsam small_gicp::small_gicp Threads::Threads OpenMP::OpenMP_CXX)
-if(RPGO_WITH_TEASERPP)
-  target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_TEASERPP)
-  target_link_libraries(rpgo_core PRIVATE teaserpp::teaser_registration)
-endif()
 if(RPGO_WITH_KISS_MATCHER)
   target_compile_definitions(rpgo_core PRIVATE RPGO_HAS_KISS_MATCHER)
   target_link_libraries(rpgo_core PRIVATE kiss_matcher::kiss_matcher_core)
 endif()
 set_target_properties(rpgo_core PROPERTIES OUTPUT_NAME rpgo EXPORT_NAME rpgo INSTALL_RPATH "$ORIGIN;$<TARGET_FILE_DIR:gtsam>")
-if(RPGO_WITH_TEASERPP)
-  set_property(TARGET rpgo_core APPEND PROPERTY INSTALL_RPATH "$<TARGET_FILE_DIR:teaserpp::teaser_registration>")
-endif()
 install(TARGETS rpgo_core EXPORT rpgoTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 configure_package_config_file(cmake/rpgoConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/rpgoConfig.cmake
@@ -133,9 +121,9 @@ if(RPGO_BUILD_TESTING)
   add_executable(rpgo_submap_registration_test test/submap_registration_test.cpp)
   target_link_libraries(rpgo_submap_registration_test PRIVATE rpgo::rpgo)
   add_test(NAME rpgo_submap_registration_test COMMAND rpgo_submap_registration_test)
-  add_executable(rpgo_teaser_registration_test test/teaser_registration_test.cpp)
-  target_link_libraries(rpgo_teaser_registration_test PRIVATE rpgo::rpgo)
-  add_test(NAME rpgo_teaser_registration_test COMMAND rpgo_teaser_registration_test)
+  add_executable(rpgo_kiss_registration_test test/kiss_registration_test.cpp)
+  target_link_libraries(rpgo_kiss_registration_test PRIVATE rpgo::rpgo)
+  add_test(NAME rpgo_kiss_registration_test COMMAND rpgo_kiss_registration_test)
 endif()
 
 # ROS is optional; ordinary CMake consumers can force OFF even in a sourced shell.
@@ -165,9 +153,6 @@ if(RPGO_BUILD_ROS2)
     target_link_libraries(rpgo_backend_node "-Wl,--push-state,--no-as-needed" ${JEMALLOC_LIBRARY} "-Wl,--pop-state")
   endif()
   set(rpgo_runtime_dirs "$<TARGET_FILE_DIR:gtsam>\n$<TARGET_FILE_DIR:rpgo_core>\n")
-  if(RPGO_WITH_TEASERPP)
-    string(APPEND rpgo_runtime_dirs "$<TARGET_FILE_DIR:teaserpp::teaser_registration>\n")
-  endif()
   file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt" CONTENT "${rpgo_runtime_dirs}")
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/loop_runtime_library_dirs.txt DESTINATION share/${PROJECT_NAME}/config)
   install(TARGETS rpgo_backend_node DESTINATION lib/${PROJECT_NAME})

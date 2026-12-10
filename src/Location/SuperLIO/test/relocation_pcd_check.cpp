@@ -1,5 +1,6 @@
-// Offline reproduction of the production coarseRegister() path; no ROS/DDS.
+// Offline reproduction of the shared KISS-Matcher coarse registration; no ROS/DDS.
 #include "lio/Registration.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include <pcl/common/transforms.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
@@ -18,28 +19,17 @@ int main(int argc, char **argv)
 {
   try
   {
-    if (argc != 5)
-      throw std::runtime_error("usage: relocation_pcd_check source.pcd target.pcd legacy|legacy_geometry|global report.json");
-    const std::string profile = argv[3];
-    if (profile != "legacy" && profile != "legacy_geometry" && profile != "global")
-      throw std::runtime_error("Unknown profile");
+    if (argc != 4)
+      throw std::runtime_error("usage: relocation_pcd_check source.pcd target.pcd report.json");
     for (int input = 1; input <= 2; ++input)
-      if (std::filesystem::weakly_canonical(argv[input]) == std::filesystem::weakly_canonical(argv[4]))
+      if (std::filesystem::weakly_canonical(argv[input]) == std::filesystem::weakly_canonical(argv[3]))
         throw std::runtime_error("Report path must differ from input PCDs");
     RegistrationSettings s;
+    s.coarse_registration_method = "kiss_matcher";
+    s.voxel = .3;
     s.coarse_min_inliers = 3;
     s.coarse_min_ratio = .01;
     s.coarse_max_rmse = .4;
-    if (profile != "legacy")
-    {
-      s.voxel = .3; s.normal_radius = .9; s.feature_radius = 1.5;
-    }
-    if (profile == "global")
-    {
-      s.feature_matching = "nearest"; s.max_pairs = 2000;
-      s.exact_clique = true; s.clique_seconds = 30.; s.threads = 4;
-      s.rotation_cost_threshold = 1e-4;
-    }
     RegistrationCloud::Ptr raw_source(new RegistrationCloud), raw_target(new RegistrationCloud);
     if (pcl::io::loadPCDFile(argv[1], *raw_source) < 0 || pcl::io::loadPCDFile(argv[2], *raw_target) < 0)
       throw std::runtime_error("Cannot load input PCDs");
@@ -55,7 +45,7 @@ int main(int argc, char **argv)
     };
     const auto source = sample(raw_source), target = sample(raw_target);
     const auto begin = std::chrono::steady_clock::now();
-    const auto result = coarseRegister(source, target, s);
+    const auto result = rpgo::KissMatcherCoarseRegistration{}.align(source, target, s);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     pcl::KdTreeFLANN<pcl::PointXYZI> tree;
     tree.setInputCloud(raw_target);
@@ -70,7 +60,7 @@ int main(int argc, char **argv)
         all_squared += distances[0];
         if (distances[0] <= 1.) { ++inliers; inlier_squared += distances[0]; }
       }
-    std::ofstream report(argv[4]);
+    std::ofstream report(argv[3]);
     report.exceptions(std::ios::failbit | std::ios::badbit);
     auto number = [](double value)
     {
@@ -80,7 +70,7 @@ int main(int argc, char **argv)
       return text.str();
     };
     report << std::setprecision(15)
-           << "{\n\"profile\":\"" << profile << "\",\n\"accepted\":" << (result.accepted ? "true" : "false")
+           << "{\n\"profile\":\"kiss_matcher\",\n\"accepted\":" << (result.accepted ? "true" : "false")
            << ",\n\"reason\":\"" << result.reason << "\",\n\"source_used\":" << source->size()
            << ",\n\"target_used\":" << target->size() << ",\n\"pairs\":" << result.pairs
            << ",\n\"coarse_inliers\":" << result.coarse_inliers << ",\n\"coarse_rmse_m\":" << number(result.coarse_rmse)
@@ -92,8 +82,8 @@ int main(int argc, char **argv)
       for (int col = 0; col < 4; ++col)
         report << (row || col ? "," : "") << result.transform(row, col);
     report << "]\n}\n";
-    std::cout << profile << ": " << result.reason << " coarse=" << result.coarse_inliers << "/"
-              << result.pairs << " time=" << seconds << " s; report=" << argv[4] << std::endl;
+    std::cout << "kiss_matcher: " << result.reason << " coarse=" << result.coarse_inliers << "/"
+              << result.pairs << " time=" << seconds << " s; report=" << argv[3] << std::endl;
     return 0;
   }
   catch (const std::exception &error)

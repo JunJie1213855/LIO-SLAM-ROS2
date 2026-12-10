@@ -57,21 +57,6 @@ struct RegistrationSettings {
   int min_points = 100;
   int max_source = 10000;
   int max_target = 50000;
-  double normal_radius = 1.0;
-  double feature_radius = 2.5;
-  double feature_ratio = 0.9;
-  std::string feature_matching = "mutual_ratio";
-  double hint_radius = 3.0;
-  int min_pairs = 6;
-  int max_pairs = 200;
-  double min_baseline = 2.0;
-  double noise_bound = 0.3;
-  int rotation_iterations = 100;
-  double clique_seconds = 0.05;
-  bool exact_clique = false;
-  double rotation_gnc_factor = 1.4;
-  double rotation_cost_threshold = 1e-6;
-  int threads = 2;
   double coarse_radius = 0.6;
   int coarse_min_inliers = 6;
   double coarse_min_ratio = 0.3;
@@ -87,7 +72,7 @@ struct RegistrationSettings {
   double min_information_ratio = 1e-5;
   double max_translation = 5.0;
   double max_rotation_deg = 20.0;
-  std::string coarse_registration_method = "none"; // none, teaserpp, kiss_matcher
+  std::string coarse_registration_method = "none"; // none, kiss_matcher
   double kiss_matcher_voxel = 0.5;
   int kiss_matcher_max_correspondences = 1000;
 };
@@ -99,7 +84,6 @@ struct RegistrationResult {
   std::string reason;
   Eigen::Matrix4d transform =
       Eigen::Matrix4d::Identity(); // historical <- current
-  bool used_hint = false;
   std::size_t pairs = 0;
   std::size_t coarse_inliers = 0;
   double coarse_rmse = 0.0; // 米；对应点经过粗变换后的内点残差均方根
@@ -119,13 +103,9 @@ struct DeviceInfo {
   std::string cuda_status;
 };
 DeviceInfo detectDevices();
-bool teaserppAvailable();
 void validateRegistrationSettings(const RegistrationSettings &settings);
 
 bool validRigidTransform(const Eigen::Matrix4d &transform);
-RegistrationResult teaserRegister(const RegistrationCloud::ConstPtr &source,
-                                 const RegistrationCloud::ConstPtr &target,
-                                 const RegistrationSettings &settings);
 RegistrationResult refineRegister(const RegistrationCloud::ConstPtr &source,
                                   const RegistrationCloud::ConstPtr &target,
                                   const RegistrationCloud::ConstPtr &current,

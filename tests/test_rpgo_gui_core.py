@@ -133,16 +133,15 @@ class GUIJobTest(unittest.TestCase):
         self.assertFalse(out.exists())
 
     def test_incompatible_thresholds_do_not_write_run(self):
-        self.profiles['registration']['coarse_registration_method'] = 'teaserpp'
-        self.profiles['registration']['fpfh_normal_radius_m']=3
-        self.profiles['registration']['fpfh_feature_radius_m']=2
-        with self.assertRaisesRegex(ValueError,'FPFH radius'):
+        self.profiles['registration']['coarse_registration_method'] = 'kiss_matcher'
+        self.profiles['registration']['coarse_min_inliers']=6
+        self.profiles['registration']['kiss_matcher_max_correspondences']=3
+        with self.assertRaisesRegex(ValueError,'correspondence cap'):
             prepare_job(self.info,[0],self.profiles,self.fixture.root/'jobs',BINARY)
         self.assertFalse((self.fixture.root/'jobs').exists())
 
-    def test_disabled_teaser_ignores_its_unused_thresholds(self):
-        self.profiles['registration'].update(coarse_registration_method='none', fpfh_normal_radius_m=3,
-                                             fpfh_feature_radius_m=2)
+    def test_disabled_coarse_registration_ignores_its_unused_thresholds(self):
+        self.profiles['registration'].update(coarse_registration_method='none', kiss_matcher_voxel_size_m=0.0)
         run, _ = prepare_job(self.info,[0],self.profiles,self.fixture.root/'jobs',BINARY,False)
         self.assertTrue((run/'query_ids.txt').is_file())
 

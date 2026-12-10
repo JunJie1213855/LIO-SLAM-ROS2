@@ -63,8 +63,7 @@ int main(int argc,char** argv) {
       {"relocation.registration_min_frames",8},
       {"relocation.imu_init_samples",orientation_mode ? 10000 : 50},
       {"relocation.registration_interval_s",.5},{"registration_voxel_size_m",.3},
-      {"relocation.local_map_visualization_interval_s",.1},
-      {"fpfh_normal_radius_m",.8},{"fpfh_feature_radius_m",1.6}
+      {"relocation.local_map_visualization_interval_s",.1}
     };
     // Exercise the production default for orientation startup, with explicit legacy coverage.
     if (!orientation_mode)

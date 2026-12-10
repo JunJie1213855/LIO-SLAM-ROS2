@@ -47,15 +47,13 @@ RPGO 回环和 SuperLIO 重定位共用同一个精配准入口，使用同一�
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-git submodule update --init -- thirdparty/teaserpp
-python3 tools/build_teaserpp.py --jobs 1
 colcon build --executor sequential --packages-select rpgo
 source "$WS_DIR/install/setup.bash"
 ```
 
-只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。工作区的 `colcon.meta` 为 RPGO 启用 TEASER++ 编译，因此首次构建先运行上面的依赖构建命令。
-只需要直接 GICP 时可追加 `--cmake-args -DRPGO_WITH_TEASERPP=OFF`；独立 CMake 构建默认 OFF。
-粗配准由 `coarse_registration_method` 选择，默认 `none`。NCLT 配准配置使用 `teaserpp`。
+只重新编译后端：`colcon build --executor sequential --packages-select rpgo`。根目录的 `colcon_defaults.yaml` 自动发现嵌套包并统一 GTSAM 路径，无需单独编译 Kimera 或手工设置库搜索路径。工作区默认编译 KISS-Matcher。
+独立构建仅需直接 GICP 时可设置 `RPGO_WITH_KISS_MATCHER=OFF`。
+粗配准由 `coarse_registration_method` 选择，默认 `none`。NCLT 配准配置使用 `kiss_matcher`。
 离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
 
 PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`。上游来源和许可证见 [licenses](licenses/README.md)。
@@ -417,7 +415,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `adapter_config` | 话题/坐标系适配 YAML，默认 `config/adapter/default.yaml`；必须与前端匹配 |
 | `descriptor` | 检索描述子，`sc` 或 `solid` |
 | `enable_loop_closing` | 是否进行在线闭环；关闭后仍可录制 Session |
-| `coarse_registration_method` | `none` 直接精配准，`teaserpp` 或 `kiss_matcher` 先粗配准再精配准 |
+| `coarse_registration_method` | `none` 直接精配准，`kiss_matcher` 先粗配准再精配准 |
 | `session_dir` | Session 输出目录；空值关闭录制，正常退出完成位姿图 |
 | `timing_dir` | 独立计时输出目录，须为新目录；留空时随 Session 写入 `session_dir/timing/` |
 | `graph_solver` | 在线可选 `kimera_pcm`（PCM3D + iSAM2）或 `isam2`（Huber + iSAM2） |
@@ -453,13 +451,7 @@ ros2 launch rpgo rpgo.launch.py \
 | `loop_min_time_separation_s` | 候选与当前关键帧的最少时间间隔，秒，排除时间近邻 |
 | `registration_voxel_size_m` | 配准输入的预采样体素尺寸，米 |
 | `registration_target_window` | `past` 仅取历史锚点及之前的帧；`auto` 在相对传感器朝向超过 90° 时取锚点及之后已经录入的历史帧，仍以原锚点计量 |
-| `registration_soft_budget_ms` | 每个查询的软预算；超时后不再尝试后续候选，不中断正在执行的 GICP/TEASER++；NCLT 为 4000 ms |
-| `fpfh_normal_radius_m` / `fpfh_feature_radius_m` | 法向与 FPFH 邻域半径，米；特征半径应更大 |
-| `fpfh_matching_mode` / `fpfh_distance_ratio_threshold` | `mutual_ratio` 双向一致匹配加距离比检查；`nearest` 单向最近邻；比例阈值位于 (0,1) |
-| `correspondence_min_unique` / `correspondence_max_unique` / `correspondence_min_baseline_m` | 对应点数量下限、上限及几何跨度，默认 NCLT 为 6 / 500 / 2 m |
-| `teaser_noise_bound_m` | TEASER++ 对应点噪声界，米；只估计刚体旋转和平移，固定尺度 |
-| `teaser_exact_clique` / `teaser_max_clique_time_limit_s` / `teaser_max_clique_num_threads` | 精确/启发式最大团、团搜索时间预算及线程数；NCLT 为 false / 0.1 s / 2；该预算不涵盖特征计算与整个粗配准 |
-| `teaser_rotation_max_iterations` / `teaser_rotation_gnc_factor` / `teaser_rotation_cost_threshold` | 鲁棒旋转估计的迭代上限、GNC 因子和终止阈值 |
+| `registration_soft_budget_ms` | 每个查询的软预算；超时后不再尝试后续候选，不中断正在执行的 GICP/KISS-Matcher；NCLT 为 4000 ms |
 | `coarse_residual_threshold_m` / `coarse_min_inliers` / `coarse_min_inlier_ratio` / `coarse_max_inlier_rmse_m` | 独立验证粗解的残差半径、内点数、内点比例和 RMSE；与最终 GICP 的 MSE/覆盖率门限分别检查 |
 | `registration_submap_max_keyframes` / `registration_submap_max_duration_s` / `registration_submap_max_travel_distance_m` | 配准子图帧数、时间、路程范围 |
 | `gicp_max_correspondence_distance_m` / `gicp_max_iterations` | 最大对应距离（米）及配准迭代上限 |
@@ -503,7 +495,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 | `backend_config` | [backend/nclt.yaml](config/backend/nclt.yaml) | 室外 25 m 优化地图系候选半径、在线 PCM3D + iSAM2，降低长序列在线地图重建开销 |
 | `adapter_config` | [adapter/se3_lio_nclt.yaml](config/adapter/se3_lio_nclt.yaml) | NCLT 真实外参、body 输入、`map → world → base_link` |
 | `descriptor_config` | [descriptor/nclt.yaml](config/descriptor/nclt.yaml) | 与当前点坐标约定一致的视场；同时保存 SC/SOLiD 几何设置 |
-| `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | TEASER++ → CPU GICP（2 线程）、反向历史窗口、0.5 m 预采样、3 m 对应距离和双覆盖率 >80% |
+| `registration_config` | [registration/nclt.yaml](config/registration/nclt.yaml) | KISS-Matcher → CPU GICP（2 线程）、反向历史窗口、0.5 m 预采样、3 m 对应距离和双覆盖率 >80% |
 
 **不能只按文件名选择四份 outdoor。** `adapter/outdoor.yaml` 使用 UrbanNav 外参，
 `descriptor/outdoor.yaml` 的上下视场也不对应当前 NCLT 发布器的输出坐标。
@@ -537,33 +529,32 @@ SOLiD 实现对高度分箱做边界钳制，错误的视场会使部分高度�
 ### 回环粗配准和精配准
 
 - `none` 用描述子偏航和连续里程计提供初值，直接进入精配准。
-- `teaserpp` 用 FPFH + TEASER++ 计算初始刚体变换。
 - `kiss_matcher` 用 KISS-Matcher 计算初始刚体变换。
 
 在线和离线使用同一流程。粗解通过后以该变换为初值执行一次精配准，粗解被拒绝时结束该候选。精配准结果通过双覆盖率、MSE、修正幅度和几何退化验收后交给 PCM / PGO。
 
-KISS-Matcher 位于 [工作区 thirdparty](../../thirdparty/README.md)，依赖 Eigen3、TBB、OpenMP、ROBIN（含 PMC）、FLANN 和 LZ4。启用构建：
+KISS-Matcher 位于 [工作区 thirdparty](../../thirdparty/README.md)，依赖 Eigen3、TBB、OpenMP、ROBIN（含 PMC）、FLANN 和 LZ4。构建命令如下。
 
 ```bash
-colcon build --executor sequential --packages-select rpgo super_lio_slam \
-  --cmake-args -DRPGO_WITH_KISS_MATCHER=ON
+colcon build --executor sequential --packages-select rpgo super_lio_slam
 source install/setup.bash
 ```
 
-在 `registration_config` 指定的 ROS 参数 YAML 中选择 `coarse_registration_method: kiss_matcher`，也可附加 `coarse_registration_method:=kiss_matcher` 覆盖 Launch 参数。`kiss_matcher_voxel_size_m` 默认 `0.5` m，`kiss_matcher_max_correspondences` 默认 `1000`。两种粗配准都使用 `coarse_residual_threshold_m`、`coarse_min_inliers`、`coarse_min_inlier_ratio` 和 `coarse_max_inlier_rmse_m` 验收粗解。
+在 `registration_config` 指定的 ROS 参数 YAML 中选择 `coarse_registration_method: kiss_matcher`，也可附加 `coarse_registration_method:=kiss_matcher` 覆盖 Launch 参数。`kiss_matcher_voxel_size_m` 默认 `0.5` m，`kiss_matcher_max_correspondences` 默认 `1000`。粗配准使用 `coarse_residual_threshold_m`、`coarse_min_inliers`、`coarse_min_inlier_ratio` 和 `coarse_max_inlier_rmse_m` 验收粗解。
+
+旧配置中的 `coarse_registration_method: teaserpp` 改为 `kiss_matcher`。可以删除旧的 `teaser_*` 和 `fpfh_*` 参数，并参考 NCLT 配置填写 KISS-Matcher 参数。
 
 NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点之后已经存在的帧，
 遵守同一帧数/时间/路程上限，并排除与当前源窗口共享的帧。所有点仍变换到原历史锚点，图中回环端点不改变。
 
 ```bash
-# 追加到完整 RPGO launch 命令，从三种方法中选一个
+# 追加到完整 RPGO launch 命令，选择粗配准或直接精配准
 # coarse_registration_method:=none
-# coarse_registration_method:=teaserpp
 # coarse_registration_method:=kiss_matcher
 ```
 
 启动日志会输出选择的 `coarse_registration_method`、窗口策略和查询预算。
-`TEASER++ h -> q CoarsePass` 或 `KISS-Matcher h -> q CoarsePass` 表示粗解通过，接着检查 `GICP ... Initial=TEASER++` 或 `GICP ... Initial=KISS-Matcher`。
+`KISS-Matcher h -> q CoarsePass` 表示粗解通过，精配准日志显示 `GICP ... Initial=KISS-Matcher`。
 `Loop ... Stage=GraphSelected` 表示回环被图优化器选中。
 NCLT 每次查询软预算为 4000 ms，最多三个候选；队列仍有界。若出现队列丢弃，可降低发布速率（如 `--rate 0.5`）。
 局部 4 组失败帧对与 4 组不同地点对照已验证；这不是完整序列的精度或 PCM 接受率保证。
@@ -591,7 +582,6 @@ ros2 launch rpgo rpgo.launch.py \
 
 只比较 SC 时将 `descriptor:=solid` 改为 `descriptor:=sc`，继续加载同一份 NCLT 描述子配置，
 以免导出的 SOLiD 又回到默认 KITTI 视场。
-首次使用 TEASER++ 分支需按构建小节重新编译 `rpgo`；之后仅修改 YAML 无需重编译。
 完整三终端命令见 [Quickstart](../../docs/quickstart.md)，
 保存后的大地图见 [全量 Open3D 显示](../../docs/6.visualization.md)。
 
@@ -603,7 +593,7 @@ python3 tools/rpgo_offline_gui.py \
   --session "$PWD/maps/nclt/2012-02-02_solid_bGRCTo/session"
 ```
 
-左上角选择 Session，矩形添加/移除多个查询位姿，调整 GICP/VGICP、描述子、TEASER++、PCM 及质量门限，
+左上角选择 Session，矩形添加/移除多个查询位姿，调整 GICP/VGICP、描述子、KISS-Matcher、PCM 及质量门限，
 再点 `Run selected`。后台原生程序保留已有图，读取精确帧号文件补检；完成后可切换原始/校正视图。
 默认全量显示点云，面板支持收起。每轮单独保存 YAML 快照、查询帧和日志，同一个会话的补检结果持续更新到一个 `result/`。
 操作、ID 过滤及全部控件说明见 [可视化指南](../../docs/6.visualization.md#交互式离线-rpgo-gui)。
@@ -633,7 +623,7 @@ ros2 run rpgo rpgo_session_recheck \
   --session "$SESSION" --output "$OUT" \
   --config-root "$PWD/src/RPGO/config" \
   --query-begin 3697 --query-end 3727 \
-  --coarse-registration-method teaserpp --save-map --map-voxel 0.2
+  --coarse-registration-method kiss_matcher --save-map --map-voxel 0.2
 ```
 
 `OUT` 必须尚不存在，且不能在源 Session 内；工具拒绝覆盖已有输出。
@@ -649,7 +639,7 @@ ros2 run rpgo rpgo_session_recheck \
 | `--query-ids` | 精确查询帧号文件，空白分隔的非负整数，可离散、多区间；空列表会拒绝，不能与范围参数同时使用；GUI 自动生成此文件 |
 | `--query-begin` / `--query-end` | 新回环补检的起止帧号，包含两端；默认全部 |
 | `--descriptor` | `solid` 或 `sc`，覆盖描述子 YAML 中的选择；直接加载对应缓存，几何必须匹配 Session 清单 |
-| `--coarse-registration-method` | `none`、`teaserpp` 或 `kiss_matcher`，覆盖 YAML 中的粗配准方法 |
+| `--coarse-registration-method` | `none` 或 `kiss_matcher`，覆盖 YAML 中的粗配准方法 |
 | `--save-map` | 在完整 Session 之外额外生成校正后的全局 PCD |
 | `--map-voxel` | 地图导出融合尺度，米，默认 `0.2`，`0` 为全量流式导出；与查看器的显示采样参数独立 |
 

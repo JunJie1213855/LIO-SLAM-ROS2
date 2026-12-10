@@ -35,7 +35,7 @@ PARAMETERS = [
     ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
     ('Registration', 'backend', 'graph_solver', 'Graph solver', 'choice', ['kimera_pcm', 'isam2'], None),
     ('Registration', 'registration', 'coarse_registration_method', 'Coarse registration', 'choice',
-     ['none', 'teaserpp', 'kiss_matcher'], None),
+     ['none', 'kiss_matcher'], None),
     ('Registration', 'registration', 'registration_target_window', 'History window', 'choice', ['auto', 'past'], None),
     ('Registration', 'registration', 'registration_num_threads', 'CPU threads', 'int', 1, 64),
     ('Registration', 'registration', 'registration_voxel_size_m', 'Input voxel (m)', 'float', .01, 10),
@@ -66,15 +66,6 @@ PARAMETERS = [
     ('Retrieval / PCM', 'descriptor', 'solid_candidate_count', 'SOLiD shortlist', 'int', 1, 100),
     ('Retrieval / PCM', 'descriptor', 'sc_distance_threshold', 'SC distance <', 'float', .001, 2),
     ('Retrieval / PCM', 'descriptor', 'sc_candidate_count', 'SC shortlist', 'int', 1, 100),
-    ('TEASER++', 'registration', 'fpfh_normal_radius_m', 'Normal radius (m)', 'float', .01, 100),
-    ('TEASER++', 'registration', 'fpfh_feature_radius_m', 'FPFH radius (m)', 'float', .01, 100),
-    ('TEASER++', 'registration', 'fpfh_matching_mode', 'FPFH matching', 'choice', ['mutual_ratio', 'nearest'], None),
-    ('TEASER++', 'registration', 'fpfh_distance_ratio_threshold', 'FPFH distance ratio', 'float', .001, .999),
-    ('TEASER++', 'registration', 'correspondence_max_unique', 'Correspondence cap', 'int', 6, 5000),
-    ('TEASER++', 'registration', 'teaser_noise_bound_m', 'Noise bound (m)', 'float', .001, 10),
-    ('TEASER++', 'registration', 'teaser_exact_clique', 'Exact clique', 'bool', None, None),
-    ('TEASER++', 'registration', 'teaser_max_clique_time_limit_s', 'Clique budget (s)', 'float', .001, 60),
-    ('TEASER++', 'registration', 'teaser_max_clique_num_threads', 'Clique threads', 'int', 1, 64),
     ('KISS-Matcher', 'registration', 'kiss_matcher_voxel_size_m', 'KISS voxel (m)', 'float', .005, 10),
     ('KISS-Matcher', 'registration', 'kiss_matcher_max_correspondences', 'Correspondence cap', 'int', 3, 10000),
     ('Coarse quality', 'registration', 'coarse_residual_threshold_m', 'Coarse radius (m)', 'float', .001, 100),
@@ -535,7 +526,7 @@ class OfflineRPGOWindow(MapWindow):
         selector = self.fields[('registration', 'coarse_registration_method')][0]
         selector.enabled = not (self.running or self.loading) and selector.number_of_items > 1
         method = selector.selected_text
-        active = {'TEASER++': method == 'teaserpp', 'KISS-Matcher': method == 'kiss_matcher',
+        active = {'KISS-Matcher': method == 'kiss_matcher',
                   'Coarse quality': method != 'none'}
         for section, group, key, *_ in PARAMETERS:
             if section in active:

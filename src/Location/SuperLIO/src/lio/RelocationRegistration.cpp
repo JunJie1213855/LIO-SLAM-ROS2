@@ -1,4 +1,5 @@
 #include "lio/RelocationRegistration.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,7 @@ namespace super_lio_slam
     {
       target = sample(target_input, settings.voxel, settings.max_target);
     }
+    const rpgo::KissMatcherCoarseRegistration registrar;
     auto attempt = [&](const Eigen::Matrix4d *hint)
     {
       RegistrationResult result;
@@ -128,8 +130,7 @@ namespace super_lio_slam
       // 粗配准 -> 初始化位姿
       if (hint) // 有先验
       {
-        const Eigen::Matrix4d identity = Eigen::Matrix4d::Identity();
-        result = coarseRegister(source, hinted_target, settings, &identity);
+        result = registrar.align(source, hinted_target, settings);
         if (result.accepted)
           // hinted_target 在近似 S 系：将其坐标系到 W 的先验左乘，恢复完整的 T_W_S。
           result.transform = (*hint * result.transform).eval();
@@ -137,7 +138,7 @@ namespace super_lio_slam
       else // 无先验，直接粗匹配
       {
         // 按配置执行全局粗配准，返回 T_W_S。
-        result = coarseRegister(source, target, settings);
+        result = registrar.align(source, target, settings);
       }
 
       // 粗配准接受，开始 gicp 精配准
@@ -147,7 +148,7 @@ namespace super_lio_slam
     };
 
     output.registration = attempt(task.world_from_local_hint ? &*task.world_from_local_hint : nullptr);
-    // 先验引导失败后去掉匹配提示重试；仍复用本次构建的目标点云，不重新做全图裁剪。
+    // 先验坐标下配准失败后在 W 系重试；仍复用本次构建的目标点云，不重新做全图裁剪。
     if (!output.registration.accepted && task.world_from_local_hint)
       output.registration = attempt(nullptr);
     if (output.registration.accepted)

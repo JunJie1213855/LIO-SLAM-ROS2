@@ -9,23 +9,21 @@ ROS 2 Humble 的 LiDAR/IMU 实时定位建图与参考地图重定位。回环�
 - `src/lio/super_lio.cpp`：IMU 传播、去畸变、固定/自适应采样、点到面迭代 ESKF 与地图更新。
 - `src/lio/ESKF.cpp`：18 维状态和协方差、预测与观测更新。
 - `src/lio/super_lio_reloc.cpp`：局部地图初始化、异步参考地图配准、状态及协方差坐标变换、参考地图跟踪。
-- `src/lio/TeaserCoarseRegistration.cpp` / `RelocationRegistration.cpp` 支持参考地图 TEASER++ 与 KISS-Matcher 粗配准，KISS-Matcher 和 small_gicp 精配准复用 RPGO 接口。
+- `src/lio/RelocationRegistration.cpp` 通过 RPGO 接口调用 KISS-Matcher 粗配准和 small_gicp 精配准。
 - `src/ros/ROSWrapper.cpp`：传感器输入、标准点云/里程计输出、TF 和诊断。
 
 这里不再维护回环关键帧、Scan Context 检索、位姿图或回环工作线程。RPGO 不回写 SuperLIO 的滤波状态。
 
 ## 构建与运行
 
-在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。首次构建时准备工作区根目录下的 TEASER++ 子模块。 [第三方依赖](../../../thirdparty/README.md)
+在仓库内启动 Bash，先将 `LIVOX_INSTALL` 设为 Livox 驱动的安装目录，例如 `export LIVOX_INSTALL="/path/to/livox/install"`。 [第三方依赖](../../../thirdparty/README.md)
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 source "${LIVOX_INSTALL:?请先设置 Livox 驱动的 install 目录}/setup.bash"
-git submodule update --init -- thirdparty/teaserpp
-python3 tools/build_teaserpp.py --jobs 2
-colcon build --executor sequential --packages-select super_lio_slam
+colcon build --executor sequential --packages-select rpgo super_lio_slam
 source "$WS_DIR/install/setup.bash"
 ```
 
@@ -90,16 +88,13 @@ ros2 launch super_lio_slam relocation.launch.py \
   map_path:="$REFERENCE_MAP" use_sim_time:=true rviz:=true
 ```
 
-固定局部 S 系累积地图快照先执行粗配准，再经 small_gicp 精配准对齐参考地图。验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认跟踪参考地图。`coarse_registration_method` 默认是 `teaserpp`，也可在重定位 YAML 或 launch 参数中选择 `kiss_matcher`。
+固定局部 S 系累积地图快照先执行粗配准，再经 small_gicp 精配准对齐参考地图。验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认跟踪参考地图。重定位使用 `kiss_matcher` 粗配准。
 
-使用 KISS-Matcher 可运行以下命令。首次构建加入该选项，工作区 `colcon.meta` 也已启用它。
+以下示例为重定位指定传感器、配准参数和参考地图。
 
 ```bash
 export WS="$(git rev-parse --show-toplevel)"
 source /opt/ros/humble/setup.bash
-source "$WS/install/setup.bash"
-colcon build --packages-select rpgo super_lio_slam --executor sequential \
-  --cmake-args -DRPGO_WITH_KISS_MATCHER=ON
 source "$WS/install/setup.bash"
 export SENSOR_CONFIG="/absolute/path/to/sensor.yaml"
 export RELOCATION_CONFIG="$WS/src/Location/SuperLIO/config/relocation/relocation.yaml"
@@ -110,7 +105,7 @@ ros2 launch super_lio_slam relocation.launch.py \
   use_sim_time:=true rviz:=true
 ```
 
-`kiss_matcher_voxel_size_m` 默认 `0.5` 米，控制 KISS-Matcher 内部采样尺度和特征邻域。`kiss_matcher_max_correspondences` 默认 `1000`，限制特征对应点数量。增大对应点上限会增加计算量。两种粗配准共用 `coarse_min_inliers`、`coarse_min_inlier_ratio`、`coarse_max_inlier_rmse_m` 和后续 GICP 质量验收。选择 `teaserpp` 时需要 `SUPERLIO_WITH_TEASER=ON`。
+`kiss_matcher_voxel_size_m` 默认 `0.5` 米，控制 KISS-Matcher 内部采样尺度和特征邻域。`kiss_matcher_max_correspondences` 默认 `1000`，限制特征对应点数量。增大对应点上限会增加计算量。粗配准使用 `coarse_min_inliers`、`coarse_min_inlier_ratio`、`coarse_max_inlier_rmse_m` 和后续 GICP 质量验收。
 
 精配准默认使用 small_gicp 的 CPU GICP。可在 `config/relocation/relocation.yaml` 选择 `gicp`、`gicp_st` 或 `vgicp`，并调整线程数和 VGICP 体素尺寸。
 
@@ -137,7 +132,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `rviz` | LIO `false`，重定位 `true` | 是否打开 RViz |
 | `log_level` | `info` | 节点日志级别 |
 | `relocation_config` | `config/relocation/relocation.yaml` | 重定位入口的配准参数文件 |
-| `coarse_registration_method` | 空值，使用重定位 YAML | 可选 `teaserpp`、`kiss_matcher` |
+| `coarse_registration_method` | 空值，使用重定位 YAML | 粗配准方法为 `kiss_matcher` |
 | `map_path` | 空 | 重定位入口覆盖参考 PCD 路径；空值沿用配置 |
 | `rviz_config` / `rviz_log_level` | `relocation.rviz` / `warn` | 重定位窗口的配置路径与日志级别 |
 

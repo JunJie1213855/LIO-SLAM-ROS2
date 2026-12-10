@@ -200,14 +200,14 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
             config['descriptor'][prefix + '_' + key] = value
     r = config['registration']
     coarse_method = r.setdefault('coarse_registration_method', 'none')
-    if coarse_method not in ('none', 'teaserpp', 'kiss_matcher'):
-        raise ValueError('coarse_registration_method must be none, teaserpp or kiss_matcher.')
-    if coarse_method == 'teaserpp':
-        if r.get('fpfh_feature_radius_m', 2.5) <= r.get('fpfh_normal_radius_m', 1.):
-            raise ValueError('FPFH radius must be larger than normal radius.')
-        cap = r.get('correspondence_max_unique', 500)
-        if r.get('coarse_min_inliers', 6) > cap or r.get('correspondence_min_unique', 6) > cap:
-            raise ValueError('Coarse inliers / minimum pairs must not exceed the correspondence cap.')
+    if coarse_method not in ('none', 'kiss_matcher'):
+        raise ValueError('coarse_registration_method must be none or kiss_matcher.')
+    if coarse_method == 'kiss_matcher':
+        cap = r.get('kiss_matcher_max_correspondences', 1000)
+        if not 3 <= r.get('coarse_min_inliers', 6) <= cap <= 10000:
+            raise ValueError('KISS-Matcher correspondence cap must be at least the coarse inlier minimum and at most 10000.')
+        if not np.isfinite(r.get('kiss_matcher_voxel_size_m', .5)) or r.get('kiss_matcher_voxel_size_m', .5) < .005:
+            raise ValueError('KISS-Matcher voxel size must be at least 0.005 m.')
     for key in ['quality_min_source_overlap', 'quality_min_current_frame_overlap']:
         if not 0 < r.get(key, .8) < 1:
             raise ValueError(key + ' must be between 0 and 1.')

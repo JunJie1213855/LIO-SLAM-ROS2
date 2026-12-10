@@ -74,7 +74,7 @@ $$
     ↓
 去畸变、局部地图匹配、更新 S 系累积体素地图、冻结配准快照
     ↓
-后台 TEASER++ 或 KISS-Matcher → GICP，估计 T_W_S
+后台 KISS-Matcher → GICP，估计 T_W_S
     ↓
 粗精配准、几何退化、重力方向等验收
     ↓
@@ -229,27 +229,23 @@ $$
 
 ## 6. 粗配准与精配准
 
-### 6.1 FPFH 与 TEASER++
+### 6.1 KISS-Matcher
 
-源点 \(a_j\in\mathcal P_S\)，目标对应点 \(b_j\in\mathcal M_W\)。固定尺度刚体模型为：
+对源点 \(a_j\in\mathcal P_S\) 和目标对应点 \(b_j\in\mathcal M_W\)，固定尺度刚体模型为
 
 $$
 b_j=Aa_j+t+\epsilon_j.
 $$
 
-FPFH 用于产生候选对应；TEASER++ 对存在大量错误对应的集合求鲁棒旋转和平移。它需要足够的正确对应、合理的空间分布和适当噪声模型，不保证任意重复场景都能正确定位。
+KISS-Matcher 根据点云几何特征形成候选对应，再估计刚体旋转和平移。重定位与 RPGO 分别从自己的 YAML 读取内部体素尺度、对应点上限和粗解验收参数。
 
-当前重定位默认使用全局粗配准配置：FPFH 单向最近邻、不做比率和双向一致性筛选，按源点索引均匀取最多 2000 对，使用 PMC_EXACT（最大团阶段 30 秒预算）和 GNC_TLS；体素、法向与描述子半径分别为 0.3、0.9、1.5 m。参数与独立 `teaserpp_registration` 工具对齐。粗几何内点仍以 0.6 m 残差判断，再执行现有数量、比例和 RMSE 验收。
-
-在线回环继续采用 mutual_ratio、空间分散的 200 对、PMC_HEU 短预算。算法共享实现，配置分别加载；不能把重定位的全局配置自动视作回环参数。
-
-得到粗变换：
+得到粗变换
 
 $$
 T_{\mathrm{coarse}}\approx T_{W,S}.
 $$
 
-当前检查粗内点数量、内点比例、残差 RMSE，以及内点空间分布和刚体变换合法性。
+粗配准检查刚体变换合法性、内点数量、内点比例和内点 RMSE。粗解通过后进入 GICP 精配准。
 
 ### 6.2 使用先验时的坐标关系
 
@@ -261,7 +257,7 @@ $$
 \widehat T_{W,S}^{-1}\mathcal M_W.
 $$
 
-这样源、目标特征在近似一致的坐标和法向视点下计算。若 TEASER++ 求得：
+这样源、目标特征在近似一致的坐标和法向视点下计算。若 KISS-Matcher 求得：
 
 $$
 \Delta T:\mathcal P_S\rightarrow\widetilde{\mathcal M},
@@ -900,11 +896,11 @@ $$
 | 环节 | 当前代码 |
 |---|---|
 | 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [super_lio_reloc.cpp](../src/Location/SuperLIO/src/lio/super_lio_reloc.cpp) |
-| 固定 S 系点云、先验裁剪、TEASER++ / GICP 组合、重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
+| 固定 S 系点云、先验裁剪、KISS-Matcher / GICP 组合、重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
 | 配准快照与结果定义 | [RelocationRegistration.h](../src/Location/SuperLIO/include/lio/RelocationRegistration.h) |
 | 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/SuperLIO/include/lio/ESKF.h) |
 | ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/SuperLIO/src/lio/ESKF.cpp) |
-| 粗配准与几何内点检查 | [TeaserCoarseRegistration.cpp](../src/Location/SuperLIO/src/lio/TeaserCoarseRegistration.cpp) |
+| 粗配准与几何内点检查 | [KissMatcherRegistration.cpp](../src/RPGO/src/core/KissMatcherRegistration.cpp) |
 | 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/RPGO/src/core/GicpRegistration.cpp) |
 | 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/Location/SuperLIO/src/ros/ROSWrapper.cpp) |
 | 启动和独立重定位参数 | [relocation.launch.py](../src/Location/SuperLIO/launch/relocation.launch.py)、[relocation.yaml](../src/Location/SuperLIO/config/relocation/relocation.yaml) |

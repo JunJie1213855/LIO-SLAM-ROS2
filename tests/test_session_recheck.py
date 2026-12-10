@@ -102,9 +102,8 @@ class SessionRecheckTest(unittest.TestCase):
     def test_coarse_rejection_reports_only_the_coarse_stage(self):
         capabilities = yaml.safe_load(subprocess.check_output(
             [str(BINARY), '--capabilities'], text=True, timeout=10))
-        methods = [method for method in ('teaserpp', 'kiss_matcher') if capabilities.get(method)]
-        if not methods:
-            self.skipTest('Build with TEASER++ or KISS-Matcher first')
+        if not capabilities.get('kiss_matcher'):
+            self.skipTest('Build with KISS-Matcher first')
 
         profiles = {
             'backend/nclt.yaml': {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 10.},
@@ -115,20 +114,19 @@ class SessionRecheckTest(unittest.TestCase):
             (self.config / filename).write_text(
                 yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
 
-        for method in methods:
-            with self.subTest(method=method):
-                output = self.root / method
-                result = self.run_tool(output, '--coarse-registration-method', method, query=2)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('Query 2 <- 0 few_points graph=not_selected', result.stdout)
-                report = yaml.safe_load((output / 'summary.yaml').read_text())
-                self.assertEqual(report['coarse_registration_method'], method)
-                with (output / 'candidates.csv').open() as report:
-                    row, = csv.DictReader(report)
-                self.assertEqual(row['coarse_stage'], 'few_points')
-                self.assertEqual(row['fine_stage'], '')
-                self.assertEqual(row['source_overlap'], '')
-                self.assertEqual(row['current_overlap'], '')
+        method = 'kiss_matcher'
+        output = self.root / method
+        result = self.run_tool(output, '--coarse-registration-method', method, query=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Query 2 <- 0 few_points graph=not_selected', result.stdout)
+        report = yaml.safe_load((output / 'summary.yaml').read_text())
+        self.assertEqual(report['coarse_registration_method'], method)
+        with (output / 'candidates.csv').open() as report:
+            row, = csv.DictReader(report)
+        self.assertEqual(row['coarse_stage'], 'few_points')
+        self.assertEqual(row['fine_stage'], '')
+        self.assertEqual(row['source_overlap'], '')
+        self.assertEqual(row['current_overlap'], '')
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
         solid = self.session / 'SOLiDs'

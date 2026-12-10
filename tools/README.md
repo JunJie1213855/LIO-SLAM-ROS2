@@ -15,7 +15,6 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 ```text
 - tools/
   - core/                    # 应用实现和共享模块
-  - build_teaserpp.py        # 构建 TEASER++
   - nclt_se3_publisher.py    # 发布 NCLT 数据
   - rpgo_offline_gui.py      # 离线 RPGO GUI
   - view_global_map.py       # 全局地图查看
@@ -29,7 +28,6 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 | [view_global_map.py](view_global_map.py) | 统一选择 Open3D、Iridescence、Rerun 或 RViz 查看地图 | 全局 PCD、可选位姿 → 地图窗口；Rerun 可保存 `.rrd` |
 | [rpgo_offline_gui.py](rpgo_offline_gui.py) | 选择 Session、框选补检帧、调整阈值并运行离线 RPGO | 原 Session → 配置/选区快照及新优化结果 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 发布 NCLT 原始雷达包、MS25 IMU 和仿真时钟 | `velodyne_hits.bin`、`ms25.csv` → ROS 2 话题 |
-| [build_teaserpp.py](build_teaserpp.py) | 构建固定版本的 TEASER++ 及依赖 | 源码 → `install/teaserpp/` |
 
 内部模块，通过上面的入口使用，无独立命令入口：
 
@@ -163,7 +161,7 @@ python3 tools/rpgo_offline_gui.py \
 ```
 
 需要已构建的 `rpgo_session_recheck` 和 Open3D、NumPy、SciPy、PyYAML。
-后端构建与 TEASER++ 配置见 [RPGO README](../src/RPGO/README.md)。
+后端构建与 KISS-Matcher 配置见 [RPGO README](../src/RPGO/README.md)。
 
 1. 点击“浏览 / Browse”选择 Session，或包含 `session/` 的运行目录。
 2. 按 `T` 切换俯视，使用“框选添加 / Box Add”选择多个补检区域；可移除、替换、撤销或按帧号添加。
@@ -215,25 +213,6 @@ python3 tools/nclt_se3_publisher.py \
 | `--startup-delay` | `3` | 发布开始前等待时间，秒 |
 
 发布器不启动 LIO 或 RPGO；完整前后端命令见 [Quickstart](../docs/quickstart.md)。
-
-## TEASER++ 构建：build_teaserpp.py
-
-```bash
-git submodule update --init -- thirdparty/teaserpp
-python3 tools/build_teaserpp.py --jobs 1
-colcon build --executor sequential
-source install/setup.bash
-```
-
-| 参数 | 默认值 | 含义 |
-| --- | --- | --- |
-| `--jobs` | `1` | 编译并行数，必须为正数 |
-| `--offline` | 关闭 | 只使用已有的固定版本依赖，缺失时报错 |
-
-脚本从 `thirdparty/teaserpp/` 构建，并检查 TEASER++ 与依赖的版本及工作区状态。
-构建目录为 `build/teaserpp/`，依赖源码位于 `build/teaserpp_vendor/`，安装到 `install/teaserpp/`。
-首次获取依赖需要联网；TEASER++ 供 SuperLIO 重定位和 RPGO 可选粗配准使用。
-RPGO 可用 `coarse_registration_method` 选择粗配准方法，编译选项见 [RPGO README](../src/RPGO/README.md)。
 
 ## HBA / BALM2 与多会话处理
 

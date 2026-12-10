@@ -70,7 +70,6 @@
 - tools/：可直接运行的工具，内部模块位于 `tools/core/`
 - thirdparty/：工作区共享第三方源码和依赖说明
   - small_gicp/：CPU GICP / VGICP 精配准
-  - teaserpp/：TEASER++ 粗配准与重定位
   - kiss-matcher-simplify/：KISS-Matcher 粗配准
 - tests/：工作区工具的回归测试
 - docs/：Quickstart 和模块指南

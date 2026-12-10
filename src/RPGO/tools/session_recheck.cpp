@@ -75,11 +75,9 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
   field(r, "registration_submap_max_duration_s", s.submap.max_duration);
   field(r, "registration_submap_max_travel_distance_m", s.submap.max_travel);
   auto &v = s.registration;
-  v.max_pairs = 500;
   v.coarse_min_inliers = 6;
   v.coarse_min_ratio = .05;
   v.coarse_max_rmse = .5;
-  v.clique_seconds = .1;
 #define R(member, name) field(r, name, v.member)
   R(coarse_registration_method, "coarse_registration_method");
   R(kiss_matcher_voxel, "kiss_matcher_voxel_size_m");
@@ -105,20 +103,6 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
   R(min_information_ratio, "quality_min_information_ratio");
   R(max_translation, "quality_max_refinement_translation_m");
   R(max_rotation_deg, "quality_max_refinement_rotation_deg");
-  R(normal_radius, "fpfh_normal_radius_m");
-  R(feature_radius, "fpfh_feature_radius_m");
-  R(feature_matching, "fpfh_matching_mode");
-  R(feature_ratio, "fpfh_distance_ratio_threshold");
-  R(min_pairs, "correspondence_min_unique");
-  R(max_pairs, "correspondence_max_unique");
-  R(min_baseline, "correspondence_min_baseline_m");
-  R(noise_bound, "teaser_noise_bound_m");
-  R(rotation_iterations, "teaser_rotation_max_iterations");
-  R(exact_clique, "teaser_exact_clique");
-  R(clique_seconds, "teaser_max_clique_time_limit_s");
-  R(threads, "teaser_max_clique_num_threads");
-  R(rotation_gnc_factor, "teaser_rotation_gnc_factor");
-  R(rotation_cost_threshold, "teaser_rotation_cost_threshold");
   R(coarse_radius, "coarse_residual_threshold_m");
   R(coarse_min_inliers, "coarse_min_inliers");
   R(coarse_min_ratio, "coarse_min_inlier_ratio");
@@ -368,8 +352,7 @@ int main(int argc, char **argv) {
       std::string k = argv[i];
       if (k == "--capabilities") {
         const auto d = detectDevices();
-        std::cout << "{\"teaserpp\":" << (teaserppAvailable() ? "true" : "false")
-                  << ",\"kiss_matcher\":" << (kissMatcherAvailable() ? "true" : "false")
+        std::cout << "{\"kiss_matcher\":" << (kissMatcherAvailable() ? "true" : "false")
                   << ",\"query_ids\":true,\"incremental_output\":true,\"cuda\":"
                   << (d.cuda_compiled ? "true" : "false")
                   << ",\"gpu_count\":" << d.cuda_device_count
@@ -380,7 +363,7 @@ int main(int argc, char **argv) {
         std::cout
             << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
                "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
-               "[--coarse-registration-method none|teaserpp|kiss_matcher] "
+               "[--coarse-registration-method none|kiss_matcher] "
                "[--save-map] [--map-voxel M] [--incremental-output]\n"
                "Reuses saved descriptors, raw odometry "
                "and existing graph loops. Writes a reusable Session; --save-map also exports a "
@@ -757,10 +740,10 @@ int main(int argc, char **argv) {
                      s.registration)
               << '\n';
         };
-        cb.coarse = [&](std::string_view method, const RegistrationResult &r) {
+        cb.coarse = [&](std::string_view, const RegistrationResult &r) {
           a.coarse_reason = r.reason;
           timing.add("coarse_registration", q, times[q], r.coarse_ms, m.h);
-          log << (method == "teaserpp" ? "TEASER++ " : "KISS-Matcher ")
+          log << "KISS-Matcher "
               << m.h << " -> " << q << " Stage=" << r.reason << " Pairs=" << r.pairs
               << " Inliers=" << r.coarse_inliers << " RMSE=" << r.coarse_rmse
               << " TargetWindow=" << (forward ? "Forward" : "Past") << '\n';

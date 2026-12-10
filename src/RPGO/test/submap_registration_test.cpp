@@ -103,16 +103,13 @@ int main() {
     target_window.append({1, 1, Eigen::Isometry3d::Identity(), target});
     RegistrationSettings settings;
     settings.voxel = .3;
-    settings.normal_radius = .8;
-    settings.feature_radius = 1.6;
-    settings.min_baseline = 1;
     settings.min_inliers = 50;
     settings.quality_radius = .6;
     settings.max_mse = .05;
     auto src = source_window.cloud(settings.voxel, 10000),
          dst = target_window.cloud(settings.voxel, 10000);
     // Direct GICP must recover historical <- current from an imperfect odometry
-    // hint, even when TEASER++ is disabled at build time.
+    // hint, when coarse registration is disabled.
     RegistrationResult initial;
     initial.accepted = true;
     initial.transform = pose(.30, .9, -.3).matrix();
@@ -128,7 +125,7 @@ int main() {
     require(
         direct.pairs == 0 && direct.coarse_inliers == 0 &&
             direct.coarse_ms == 0.0 && direct.fine_ms > 0.0,
-        "disabled coarse registration still generated features or ran TEASER");
+        "direct GICP unexpectedly ran coarse registration");
     auto boundary_settings = settings;
     boundary_settings.max_mse = direct.mse;
     const auto equal_mse =

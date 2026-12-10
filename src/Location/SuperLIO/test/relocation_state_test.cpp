@@ -1,5 +1,6 @@
 #include "lio/ESKF.h"
 #include "lio/RelocationRegistration.h"
+#include "rpgo/core/CoarseRegistration.hpp"
 #include <pcl/common/transforms.h>
 #include <iostream>
 #include <random>
@@ -101,51 +102,32 @@ int main() {
     require(task.local_map->size()==3*local->size(),"cumulative map snapshot lost points");
     for(std::size_t k=0;k<task.local_map->size();++k)
       require(((*task.local_map)[k].getVector3fMap()-(*local)[k%local->size()].getVector3fMap()).norm()<1e-4,"map snapshot is not expressed in fixed S");
-#ifdef SUPERLIO_WITH_TEASER
-    Eigen::Isometry3d truth=Eigen::Isometry3d::Identity();
-    truth.linear()=Eigen::AngleAxisd(.35,Eigen::Vector3d::UnitZ()).toRotationMatrix(); truth.translation()=Eigen::Vector3d(3,-2,0);
-    RegistrationCloud::Ptr reference(new RegistrationCloud);
-    pcl::transformPointCloud(*local,*reference,truth.matrix().cast<float>().eval());
-    task.reference=prepareRelocationReference(reference,.3); task.world_from_local_hint=truth.matrix();
-    RegistrationSettings settings; settings.voxel=.3; settings.normal_radius=.8; settings.feature_radius=1.6;
-    const auto result=registerRelocation(task,settings,80,10);
-    std::cout<<"registration "<<result.registration.reason<<" mse="<<result.registration.mse<<std::endl;
-    require(result.generation==42 && result.stamp==2,"registration snapshot identity lost");
-    require(result.registration.accepted,"motion-compensated TEASER/GICP rejected");
-    require((result.registration.transform-truth.matrix()).norm()<.1,"solver returned W<-I instead of W<-S");
-    Eigen::Isometry3d latest=task.local_from_current;
-    latest.translation()+=Eigen::Vector3d(8,-2,1);
-    latest.linear()=latest.linear()*Eigen::AngleAxisd(.4,Eigen::Vector3d::UnitZ()).toRotationMatrix();
-    const Eigen::Matrix4d via_snapshot=result.registration.transform*task.local_from_current.matrix()*
-        (task.local_from_current.inverse()*latest).matrix();
-    require((via_snapshot-result.registration.transform*latest.matrix()).norm()<1e-10,
-            "successful snapshot M cannot be transported to latest N");
-    auto empty=task; empty.local_map.reset();
-    require(registerRelocation(empty,settings,80,10).registration.reason=="empty_relocation_snapshot",
-            "empty cumulative map accepted");
-    auto global_settings=settings;
-    global_settings.feature_matching="nearest";
-    global_settings.max_pairs=1000;
-    global_settings.exact_clique=true;
-    global_settings.clique_seconds=2.;
-    global_settings.threads=2;
-    global_settings.rotation_cost_threshold=1e-4;
-    // Match relocation.yaml's global coarse gates, rather than the loop
-    // backend's 30% correspondence gate inherited from RegistrationSettings.
-    global_settings.coarse_min_inliers=3;
-    global_settings.coarse_min_ratio=.01;
-    global_settings.coarse_max_rmse=.4;
-    const auto global_result=registerRelocation(task,global_settings,80,10);
-    std::cout<<"global registration "<<global_result.registration.reason
-             <<" coarse="<<global_result.registration.coarse_inliers
-             <<" mse="<<global_result.registration.mse
-             <<" transform_error="<<(global_result.registration.transform-truth.matrix()).norm()<<std::endl;
-    require(global_result.registration.accepted && (global_result.registration.transform-truth.matrix()).norm()<.1,
-            "global matcher lost W<-S transform or failed snapshot scan quality");
-    task.local_gravity=Eigen::Vector3d(9.81,0,0);
-    const auto tilted=registerRelocation(task,settings,80,10);
-    require(!tilted.registration.accepted && tilted.registration.reason=="gravity_mismatch","gravity mismatch accepted");
-#endif
+    if (rpgo::kissMatcherAvailable()) {
+      Eigen::Isometry3d truth=Eigen::Isometry3d::Identity();
+      truth.linear()=Eigen::AngleAxisd(.35,Eigen::Vector3d::UnitZ()).toRotationMatrix(); truth.translation()=Eigen::Vector3d(3,-2,0);
+      RegistrationCloud::Ptr reference(new RegistrationCloud);
+      pcl::transformPointCloud(*local,*reference,truth.matrix().cast<float>().eval());
+      task.reference=prepareRelocationReference(reference,.3); task.world_from_local_hint=truth.matrix();
+      RegistrationSettings settings; settings.voxel=.3; settings.kiss_matcher_voxel=.3;
+      const auto result=registerRelocation(task,settings,80,10);
+      std::cout<<"registration "<<result.registration.reason<<" mse="<<result.registration.mse<<std::endl;
+      require(result.generation==42 && result.stamp==2,"registration snapshot identity lost");
+      require(result.registration.accepted,"motion-compensated KISS-Matcher/GICP rejected");
+      require((result.registration.transform-truth.matrix()).norm()<.1,"solver returned W<-I instead of W<-S");
+      Eigen::Isometry3d latest=task.local_from_current;
+      latest.translation()+=Eigen::Vector3d(8,-2,1);
+      latest.linear()=latest.linear()*Eigen::AngleAxisd(.4,Eigen::Vector3d::UnitZ()).toRotationMatrix();
+      const Eigen::Matrix4d via_snapshot=result.registration.transform*task.local_from_current.matrix()*
+          (task.local_from_current.inverse()*latest).matrix();
+      require((via_snapshot-result.registration.transform*latest.matrix()).norm()<1e-10,
+              "successful snapshot M cannot be transported to latest N");
+      auto empty=task; empty.local_map.reset();
+      require(registerRelocation(empty,settings,80,10).registration.reason=="empty_relocation_snapshot",
+              "empty cumulative map accepted");
+      task.local_gravity=Eigen::Vector3d(9.81,0,0);
+      const auto tilted=registerRelocation(task,settings,80,10);
+      require(!tilted.registration.accepted && tilted.registration.reason=="gravity_mismatch","gravity mismatch accepted");
+    }
     std::cout<<"PASS: ESKF state/covariance/clocks, immutable cumulative S map, registration and M-to-N transport"<<std::endl;
   } catch(const std::exception& e) { std::cerr<<"FAIL: "<<e.what()<<std::endl; return 1; }
 }

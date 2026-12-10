@@ -46,13 +46,11 @@ export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
 
 # 正式编译
-git submodule update --init -- thirdparty/teaserpp
-/usr/bin/python3 tools/build_teaserpp.py --jobs 1
 MAKEFLAGS=-j2 colcon build --executor sequential
 source install/setup.bash
 ```
 
-首次拉取源码时初始化 `thirdparty/` 下的子模块，首次构建或删除 `install/` 后安装 TEASER++。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。 [第三方依赖](../thirdparty/README.md)
+KISS-Matcher 随工作区构建。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。 [第三方依赖](../thirdparty/README.md)
 
 `colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令，使用 `colcon list` 查看工作区可发现的包。
 
@@ -362,12 +360,10 @@ Table 4、Table 8–9 和 Section 7.3。
 本机旧同步发布器的 IMU 使用了不同的轴变换，不能混用它的 IMU 与这里的配置。
 
 以下三个终端都从本工作区根目录加载 `install/setup.bash`，只启动一套数据发布器。
-首次使用 TEASER++ 粗配准时先构建依赖和 RPGO。
+使用 NCLT 配置前先构建 RPGO。
 
 ```bash
-git submodule update --init -- thirdparty/teaserpp
-python3 tools/build_teaserpp.py --jobs 1
-colcon build --executor sequential --packages-select rpgo --cmake-args -DRPGO_WITH_TEASERPP=ON
+colcon build --executor sequential --packages-select rpgo
 ```
 
 无需编译数据目录中的 ROS 1 工具。
@@ -405,7 +401,7 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_path:="$RUN/optimized_map.pcd" save_map_on_shutdown:=true
 ```
 
-NCLT 配准配置使用 `coarse_registration_method: teaserpp`，先执行 TEASER++ 粗配准，粗解通过后执行一次 GICP 精配准。反向历史窗口已启用，查询软预算为 4000 ms。可追加 `coarse_registration_method:=none` 使用直接 GICP。 [RPGO 配准说明](../src/RPGO/README.md#回环粗配准和精配准)
+NCLT 配准配置使用 `coarse_registration_method: kiss_matcher`，先执行 KISS-Matcher 粗配准，粗解通过后执行一次 GICP 精配准。反向历史窗口已启用，查询软预算为 4000 ms。可追加 `coarse_registration_method:=none` 使用直接 GICP。 [RPGO 配准说明](../src/RPGO/README.md#回环粗配准和精配准)
 默认不启动在线 RViz；保存地图后使用 [Open3D 全量查看](6.visualization.md)。
 只对比 SC 时追加 `descriptor:=sc`，继续加载 NCLT 描述子文件，以保留两种导出描述子的正确几何。
 

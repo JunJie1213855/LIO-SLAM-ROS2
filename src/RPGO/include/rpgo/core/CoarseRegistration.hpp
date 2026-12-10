@@ -15,13 +15,6 @@ public:
                                    const RegistrationSettings &settings) const = 0;
 };
 
-class TeaserCoarseRegistration final : public CoarseRegistration {
-public:
-  RegistrationResult align(const RegistrationCloud::ConstPtr &source,
-                           const RegistrationCloud::ConstPtr &target,
-                           const RegistrationSettings &settings) const override;
-};
-
 class KissMatcherCoarseRegistration final : public CoarseRegistration {
 public:
   RegistrationResult align(const RegistrationCloud::ConstPtr &source,

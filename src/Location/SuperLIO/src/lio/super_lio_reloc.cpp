@@ -108,17 +108,11 @@ namespace LI2Sup
 
     // 设置
     auto &s = settings_;
-    s.coarse_registration_method = node.declare_parameter<std::string>("coarse_registration_method", "teaserpp");
-    if (s.coarse_registration_method != "teaserpp" && s.coarse_registration_method != "kiss_matcher")
-      throw std::invalid_argument("Relocation coarse_registration_method must be teaserpp or kiss_matcher");
-#ifndef SUPERLIO_WITH_TEASER
-    if (s.coarse_registration_method == "teaserpp")
-      throw std::runtime_error("TEASER++ relocation requires SUPERLIO_WITH_TEASER=ON");
-#endif
-    if (s.coarse_registration_method == "kiss_matcher" && !rpgo::kissMatcherAvailable())
-      throw std::runtime_error("KISS-Matcher relocation requires rebuilding rpgo with RPGO_WITH_KISS_MATCHER=ON");
+    s.coarse_registration_method = node.declare_parameter<std::string>("coarse_registration_method", "kiss_matcher");
+    if (s.coarse_registration_method != "kiss_matcher")
+      throw std::invalid_argument("Relocation coarse_registration_method must be kiss_matcher");
     s.kiss_matcher_voxel = positive("kiss_matcher_voxel_size_m", .5);
-    s.kiss_matcher_max_correspondences = integer("kiss_matcher_max_correspondences", 1000, 3, 1000000);
+    s.kiss_matcher_max_correspondences = integer("kiss_matcher_max_correspondences", 1000, 3, 10000);
     s.algorithm = node.declare_parameter<std::string>("registration_algorithm", "gicp");
     s.device = node.declare_parameter<std::string>("registration_device", "cpu");
     s.num_threads = integer("registration_num_threads", 4, 1, 256);
@@ -131,28 +125,6 @@ namespace LI2Sup
     // spatial map, never truncate its history to a recent scan window.
     s.max_source = integer("registration_max_source_points", 0, 0, 10000000);
     s.max_target = integer("registration_max_target_points", 50000, 0, 10000000);
-    s.normal_radius = positive("fpfh_normal_radius_m", .9);
-    s.feature_radius = positive("fpfh_feature_radius_m", 1.5);
-    s.feature_matching = node.declare_parameter<std::string>("fpfh_matching_mode", "nearest");
-    if (s.feature_matching != "nearest" && s.feature_matching != "mutual_ratio")
-      throw std::invalid_argument("fpfh_matching_mode must be nearest or mutual_ratio");
-    s.feature_ratio = positive("fpfh_distance_ratio_threshold", .9);
-    s.hint_radius = positive("fpfh_pose_hint_radius_m", 3.0);
-    s.min_pairs = integer("correspondence_min_unique", 6, 3, 500);
-    s.max_pairs = integer("correspondence_max_unique", 2000, 3, 10000);
-    s.min_baseline = positive("correspondence_min_baseline_m", 2.0);
-    s.noise_bound = positive("teaser_noise_bound_m", .3);
-    s.rotation_iterations = integer("teaser_rotation_max_iterations", 100, 1, 1000);
-    s.clique_seconds = positive("teaser_max_clique_time_limit_s", 30.0);
-    const auto clique_mode = node.declare_parameter<std::string>("teaser_inlier_selection", "pmc_exact");
-    if (clique_mode != "pmc_exact" && clique_mode != "pmc_heuristic")
-      throw std::invalid_argument("teaser_inlier_selection must be pmc_exact or pmc_heuristic");
-    s.exact_clique = clique_mode == "pmc_exact";
-    s.rotation_gnc_factor = positive("teaser_rotation_gnc_factor", 1.4);
-    s.rotation_cost_threshold = positive("teaser_rotation_cost_threshold", 1e-4);
-    if (s.rotation_gnc_factor <= 1)
-      throw std::invalid_argument("teaser_rotation_gnc_factor must be greater than one");
-    s.threads = integer("teaser_max_clique_num_threads", 4, 1, 16);
     s.coarse_radius = positive("coarse_residual_threshold_m", .6);
     s.coarse_min_inliers = integer("coarse_min_inliers", 6, 3, 500);
     s.coarse_min_ratio = positive("coarse_min_inlier_ratio", .01);
@@ -168,10 +140,6 @@ namespace LI2Sup
     s.min_information_ratio = positive("quality_min_information_ratio", 1e-5);
     s.max_translation = positive("quality_max_refinement_translation_m", 5.0);
     s.max_rotation_deg = positive("quality_max_refinement_rotation_deg", 20.0);
-    if (s.feature_radius <= s.normal_radius || s.feature_ratio > 1 || s.min_pairs > s.max_pairs ||
-        s.coarse_min_ratio > 1 || s.min_overlap >= 1 || s.min_current_overlap >= 1)
-      throw std::invalid_argument("inconsistent relocation feature/quality parameters");
-    
     // ros
     rclcpp::PublisherOptions status_options;
     status_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
@@ -220,13 +188,8 @@ namespace LI2Sup
     registration_thread_ = std::thread(&SuperLIOReLoc::registrationWorker, this);
     RCLCPP_INFO(node.get_logger(), "Relocation reference loaded: %zu -> %zu points, voxel=%.3f m, %s",
                 loaded_points, points.size(), reference_voxel, map_path.c_str());
-    if (s.coarse_registration_method == "kiss_matcher")
-      RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: method=kiss_matcher voxel=%.2f m correspondences<=%d",
-                  s.kiss_matcher_voxel, s.kiss_matcher_max_correspondences);
-    else
-      RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: method=teaserpp matcher=%s pairs<=%d clique=%s budget=%.2f s voxel=%.2f normal=%.2f feature=%.2f",
-                  s.feature_matching.c_str(), s.max_pairs, clique_mode.c_str(), s.clique_seconds,
-                  s.voxel, s.normal_radius, s.feature_radius);
+    RCLCPP_INFO(node.get_logger(), "Relocation coarse profile: method=kiss_matcher voxel=%.2f m correspondences<=%d",
+                s.kiss_matcher_voxel, s.kiss_matcher_max_correspondences);
   }
 
   bool SuperLIOReLoc::initializeLocal()
@@ -434,7 +397,7 @@ namespace LI2Sup
   void SuperLIOReLoc::registrationWorker()
   {
     // 后台只读不可变快照并产出结果；不直接访问/修改 ESKF 或前端局部地图。
-    // 求解时不持 registration_mutex_，耗时 TEASER/GICP 不应阻塞前端投递和取回结果。
+    // 求解时不持 registration_mutex_，让前端继续投递和取回结果。
     while (!stopping_)
     {
       RelocationSnapshot task;

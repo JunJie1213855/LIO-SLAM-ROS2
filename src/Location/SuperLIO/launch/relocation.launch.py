@@ -52,7 +52,7 @@ def generate_launch_description():
         DeclareLaunchArgument('relocation_config',default_value=config('relocation/relocation.yaml')),
         DeclareLaunchArgument('imu_initialization_mode',default_value='',choices=['','stationary','imu_orientation'],
                               description='Empty uses YAML; default startup uses sensor_msgs/Imu orientation'),
-        DeclareLaunchArgument('coarse_registration_method',default_value='',choices=['','teaserpp','kiss_matcher'],
+        DeclareLaunchArgument('coarse_registration_method',default_value='',choices=['','kiss_matcher'],
                               description='Coarse alignment method; empty uses relocation YAML'),
         DeclareLaunchArgument('map_path',default_value='',description='Absolute reference PCD path; empty uses YAML'),
         DeclareLaunchArgument('use_sim_time',default_value='false',choices=['true','false']),

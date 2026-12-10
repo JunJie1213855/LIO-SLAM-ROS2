@@ -601,11 +601,11 @@ namespace rpgo
             source->size(), target->size(), current->size()};
         log(LogLevel::Info, "%s", detail::formatRegistrationLog(diagnostic, result, s).c_str());
       };
-      callbacks.coarse = [&](std::string_view method, const RegistrationResult &coarse) {
+      callbacks.coarse = [&](std::string_view, const RegistrationResult &coarse) {
         record("coarse_registration", task.index, task.stamp_ns, coarse.coarse_ms, c.historical);
         log(LogLevel::Info,
             "%s %zu -> %zu %s: Pairs=%zu CoarseInliers=%zu CoarseRMSE=%.4fm(<=%.4f) CoarseMs=%.1f Stage=%s TargetWindow=%s TargetFrames=%zu",
-            method == "teaserpp" ? "TEASER++" : "KISS-Matcher",
+            "KISS-Matcher",
             c.historical, task.index, coarse.accepted ? "CoarsePass" : "Rejected",
             coarse.pairs, coarse.coarse_inliers, coarse.coarse_rmse, s.coarse_max_rmse,
             coarse.coarse_ms, coarse.reason.c_str(), c.forward ? "Forward" : "Past", c.target.entries().size());

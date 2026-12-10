@@ -5,13 +5,6 @@
 #include <thread>
 
 namespace rpgo {
-bool teaserppAvailable() {
-#ifdef RPGO_HAS_TEASERPP
-  return true;
-#else
-  return false;
-#endif
-}
 DeviceInfo detectDevices() {
   DeviceInfo result;
   result.cpu_threads = std::max(1u, std::thread::hardware_concurrency());
@@ -20,8 +13,8 @@ DeviceInfo detectDevices() {
 }
 void validateRegistrationSettings(const RegistrationSettings &s) {
   const auto &method = s.coarse_registration_method;
-  if (method != "none" && method != "teaserpp" && method != "kiss_matcher")
-    throw std::invalid_argument("coarse_registration_method must be none, teaserpp or kiss_matcher");
+  if (method != "none" && method != "kiss_matcher")
+    throw std::invalid_argument("coarse_registration_method must be none or kiss_matcher");
   if (method != "none" &&
       (s.coarse_min_inliers < 3 || !std::isfinite(s.coarse_min_ratio) ||
        s.coarse_min_ratio <= 0 || s.coarse_min_ratio > 1 ||
@@ -35,23 +28,6 @@ void validateRegistrationSettings(const RegistrationSettings &s) {
         s.kiss_matcher_max_correspondences < s.coarse_min_inliers ||
         s.kiss_matcher_max_correspondences > 10000)
       throw std::invalid_argument("Invalid KISS-Matcher voxel size or correspondence limits");
-  }
-  if (method == "teaserpp") {
-    if (!teaserppAvailable())
-      throw std::invalid_argument("teaserpp requires RPGO_WITH_TEASERPP=ON at build time");
-    if ((s.feature_matching != "mutual_ratio" && s.feature_matching != "nearest") ||
-        s.min_pairs < 3 || s.max_pairs < s.min_pairs || s.max_pairs > 10000 ||
-        s.coarse_min_inliers > s.max_pairs ||
-        s.rotation_iterations < 1 || s.threads < 1)
-      throw std::invalid_argument("Invalid TEASER++ matching/point/thread limits");
-    for (double v : {s.normal_radius, s.feature_radius, s.min_baseline,
-                     s.noise_bound, s.clique_seconds, s.rotation_cost_threshold})
-      if (!std::isfinite(v) || v <= 0)
-        throw std::invalid_argument("TEASER++ scales must be finite and positive");
-    if (s.feature_radius <= s.normal_radius || !std::isfinite(s.feature_ratio) ||
-        s.feature_ratio <= 0 || s.feature_ratio >= 1 ||
-        !std::isfinite(s.rotation_gnc_factor) || s.rotation_gnc_factor <= 1)
-      throw std::invalid_argument("Invalid TEASER++ feature radii/ratios/GNC factor");
   }
   if (s.algorithm != "gicp" && s.algorithm != "gicp_st" && s.algorithm != "vgicp")
     throw std::invalid_argument("registration_algorithm must be gicp, gicp_st or vgicp");
