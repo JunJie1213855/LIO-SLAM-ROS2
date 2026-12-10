@@ -2,7 +2,7 @@
 <package format="3">
   <name>session_align</name>
   <version>0.1.0</version>
-  <description>Unified offline session alignment using SOLiD or LT-SLAM.</description>
+  <description>Unified offline session alignment and map updates.</description>
   <maintainer email="maintainer@example.com">Workspace maintainers</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -25,6 +25,8 @@
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-tk</exec_depend>
   <exec_depend>ltslam</exec_depend>
+  <exec_depend>btc_loop</exec_depend>
+  <exec_depend>open_lmm_ros</exec_depend>
   <exec_depend>solid_multi_session</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

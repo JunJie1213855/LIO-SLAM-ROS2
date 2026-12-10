@@ -351,7 +351,7 @@ namespace rpgo_ros
   {
     if (!session_dir_.empty())
     {
-      backend_->finishSession();
+      backend_->finishSession(save_map_voxel_size_);
       RCLCPP_INFO(get_logger(), "Saved complete session to %s", session_dir_.c_str());
     }
   }

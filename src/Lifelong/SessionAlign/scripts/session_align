@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one aligner and export common KITTI poses and an alignment manifest."""
+"""Run one aligner and export a standard Session in the common map frame."""
 
 import argparse
 from pathlib import Path
@@ -10,6 +10,10 @@ import tempfile
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 import numpy as np
 import yaml
+
+from session_align import backends
+from session_align.layout import export_session, graph_file, sc_directory
+from session_align.workflow import load_poses
 
 
 def read_yaml(path):
@@ -24,7 +28,7 @@ def resolve(path, base):
 def session_size(session, method):
     if not session.is_dir():
         raise ValueError(f'Session directory does not exist: {session}')
-    if (session / 'session.incomplete').exists():
+    if any((session / marker).exists() for marker in ('session.incomplete', 'recheck.incomplete')):
         raise ValueError(f'Session was not finalized: {session}')
     scan_dir = session / 'Scans'
     if not scan_dir.is_dir():
@@ -38,29 +42,38 @@ def session_size(session, method):
     scans.sort(key=lambda path: int(path.stem))
     if [int(path.stem) for path in scans] != list(range(len(scans))):
         raise ValueError(f'{session}: scans must have continuous numeric IDs from zero')
-    desc_dir, extension = ('SOLiDs', 'txt') if method == 'solid' else ('SCDs', 'scd')
-    for scan in scans:
-        if not (session / desc_dir / f'{scan.stem}.{extension}').is_file():
-            raise ValueError(f'{session}: missing {desc_dir} descriptor for {scan.name}')
-    if (session / 'session.yaml').is_file():
-        meta = read_yaml(session / 'session.yaml')
-        if (meta['version'], meta['keyframes'], meta['pose_convention']) != (
-                1, len(scans), 'parent_from_sensor'):
-            raise ValueError(f'{session}: unexpected session metadata')
+    meta = read_yaml(session / 'session.yaml') if (session / 'session.yaml').is_file() else {}
+    if meta and (meta['version'], meta['keyframes'], meta['pose_convention'], meta.get('scan_frame', 'sensor')) != (
+            1, len(scans), 'parent_from_sensor', 'sensor'):
+        raise ValueError(f'{session}: unexpected session metadata')
+    if method in ('solid', 'ltslam'):
+        desc_dir, extension = ((session / 'SOLiDs', 'txt') if method == 'solid'
+                               else (sc_directory(session), 'scd'))
+        for scan in scans:
+            if not (desc_dir / f'{scan.stem}.{extension}').is_file():
+                raise ValueError(f'{session}: missing {desc_dir.name} descriptor for {scan.name}')
+        with graph_file(session).open() as graph:
+            vertices = [int(line.split()[1]) for line in graph if line.startswith('VERTEX_SE3:QUAT ')]
+        if sorted(vertices) != list(range(len(scans))):
+            raise ValueError(f'{session}: graph vertices do not match scans')
+    else:
+        if not meta:
+            raise ValueError(f'{session}: session.yaml is required by {method}')
+        load_poses(session / 'optimized_poses.txt', len(scans))
     stamps = np.loadtxt(session / 'times.txt', ndmin=1)
     if stamps.shape != (len(scans),) or not np.isfinite(stamps).all() or np.any(np.diff(stamps) < 0):
         raise ValueError(f'{session}: invalid or mismatched timestamps')
-    with (session / 'singlesession_posegraph.g2o').open() as graph:
-        vertices = [int(line.split()[1]) for line in graph if line.startswith('VERTEX_SE3:QUAT ')]
-    if sorted(vertices) != list(range(len(scans))):
-        raise ValueError(f'{session}: graph vertices do not match scans')
     return len(scans)
 
 
-def run_aligner(method, sessions, config_path, native):
+def run_aligner(method, sessions, config_path, native, algorithm_parameters):
     if method == 'solid':
         package, executable = 'solid_multi_session', 'align_node'
         config_path = config_path or Path(get_package_share_directory(package)) / 'config/lidar.yaml'
+        if algorithm_parameters:
+            settings = backends.override_parameters(read_yaml(config_path), algorithm_parameters, 'solid')
+            config_path = native.parent / 'solid.yaml'
+            config_path.write_text(yaml.safe_dump(settings, sort_keys=False))
         parameters = {
             'session_paths': [str(path) for path in sessions],
             'config': str(config_path),
@@ -69,7 +82,11 @@ def run_aligner(method, sessions, config_path, native):
     else:
         package, executable = 'ltslam', 'ltslam_ltslam'
         config_path = config_path or Path(get_package_share_directory(package)) / 'config/params.yaml'
-        parameters = read_yaml(config_path)['/**']['ros__parameters']
+        defaults = read_yaml(config_path)['/**']['ros__parameters']
+        reserved = {'sessions_dir', 'central_sess_name', 'query_sess_name', 'save_directory', 'exit_after_save'}
+        if reserved & algorithm_parameters.keys():
+            raise ValueError('LT-SLAM session and output paths come from the task YAML')
+        parameters = backends.override_parameters(defaults, algorithm_parameters, 'ltslam')
         parameters.update(sessions_dir=str(sessions[0].parent),
                           central_sess_name=sessions[0].name, query_sess_name=sessions[1].name,
                           save_directory=str(native))
@@ -86,8 +103,8 @@ def align(config_path):
     config = read_yaml(config_path)
     base = config_path.parent
     method = config['method']
-    if method not in ('solid', 'ltslam'):
-        raise ValueError('method must be solid or ltslam')
+    if method not in ('solid', 'ltslam', 'lamm', 'uni_mapper'):
+        raise ValueError('method must be solid, ltslam, lamm or uni_mapper')
     if not isinstance(config['sessions'], list):
         raise ValueError('sessions must be a list of directories, reference first')
     sessions = [resolve(path, base) for path in config['sessions']]
@@ -101,42 +118,55 @@ def align(config_path):
     counts = [session_size(session, method) for session in sessions]
     algorithm = resolve(config['algorithm_config'], base) if config.get('algorithm_config') else None
 
+    algorithm_parameters = config.get('algorithm_parameters', {})
+    if not isinstance(algorithm_parameters, dict):
+        raise ValueError('algorithm_parameters must be a YAML mapping')
+
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.align-', dir=output.parent) as temporary:
         temporary = Path(temporary)
         native = temporary / 'native'
-        run_aligner(method, sessions, algorithm, native)
-        status = np.loadtxt(native / 'alignment_status.txt', dtype=int, ndmin=2)
-        if status.shape != (len(sessions), 2) or status[0, 0] != 1 or np.any(status[:, 1] < 0):
-            raise ValueError('Invalid per-session alignment status')
+        if method == 'lamm':
+            results, diagnostics = backends.lamm(sessions, algorithm, native, algorithm_parameters)
+        elif method == 'uni_mapper':
+            results, diagnostics = backends.openlmm(sessions, algorithm, native, algorithm_parameters)
+        else:
+            run_aligner(method, sessions, algorithm, native, algorithm_parameters)
+            status = np.loadtxt(native / 'alignment_status.txt', dtype=int, ndmin=2)
+            if status.shape != (len(sessions), 2) or status[0, 0] != 1 or np.any(status[:, 1] < 0):
+                raise ValueError('Invalid per-session alignment status')
+            suffix = '_aligned.txt' if method == 'solid' else '_central_aft_intersession_loops.txt'
+            results = [(bool(ok), int(count), native / (path.name + suffix))
+                       for path, (ok, count) in zip(sessions, status)]
+            diagnostics = native
+
         stage = temporary / 'result'
-        (stage / 'poses').mkdir(parents=True)
+        stage.mkdir()
         entries = {}
-        for session, count, (aligned, constraints) in zip(sessions, counts, status):
+        for session, count, (aligned, constraints, path) in zip(sessions, counts, results):
             entry = dict(session_dir=str(session), keyframes=count,
-                         aligned=bool(aligned), constraints=int(constraints))
-            entries[session.name] = entry
+                         aligned=bool(aligned), constraints=constraints)
             if aligned:
-                suffix = '_aligned.txt' if method == 'solid' else '_central_aft_intersession_loops.txt'
-                poses = np.loadtxt(native / (session.name + suffix), ndmin=2)
-                if poses.shape != (count, 12) or not np.isfinite(poses).all():
-                    raise ValueError(f'{session.name}: invalid common-frame trajectory')
-                path = Path('poses') / f'{session.name}.txt'
-                np.savetxt(stage / path, poses, fmt='%.17g')
-                entry['poses'] = str(path)
-        loops = native / 'inter_session_loops.csv'
-        if loops.is_file():
-            shutil.copyfile(loops, stage / loops.name)
-        (stage / 'alignment.yaml').write_text(yaml.safe_dump(dict(
-            version=1, method=method, reference_session=sessions[0].name,
-            frame='map', pose_convention='map_from_sensor', sessions=entries), sort_keys=False))
+                entry['trajectory'] = (backends.quaternion_poses(path, count, indexed=method == 'uni_mapper')
+                                       if method in ('lamm', 'uni_mapper')
+                                       else load_poses(path, count)[:, :3].reshape(count, 12))
+            entries[session.name] = entry
+        export_session(stage, entries, method, sessions[0].name,
+                       copy_assets=config.get('copy_assets', False),
+                       map_voxel=float(config.get('map_voxel_size', .2)))
+        reports = stage / 'diagnostics'
+        reports.mkdir()
+        for report in diagnostics.iterdir():
+            if report.is_file() and report.suffix in ('.csv', '.json', '.txt'):
+                shutil.copyfile(report, reports / report.name)
         if output.exists():
             raise ValueError(f'Output created by another run: {output}')
         stage.rename(output)
     print(f'Alignment saved to {output}', flush=True)
     for name, entry in entries.items():
-        print(f'{name}: {"aligned" if entry["aligned"] else "unaligned"}, '
-              f'{entry["constraints"]} cross-session constraints', flush=True)
+        count = entry["constraints"]
+        suffix = "" if count is None else f", {count} cross-session constraints"
+        print(f'{name}: {"aligned" if entry["aligned"] else "unaligned"}{suffix}', flush=True)
 
 
 def main():
@@ -145,7 +175,7 @@ def main():
     args = parser.parse_args()
     try:
         align(args.config.resolve())
-    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError, yaml.YAMLError) as error:
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError, yaml.YAMLError) as error:
         parser.exit(1, f'Alignment failed: {error}\n')
 
 

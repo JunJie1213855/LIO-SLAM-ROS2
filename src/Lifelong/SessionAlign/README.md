@@ -1,6 +1,6 @@
 # SessionAlign
 
-统一启动离线会话对齐、Removert 地图更新和 HBA/BALM2 优化。对齐支持 SOLiD 和 LT-SLAM。输入格式和算法差异见 [地图对齐实现](../../../docs/2.map_merge.md)。
+统一启动离线会话对齐、Removert 地图更新和 HBA/BALM2 优化。对齐支持 SOLiD、LT-SLAM、LAMM 和 Uni-Mapper。输入格式和算法差异见 [地图对齐实现](../../../docs/2.map_merge.md)。
 
 ## 构建
 
@@ -21,7 +21,7 @@ SESSIONS_DIR="/path/to/session_parent"
 REFERENCE="reference"
 QUERY="query"
 RUN_DIR="$(mktemp -d)"
-METHOD="ltslam"  # 也可用 solid
+METHOD="ltslam"  # 或 solid、lamm、uni_mapper
 
 cat > "$RUN_DIR/align.yaml" <<EOF_ALIGN
 method: $METHOD
@@ -34,32 +34,69 @@ EOF_ALIGN
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-配置首个 Session 为参考会话。可添加 `algorithm_config` 指定后端参数。所有阶段的相对路径以各自传给 `config:=...` 的 YAML 所在目录为准，`output_dir` 应指向尚未存在的目录。 [对齐配置模板](config/align.yaml)
+配置首个 Session 为参考会话。LT-SLAM 接受同一父目录下的一对会话，Uni-Mapper 的会话也须位于同一父目录。可添加 `algorithm_config` 指定后端参数，Uni-Mapper 传入包含 `config.json` 的目录。LAMM 直接读取原 Session，Uni-Mapper 由合并入口自动启动任务。所有阶段的相对路径以各自传给 `config:=...` 的 YAML 所在目录为准，`output_dir` 应指向尚未存在的目录。 [对齐配置模板](config/align.yaml)
+
+### UrbanNav 参数示例
+
+按算法选择一份 YAML。示例路径以任务文件所在的 `merge/` 为基准，原始 Session 位于其上一级的 `sessions/`。
+
+| 示例 | `algorithm_parameters` 常用设置 |
+| --- | --- |
+| [SOLiD](config/urbannav/solid.yaml) | R-SOLiD 检索、GICP 验证、变换一致性和图优化 |
+| [LT-SLAM](config/urbannav/ltslam.yaml) | ICP 误差与对应距离、候选预算和验证线程 |
+| [LAMM](config/urbannav/lamm.yaml) | `features` 调整 BTC 特征，`registration` 调整几何验收和约束权重 |
+| [Uni-Mapper](config/urbannav/uni_mapper.yaml) | 输入采样、描述子检索、KISS-Matcher、PCM 和 iSAM2 |
+
+`algorithm_parameters` 覆盖模板或 `algorithm_config` 中对应的字段。`map_voxel_size` 只控制最终 PCD 的导出分辨率。用新参数重新合并时，为 `output_dir` 选择新目录。
 
 ## 阶段交接
 
-| Launch | 任务 YAML 的必填字段 | 输出清单 |
+| Launch | 任务 YAML 的必填字段 | 输出 |
 | --- | --- | --- |
-| `align.launch.py` | `method`、`sessions`、`output_dir` | `<output_dir>/alignment.yaml` |
-| `update.launch.py` | `alignment`、`output_dir` | `<output_dir>/update.yaml` |
-| `ba.launch.py` | `update`、`method`、`output_dir` | `<output_dir>/ba.yaml` |
+| `align.launch.py` | `method`、`sessions`、`output_dir` | 合并 Session |
+| `update.launch.py` | `session`、`output_dir` | 更新 Session、`changes/` 和供 BA 使用的 `update.yaml` |
+| `ba.launch.py` | `update`、`method`、`output_dir` | `ba.yaml` 和最终地图 |
 
-地图更新的 `alignment` 指向对齐清单，BA 的 `update` 指向地图更新产出的清单。任务 YAML 用于传入参数，结果目录中的同名清单用于阶段交接。 [地图更新模板](config/update.yaml) · [BA 模板](config/ba.yaml)
-
-对齐完成后打开 Iridescence，关闭窗口即可结束 launch。用 `visualize:=false` 只执行对齐。地图更新和 BA 使用 RViz，追加 `rviz:=false` 可关闭。BALM2 任务可设置 `visualization: live` 查看迭代，HBA 使用 `after`。 [完整串联示例](../../../docs/quickstart.md#用-removert-更新地图再运行-ba)
-
-## 查看已有 Session、对齐或地图更新结果
-
-在运行 ROS 2 的 Python 环境安装 `pyridescence`（`python3 -m pip install pyridescence`）。单段查看使用 Session 的 `Scans/` 和 `optimized_poses.txt`，叠加查看使用 `alignment.yaml` 中记录的对齐位姿。
-
-```bash
-ros2 launch session_align view.launch.py session:="$SESSIONS/session-1"
-ros2 launch session_align view.launch.py alignment:="$RUN/aligned/alignment.yaml"
-ros2 launch session_align view.launch.py update:="$RUN/updated/update.yaml" voxel_size:=0.7
+```text
+<Session>/
+├── Scans/
+├── SCs/
+├── SOLiDs/
+├── optimized_map.pcd
+├── optimized_poses.txt
+├── odom_poses.txt
+├── times.txt
+├── session.yaml
+├── diagnostics/                  # 合并报告（合并阶段）
+└── changes/                      # 变化点云（更新阶段）
 ```
 
-查看已完成的地图更新时，可分别开关保留地图、高动态移除点和 Strong ND 移除点。`voxel_size` 大于 0 时按体素降采样，每层最多显示 15 万点。设为 `voxel_size:=0.0` 可全量显示这三层。
-窗口默认支持三维环绕。点击 **Top** 切换俯视，点击 **Orbit 3D / Reset** 返回三维视角。
+合并后的帧从零连续编号。`session.yaml` 的 `source_sessions` 记录原 Session 路径、每段帧号范围和对齐状态。合并地图使用对齐后的位姿重建。扫描和兼容的描述子以链接复用，设置 `copy_assets: true` 可复制文件。Removert 根据清单重新读取参与更新的源会话，因此运行地图更新前需保留原 Session 路径。合并器处理的后端因子不完整时，标准结果仅导出真实位姿和诊断报告。旧目录名 `SCDs/` 和旧图文件名仍可作为输入。
+
+### 运行更新
+
+```bash
+cat > "$RUN_DIR/update.yaml" <<EOF_UPDATE
+session: "$RUN_DIR/aligned"
+query: "$QUERY"
+output_dir: "$RUN_DIR/updated"
+EOF_UPDATE
+
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
+```
+
+合并与更新完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。BA 使用 RViz，追加 `rviz:=false` 可关闭。旧对齐清单仍可以通过任务里的 `alignment` 字段传入 Removert。
+
+### 查看结果
+
+运行 ROS 2 的 Python 环境需要安装 `pyridescence`。原始、合并和更新 Session 均使用相同入口。
+
+```bash
+ros2 launch session_align view.launch.py session:="$RUN_DIR/aligned" voxel_size:=0.5
+ros2 launch session_align view.launch.py session:="$RUN_DIR/updated" voxel_size:=0.5
+```
+
+查看器按源会话分色绘制轨迹，并读取更新 Session 清单中列出的变化图层。`voxel_size` 大于零时沿用预览点数限制，`0.0` 加载完整的已保存点云。
 
 <a id="parameters"></a>
 ## 各阶段执行与参数说明
@@ -77,8 +114,8 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | Launch 参数 | 默认值 | 含义 |
 | --- | --- | --- |
 | `config` | 必填 | 对应阶段的任务 YAML 路径 |
-| `align.launch.py` 的 `visualize` | `true` | 对齐完成后打开 Iridescence。旧命令的 `rviz:=false` 仍可关闭预览 |
-| `update.launch.py` / `ba.launch.py` 的 `rviz` | `true` | 是否启动 RViz |
+| `align.launch.py` / `update.launch.py` 的 `visualize` | `true` | 对齐完成后打开 Iridescence。旧命令的 `rviz:=false` 仍可关闭预览 |
+| `ba.launch.py` 的 `rviz` | `true` | 是否启动 RViz |
 | `voxel_size` / `scan_stride` | `0.2` m / `1` | Iridescence 的显示体素尺寸和扫描步长，适用于对齐后预览及 `view.launch.py` |
 | `point_size` / `alpha` | `1.0` px / `0.45` | 点云初始大小与透明度，运行时可在 Iridescence 中调整 |
 | `view.launch.py` 的 `session` / `alignment` / `update` | 均为空 | 单个 Session 目录、对齐结果清单或地图更新结果清单，三选一 |
@@ -86,10 +123,13 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | 任务 YAML 参数 | 阶段/默认值 | 含义 |
 | --- | --- | --- |
 | `output_dir` | 三阶段必填 | 新结果目录，相对路径以任务 YAML 所在目录为基准 |
-| `method` | align 必填 | `ltslam` 或 `solid`，选择对齐算法 |
+| `method` | align 必填 | `solid`、`ltslam`、`lamm` 或 `uni_mapper` |
 | `sessions` | align 必填 | Session 目录列表，第一项为参考 |
-| `algorithm_config` | align 可选 | 所选算法的参数 YAML，空值使用包内模板 |
-| `alignment` | update 必填 | 上一步生成的 `alignment.yaml` |
+| `algorithm_config` | align 可选 | 后端配置路径，Uni-Mapper 使用 JSON 配置目录 |
+| `algorithm_parameters` | align 可选 | 在任务 YAML 中覆盖选定后端的参数 |
+| `session` | update 必填 | 合并 Session 目录，旧结果也可用 `alignment` 指定清单 |
+| `copy_assets` | align / update，`false` | 复制扫描和描述子 |
+| `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |
 | `query` | update 可选 | 指定参与本次更新的查询会话，多查询时须明确选择 |
 | `params_file` | update 可选 | Removert 原生 ROS 参数 YAML |
 | `update` | BA 必填 | 更新结果目录中的 `update.yaml` |

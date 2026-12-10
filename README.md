@@ -18,7 +18,7 @@
 | [RPGO](src/RPGO/README.md) | 在线回环与离线补检共用 KISS-Matcher 粗配准和 small_gicp 精配准，也可直接精配准。在线使用 iSAM2 增量求解 | `rpgo` |
 | [Scan Context](src/Descriptor/SC/README.md) | 点云地点识别、航向估计及独立描述子提取 | `scancontext_ros2` |
 | [SOLiD](src/Descriptor/SOLID/README.md) | R-SOLiD 地点检索、A-SOLiD 航向估计，以及独立录制和对齐兼容入口 | `solid_ros`、`solid_multi_session` |
-| [SessionAlign](src/Lifelong/SessionAlign/README.md) | 共用入口和输出格式，分派给 SOLiD Multi-session 或 LT-SLAM | `session_align` |
+| [SessionAlign](src/Lifelong/SessionAlign/README.md) | 共用入口和标准 Session 输出，支持 SOLiD、LT-SLAM、LAMM 和 Uni-Mapper | `session_align` |
 | [LT-Mapper](src/Lifelong/LT-Mapper/README.md) | LT-SLAM 以 SC、ICP 和锚点图对齐双会话，Removert 做动态清理和变化检测 | `ltslam`、`removert` |
 | [HBA](src/BA/HBA/README.md) / [BALM2](src/BA/BALM/README.md) | 分层 BA / 基于平面约束的 BA | `hba`、`balm2` |
 | [LAMM](src/Lifelong/LAMM/README.md) | 几何描述子多会话合并与动态点双向清理 | `btc_loop`、`m_detector` |
@@ -44,7 +44,7 @@
 ## 阶段之间的数据
 
 - **Session** 包含 `Scans/`、`SCDs/`、`SOLiDs/`、时间戳与 g2o。扫描在传感器局部坐标系，位姿、描述子与扫描按帧号对应。正常退出 RPGO 后位姿图完成写入。
-- **对齐结果** 由 `alignment.yaml` 和 `poses/<会话名>.txt` 组成。算法都输出公共坐标系的 KITTI 位姿和原 Session 路径。未对齐会话在清单中标记，供下游阻止误用。
+- **合并结果** 是标准 Session，包含合并地图、共同坐标系位姿和对应扫描。`session.yaml` 记录每段源会话的帧号范围和对齐状态。SOLiD、LT-SLAM、LAMM 与 Uni-Mapper 都使用相同的输出格式。
 - **地图更新和 BA** 先用双会话对齐结果做变化检测，分别筛选两边原扫描的稳定观测，再用 HBA 或 BALM2 优化对应位姿。优化后按更新规则重建 `final_map.pcd`。
 
 ## 目录结构

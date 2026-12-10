@@ -207,7 +207,7 @@ namespace rpgo
       idle_cv_.wait(lock, [this]
                     { return tasks_.empty() && !busy_; });
     }
-    void finishSession()
+    void finishSession(double map_voxel_size)
     {
       if (!recorder_)
         return;
@@ -216,7 +216,7 @@ namespace rpgo
       if (faulted_)
         throw std::runtime_error("Cannot finalize a faulted session");
       const auto begin = Clock::now();
-      recorder_->finish(snapshot_, loop_measurements_);
+      recorder_->finish(snapshot_, loop_measurements_, map_voxel_size);
       record("session_finalize", snapshot_.frames.size() - 1,
              snapshot_.frames.back().stamp_ns, milliseconds(begin));
     }
@@ -809,7 +809,8 @@ namespace rpgo
   }
   Snapshot Backend::snapshot() const { return impl_->snapshot(); }
   void Backend::wait() { impl_->wait(); }
-  void Backend::finishSession() { impl_->finishSession(); }
+  void Backend::finishSession() { finishSession(.2); }
+  void Backend::finishSession(double map_voxel_size) { impl_->finishSession(map_voxel_size); }
   std::size_t Backend::saveMap(const std::string &path, double voxel_size)
   {
     wait();

@@ -18,7 +18,7 @@ namespace rpgo
   public:
     explicit SessionRecorder(const Settings &settings);
     void add(std::size_t index, const Cloud &body_cloud);
-    void finish(const Snapshot &state, const LoopMeasurements &measurements) const;
+    void finish(const Snapshot &state, const LoopMeasurements &measurements, double map_voxel_size) const;
 
   private:
     const Settings &settings_;

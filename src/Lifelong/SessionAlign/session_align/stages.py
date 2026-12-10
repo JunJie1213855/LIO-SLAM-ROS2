@@ -22,7 +22,8 @@ def stage_config(stage, filename):
     if stage == 'align':
         return Namespace(output=output)
     if stage == 'update':
-        return Namespace(output=output, alignment=path('alignment'), query=data.get('query'),
+        return Namespace(output=output, alignment=path('session' if 'session' in data else 'alignment'),
+                         copy_assets=data.get('copy_assets', False), query=data.get('query'),
                          params_file=path('params_file') if data.get('params_file') else None)
     method = data['method']
     visualization = data.get('visualization', 'after')

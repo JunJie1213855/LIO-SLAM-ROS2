@@ -11,6 +11,7 @@ from launch.conditions import IfCondition
 from launch_ros.actions import Node
 
 from .stages import stage_config
+from .launch_view import viewer_actions, viewer_arguments
 
 
 def offline_launch(stage):
@@ -67,3 +68,34 @@ def offline_launch(stage):
     return LaunchDescription([DeclareLaunchArgument('config', description='Stage YAML file'),
                               DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
                               OpaqueFunction(function=setup)])
+
+
+def launch_session_stage(stage):
+    """Run one batch job and present its standard Session on success."""
+    def start(context):
+        config = Path(LaunchConfiguration('config').perform(context)).expanduser().resolve()
+        options = stage_config(stage, config)
+        show = IfCondition(LaunchConfiguration('visualize')).evaluate(context)
+        binaries = Path(get_package_prefix('session_align')) / 'lib/session_align'
+        command = ([str(binaries / 'session_align')] if stage == 'align'
+                   else [str(binaries / 'session_process'), stage])
+        job = ExecuteProcess(cmd=[*command, '--config', str(config)], output='screen')
+
+        def finished(event, context):
+            if context.is_shutdown:
+                return []
+            if event.returncode:
+                raise RuntimeError(f'{stage} failed with exit code {event.returncode}')
+            return viewer_actions('--session', options.output) if show else []
+
+        return [RegisterEventHandler(OnProcessExit(target_action=job, on_exit=finished)), job]
+
+    return LaunchDescription([
+        DeclareLaunchArgument('config', description=f'{stage} task YAML'),
+        DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false'],
+                              description='Legacy alias for visualize'),
+        DeclareLaunchArgument('visualize', default_value=LaunchConfiguration('rviz'),
+                              choices=['true', 'false'], description='Open Iridescence after processing'),
+        *viewer_arguments(),
+        OpaqueFunction(function=start),
+    ])

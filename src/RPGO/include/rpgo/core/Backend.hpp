@@ -127,7 +127,8 @@ namespace rpgo
     Snapshot snapshot() const;
     void wait(); // Drain queued/running registrations; stop producers first.
     std::size_t saveMap(const std::string &path, double voxel_size = 0.2);
-    void finishSession();  // Stop producers first; waits for all queued registration.
+    void finishSession();
+    void finishSession(double map_voxel_size);  // Stop producers first; waits for all queued registration.
 
   private:
     class Impl;

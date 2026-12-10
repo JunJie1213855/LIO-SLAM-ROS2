@@ -1,0 +1,29 @@
+# UrbanNav 合并任务。此 YAML 放在实验目录的 merge/ 下。
+method: lamm
+sessions:
+  - ../sessions/session-1    # 参考会话
+  - ../sessions/session-2    # 查询会话
+output_dir: lamm          # 相对于本 YAML。重跑前给新结果选一个目录名
+map_voxel_size: 0.2         # 最终合并 PCD 的体素边长，米
+copy_assets: false          # false 链接扫描和描述子，true 复制
+algorithm_parameters:
+  features:                          # 覆盖 LAMM 的 OpenCV 算法配置
+    ds_size: 0.4                     # 输入扫描体素边长，米
+    sub_frame_num: 3                # 每个描述子关键帧累积的扫描数
+    useful_corner_num: 150          # 每个描述子关键帧最多保留的二进制角点数
+    candidate_num: 50               # 候选检索预算
+    similarity_threshold: 0.7       # 二进制特征最低相似度
+    descriptor_near_num: 10         # 构造三角形时搜索的角点近邻数
+    descriptor_min_len: 2.0          # 三角形最短允许边长，米
+    descriptor_max_len: 50.0         # 三角形最长允许边长，米
+    triangle_resolution: 0.2        # 三角形边长量化分辨率，米
+    rough_dis_threshold: 0.01       # 粗匹配的相对边长误差阈值
+    normal_threshold: 0.2           # 平面验证的法向差阈值
+    dis_threshold: 0.5              # 平面验证的距离阈值，米
+  registration:                      # 传给 LAMM 合并节点的 ROS 参数
+    icp_threshold: 0.3              # 接受回环所需的平面匹配比例，越大越严格
+    if_self: true                   # 是否搜索会话内回环
+    frame_num_threshold: 50         # 会话内回环的候选帧间隔门槛
+    dist_threshold: 1.5             # 点到共识中心的滤除距离门槛，米
+    odomNoiseScore: 1.0e-6          # 位姿图里程计约束对角方差
+    loopNoiseScore: 0.1             # 位姿图回环约束对角方差

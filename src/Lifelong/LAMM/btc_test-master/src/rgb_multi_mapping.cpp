@@ -12,6 +12,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <pcl/filters/statistical_outlier_removal.h>
 #include <pcl/common/transforms.h>
+#include "session_input.hpp"
 #define debug
 
 // #define BACKWARD_HAS_DW 1
@@ -28,6 +29,9 @@ int main(int argc, char **argv) {
 
     int data_num = 2;
     std::string root_dir = "";
+    const auto session_paths = nh->declare_parameter<std::vector<std::string>>("session_paths", std::vector<std::string>{});
+    const auto output_dir = nh->declare_parameter<std::string>("output_dir", "");
+    std::vector<lamm::SessionInput> inputs;
 
     std::string bag_file1 = "";
     std::string bag_file2 = "";
@@ -66,12 +70,30 @@ int main(int argc, char **argv) {
     lamm::param<int>(nh, "frame_num_threshold", frame_num_threshold, 50);
     lamm::param<int>(nh, "threshold_frame_neighbour", threshold_frame_neighbour, 30);
     try {
-        if (data_num < 1) throw std::runtime_error("data_num must be positive");
-        lamm::directory(root_dir);
         lamm::require_file(setting_path);
-        for (int i = 0; i < data_num; ++i) {
-            lamm::require_file(root_dir + std::to_string(i) + ".txt");
-            lamm::require_file(root_dir + "truth/" + std::to_string(i) + ".txt");
+        if (session_paths.empty()) {
+            if (data_num < 1) throw std::runtime_error("data_num must be positive");
+            lamm::directory(root_dir);
+            for (int i = 0; i < data_num; ++i) {
+                lamm::require_file(root_dir + std::to_string(i) + ".txt");
+                lamm::require_file(root_dir + "truth/" + std::to_string(i) + ".txt");
+            }
+        } else {
+            if (session_paths.size() < 2 || output_dir.empty())
+                throw std::runtime_error("Specify two or more session_paths and output_dir");
+            const auto destination = std::filesystem::weakly_canonical(output_dir);
+            if (std::filesystem::exists(destination))
+                throw std::runtime_error("Choose a new LAMM output directory");
+            for (const auto &path : session_paths) {
+                const auto source = std::filesystem::weakly_canonical(path);
+                auto relative = destination.lexically_relative(source);
+                if (!relative.empty() && *relative.begin() != "..")
+                    throw std::runtime_error("Choose an output outside the input sessions");
+                inputs.push_back(lamm::readSession(source));
+            }
+            root_dir = destination.string() + "/";
+            data_num = static_cast<int>(inputs.size());
+            is_body = true; // Standard scans live in the sensor frame.
         }
         std::filesystem::create_directories(root_dir + "pose_correct");
     } catch (const std::exception &error) {
@@ -221,20 +243,21 @@ int main(int argc, char **argv) {
         id_inc_list.push_back(key_frame_id);
         pose_id_inc_list.push_back(cloudInd);
         key_frame_last = key_frame_id;
-        std::string pose_file = root_dir + std::to_string(data_id) + ".txt";
-        std::string time_file = root_dir + "truth/" + std::to_string(data_id) + ".txt";
-        /***----------------- open bag -------------***/
-        std::string bag_file = root_dir + std::to_string(data_id) + ".bag";
-        std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>> pose_list;
-        std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>> no_use_pose_list;
         std::vector<double> time_list;
-        std::filesystem::directory_iterator end_itr;
-        load_evo_pose_with_time(pose_file, pose_list, time_list);
-        pose_list_array.push_back(pose_list);
-        load_evo_pose_with_time(time_file, no_use_pose_list, time_list);
+        if (inputs.empty()) {
+            const auto suffix = std::to_string(data_id) + ".txt";
+            std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>> poses, unused;
+            load_evo_pose_with_time(root_dir + suffix, poses, time_list);
+            pose_list_array.push_back(std::move(poses));
+            load_evo_pose_with_time(root_dir + "truth/" + suffix, unused, time_list);
+        } else {
+            pose_list_array.push_back(std::move(inputs[data_id].poses));
+            time_list = std::move(inputs[data_id].times_ns);
+        }
         time_list_array.push_back(time_list);
-        std::string print_msg = "Sucessfully load pose file:" + pose_file +
-                                ". pose size:" + std::to_string(time_list.size());
+        const auto &pose_list = pose_list_array.back();
+        const std::string print_msg = "Loaded session " + std::to_string(data_id) +
+                                      ": " + std::to_string(time_list.size()) + " scans";
         RCLCPP_INFO_STREAM(nh->get_logger(), print_msg.c_str());
         debug_file << "[Data id]: " << data_id << ", key frame id:" << key_frame_id
                    << std::endl;
@@ -251,13 +274,19 @@ int main(int argc, char **argv) {
         auto t_detect_begin = std::chrono::high_resolution_clock::now();
 
         for (int my_index = 1; my_index <= pose_list_array[data_id].size() && rclcpp::ok(); my_index++) {
-            std::string pcd_file = root_dir + std::to_string(data_id) + "/" + std::to_string(my_index) + ".pcd";
+            const std::string pcd_file = inputs.empty()
+                ? root_dir + std::to_string(data_id) + "/" + std::to_string(my_index) + ".pcd"
+                : inputs[data_id].scans[my_index - 1].string();
             Eigen::Vector3d current_translation;
             Eigen::Matrix3d current_rotation;
 
             pcl::PointCloud<pcl::PointXYZI>::Ptr cloud_ptr(new pcl::PointCloud<pcl::PointXYZI>);
             if (pcl::io::loadPCDFile<pcl::PointXYZI>(pcd_file, *cloud_ptr) == -1) {
                 PCL_ERROR("Failed to read PCD file: %s\n", pcd_file.c_str());
+                if (!inputs.empty()) {
+                    rclcpp::shutdown();
+                    return 1;
+                }
                 continue;
             }
 

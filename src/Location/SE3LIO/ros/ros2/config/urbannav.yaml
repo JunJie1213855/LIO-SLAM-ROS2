@@ -49,7 +49,7 @@
       sliding_thresh: 8.0
       half_map_size: 50
     adaptive_voxelization:
-      enable: true
+      enable: false
       window_size: 5
       scale_threshold: 30.0
       setpoint_exponent: 2

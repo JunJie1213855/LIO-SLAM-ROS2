@@ -1,6 +1,8 @@
-method: ltslam  # ltslam or solid
+method: ltslam  # solid, ltslam, lamm, or uni_mapper
 sessions:
   - /path/to/sessions/firstpart  # reference
   - /path/to/sessions/secondpart
 output_dir: /path/to/aligned
 # algorithm_config: /path/to/algorithm.yaml
+
+# Inline algorithm_parameters examples are under config/urbannav/.

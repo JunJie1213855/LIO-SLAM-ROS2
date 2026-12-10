@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation, Slerp
 import yaml
 
 from .pcd_io import pcd_points
+from .layout import export_session, read_metadata
 from .solid2ba import export_frames
 
 
@@ -90,16 +91,25 @@ def run_removert(parameters, pair, poses, output, config_file, export_stable):
 
 def update(args):
     source = args.alignment.resolve()
-    data = read_yaml(source)
-    if (data['version'], data['pose_convention']) != (1, 'map_from_sensor'):
-        raise ValueError('Expected a version 1 alignment manifest with map_from_sensor poses')
-    names = list(data['sessions'])
+    standard = source.is_dir()
+    if standard:
+        data = read_metadata(source)
+        if data.get('stage') != 'merge' or data.get('pose_convention') != 'parent_from_sensor':
+            raise ValueError('Removert needs a merged Session with common-frame sensor poses')
+        merged_poses = load_poses(source / 'optimized_poses.txt', data['keyframes'])
+        entries = data['source_sessions']
+    else:
+        data = read_yaml(source)
+        if (data['version'], data['pose_convention']) != (1, 'map_from_sensor'):
+            raise ValueError('Expected a version 1 alignment manifest with map_from_sensor poses')
+        entries = data['sessions']
+    names = list(entries)
     central = data['reference_session']
     queries = [name for name in names if name != central]
     query = args.query or (queries[0] if len(queries) == 1 else None)
     if query not in queries:
         raise ValueError('Removert needs one query session; select it with --query')
-    pair = [{**data['sessions'][name], 'name': name, 'role': role}
+    pair = [{**entries[name], 'name': name, 'role': role}
             for name, role in zip((central, query), ('central', 'query'))]
     for entry in pair:
         if not entry['aligned']:
@@ -117,12 +127,19 @@ def update(args):
         parameters.setdefault('start_idx', 0)
         parameters.setdefault('end_idx', pair[0]['keyframes'] - 1)
     output = args.output.resolve()
-    with new_result(output, [source.parent, *(Path(row['session_dir']) for row in pair)]) as stage:
+    with new_result(output, [source if standard else source.parent,
+                             *(Path(row['session_dir']) for row in pair)]) as stage:
         (stage / 'poses').mkdir()
         trajectories = []
         for entry in pair:
-            original = source.parent / entry['poses']
-            poses = load_poses(original, entry['keyframes'])
+            if standard:
+                start = entry['first_keyframe']
+                count = entry['keyframes']
+                poses = merged_poses[start:start + count]
+                if start < 0 or len(poses) != count:
+                    raise ValueError(f"{entry['name']}: invalid merged frame range")
+            else:
+                poses = load_poses(source.parent / entry['poses'], entry['keyframes'])
             entry['poses'] = f'poses/{entry["name"]}.txt'
             destination = stage / entry['poses']
             write_poses(destination, poses)
@@ -132,6 +149,38 @@ def update(args):
             entry['stable_frames'] = f'stable_frames/{entry["role"]}'
             entry['stable_count'] = sum(1 for _ in (stage / entry['stable_frames']).glob('*.pcd'))
             print(f'{entry["name"]}: {entry["stable_count"]} stable frames', flush=True)
+        assets = {}
+        for entry, track in zip(pair, trajectories):
+            assets[entry['name']] = dict(
+                entry, trajectory=np.loadtxt(track, ndmin=2))
+        changes = stage / 'changes'
+        changes.mkdir()
+        layers = []
+        for name, files, color in [
+            ('Strong PD', ['strong_pd_map.pcd'], [1., .62, .2, 1.]),
+            ('Weak PD', ['weak_pd_map.pcd'], [.9, .8, .3, 1.]),
+            ('Strong ND', ['strong_nd_map.pcd'], [1., .22, .19, 1.]),
+            ('Weak ND', ['weak_nd_map.pcd'], [.8, .4, .2, 1.]),
+            ('HD', ['central_sess_high_dyn.pcd', 'query_sess_high_dyn.pcd'], [.8, .34, 1., 1.]),
+            ('LD', ['pd_map.pcd', 'nd_map.pcd'], [.25, .65, 1., 1.]),
+        ]:
+            available = []
+            for filename in files:
+                if (stage / filename).is_file():
+                    (stage / filename).rename(changes / filename)
+                    available.append(f'changes/{filename}')
+            if available:
+                layers.append(dict(name=name, files=available, color=color))
+        for artifact in [*stage.glob('*.pcd'), *stage.glob('scans_*')]:
+            if artifact.name != 'updated_map.pcd':
+                artifact.rename(changes / artifact.name)
+        export_session(stage, assets, data.get('method', 'unknown'), central, phase='removert',
+                       copy_assets=getattr(args, 'copy_assets', False),
+                       map_source=stage / 'updated_map.pcd', layers=layers, sampling=dict(
+                           keyframe_gap=parameters['keyframe_gap'] if parameters.get('use_keyframe_gap') else 1,
+                           start_idx=parameters['start_idx'], end_idx=parameters['end_idx']))
+        # Legacy BA and RViz readers still use the Removert native filenames.
+        (stage / 'updated_map.pcd').symlink_to('optimized_map.pcd')
         write_yaml(stage / 'update.yaml', dict(version=1, alignment=str(source), sessions=pair,
                                                removert_parameters=parameters))
 

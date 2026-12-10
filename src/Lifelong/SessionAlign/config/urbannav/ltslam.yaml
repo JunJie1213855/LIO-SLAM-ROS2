@@ -1,0 +1,16 @@
+# UrbanNav 合并任务。此 YAML 放在实验目录的 merge/ 下。
+method: ltslam
+sessions:
+  - ../sessions/session-1    # 参考会话
+  - ../sessions/session-2    # 查询会话
+output_dir: ltslam          # 相对于本 YAML。重跑前给新结果选一个目录名
+map_voxel_size: 0.2         # 最终合并 PCD 的体素边长，米
+copy_assets: false          # false 链接扫描和描述子，true 复制
+algorithm_parameters:
+  loopFitnessScoreThreshold: 0.7        # ICP 平均平方距离上限，平方米
+  scSubmapKeyframes: 5                 # 参考关键帧前后各取多少邻帧做 SC 回环验证
+  scIcpMaxCorrespondenceDistance: 2.0  # 使用 SC 偏航初值后，ICP 最大对应距离，米
+  kNumSCLoopsUpperBound: 1000           # 最多选取多少条 SC 候选做验证
+  kNumRSLoopsUpperBound: 0              # 基于空间邻近的补充候选上限，0 关闭
+  numberOfCores: 16                    # 跨会话回环验证的 OpenMP 线程数
+  is_display_debug_msgs: false        # 是否输出额外调试信息

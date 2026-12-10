@@ -175,7 +175,8 @@ void Session::loadSessionKeyframePointclouds()
 
 void Session::loadSessionScanContextDescriptors()
 {
-    std::string scd_dir = session_dir_path_ + "/SCDs/";
+    std::string scd_dir = session_dir_path_ + "/SCs/";
+    if (!fs::is_directory(scd_dir)) scd_dir = session_dir_path_ + "/SCDs/";
     
     // parse names (sorted)
     std::map<int, std::string> scd_names; // for auto-sort (because scManager should register SCDs in the right node order.)
@@ -216,7 +217,8 @@ void Session::loadSessionScanContextDescriptors()
 
 void Session::loadSessionGraph() 
 {
-    std::string posefile_path = session_dir_path_ + "/singlesession_posegraph.g2o";
+    std::string posefile_path = session_dir_path_ + "/posegraph.g2o";
+    if (!fs::is_regular_file(posefile_path)) posefile_path = session_dir_path_ + "/singlesession_posegraph.g2o";
 
     std::ifstream posefile_handle (posefile_path);
     if (!posefile_handle) throw std::runtime_error("Cannot open pose graph: " + posefile_path);

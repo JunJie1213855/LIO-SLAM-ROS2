@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <stdexcept>
 
@@ -67,8 +68,10 @@ std::string index_name(int i) {
 
 Session::Session(const std::string& dir, const std::string& name, double scan_voxel)
     : dir_(dir), name_(name), voxel_(scan_voxel) {
-  std::ifstream g2o(dir_ + "/singlesession_posegraph.g2o");
-  if (!g2o) throw std::runtime_error("no singlesession_posegraph.g2o in " + dir_);
+  const auto standard_graph = dir_ + "/posegraph.g2o";
+  std::ifstream g2o(std::filesystem::is_regular_file(standard_graph)
+                    ? standard_graph : dir_ + "/singlesession_posegraph.g2o");
+  if (!g2o) throw std::runtime_error("no posegraph.g2o in " + dir_);
   std::map<int, Eigen::Isometry3d> nodes;
   std::string line;
   while (std::getline(g2o, line)) {

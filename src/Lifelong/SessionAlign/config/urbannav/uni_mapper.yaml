@@ -1,0 +1,31 @@
+# UrbanNav 合并任务。此 YAML 放在实验目录的 merge/ 下。
+method: uni_mapper
+sessions:
+  - ../sessions/session-1    # 参考会话
+  - ../sessions/session-2    # 查询会话
+output_dir: uni_mapper          # 相对于本 YAML。重跑前给新结果选一个目录名
+map_voxel_size: 0.2         # 最终合并 PCD 的体素边长，米
+copy_assets: false          # false 链接扫描和描述子，true 复制
+algorithm_parameters:
+  descriptor: scan_context           # 选择 scan_context 或 solid
+  data_loader:
+    voxel_size: 0.4                 # 输入局部扫描的采样体素边长，米
+    min_range: 0.5                  # LiDAR 坐标系最小有效距离，米
+    max_range: 60.0                 # LiDAR 坐标系最大有效距离，米
+  database:
+    distance_threshold: 0.15        # SC 的描述子距离上限，使用 SOLiD 时重新设定
+    num_candidates: 3               # 每个查询的候选数
+    rebuild_threshold: 50           # 累积多少新描述子后重建 KD 树
+  alignment:
+    headless_policy: kiss_then_descriptor # 先尝试 KISS-Matcher，再走描述子对齐
+    kiss_voxel_size: 0.5            # KISS-Matcher 的体素尺度，米
+    pose_nn_distance_threshold: 10.0 # 初步对齐后，搜索跨会话候选的位姿距离上限，米
+    inter_loop_keyframe_spacing_m: 1.5 # 跨会话回环关键帧的空间间距，米
+    pcm_translation_threshold: 10.0  # PCM 平移一致性阈值，米
+    pcm_rotation_threshold_deg: 20.0  # PCM 旋转一致性阈值，度
+    pcm_threads: 1                   # PCM 求解并行线程数
+  backend_optimizer:
+    min_loop_frame_gap: 30           # 会话内回环端点的最小帧号间隔
+    icp_search_num: 3                # 优化后端 ICP 的邻域搜索设置
+    relinearizeThreshold: 0.1        # iSAM2 重线性化阈值
+    relinearizeSkip: 1               # iSAM2 重线性化检查间隔

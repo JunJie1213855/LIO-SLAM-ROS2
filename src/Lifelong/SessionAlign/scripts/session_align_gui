@@ -87,7 +87,7 @@ class AlignmentWindow:
         method_row = ttk.Frame(inputs)
         method_row.grid(row=0, column=1, columnspan=2, sticky="w")
         self.methods = ttk.Combobox(method_row, textvariable=self.method,
-                                    values=("ltslam", "solid"), state="readonly", width=16)
+                                    values=("ltslam", "solid", "lamm", "uni_mapper"), state="readonly", width=16)
         self.methods.pack(side="left")
         self.methods.bind("<<ComboboxSelected>>", lambda event: self.refresh_sessions())
         self.hint = ttk.Label(method_row)
@@ -181,8 +181,11 @@ class AlignmentWindow:
             self.refresh_sessions()
 
     def choose_algorithm(self):
-        path = filedialog.askopenfilename(parent=self.root, title="选择算法参数 YAML",
-                                          filetypes=[("YAML", ("*.yaml", "*.yml")), ("所有文件", "*")])
+        if self.method.get() == "uni_mapper":
+            path = filedialog.askdirectory(parent=self.root, title="选择包含 config.json 的 OpenLMM 配置目录")
+        else:
+            path = filedialog.askopenfilename(parent=self.root, title="选择算法参数 YAML",
+                                              filetypes=[("YAML", ("*.yaml", "*.yml")), ("所有文件", "*")])
         if path:
             self.algorithm_config.set(path)
 
@@ -204,8 +207,8 @@ class AlignmentWindow:
     def load_config(self, path):
         data = load_yaml(path)
         method, sessions = data["method"], data["sessions"]
-        if method not in ("solid", "ltslam") or not isinstance(sessions, list):
-            raise ValueError("配置需要 solid / ltslam 算法和 sessions 列表")
+        if method not in ("solid", "ltslam", "lamm", "uni_mapper") or not isinstance(sessions, list):
+            raise ValueError("配置需要已支持的合并算法和 sessions 列表")
         paths = [resolve_path(session, path.parent) for session in sessions]
         output = resolve_path(data["output_dir"], path.parent)
         algorithm = data.get("algorithm_config")
@@ -218,7 +221,7 @@ class AlignmentWindow:
         self.status.set(f"已加载 {path.name}")
 
     def open_result(self):
-        path = filedialog.askopenfilename(parent=self.root, title="选择 alignment.yaml",
+        path = filedialog.askopenfilename(parent=self.root, title="选择 session.yaml 或 alignment.yaml",
                                           filetypes=[("YAML", ("*.yaml", "*.yml"))])
         if path:
             try:
@@ -228,7 +231,7 @@ class AlignmentWindow:
 
     def load_result(self, path):
         data = load_yaml(path)
-        sessions = data.get("sessions")
+        sessions = data.get("source_sessions", data.get("sessions"))
         if data.get("version") != 1 or not isinstance(sessions, dict) or not sessions:
             raise ValueError(f"无效的对齐清单：{path}")
         lines = [f"\n对齐结果 · {path}\n"]
@@ -237,7 +240,7 @@ class AlignmentWindow:
             aligned = entry["aligned"]
             aligned_count += bool(aligned)
             state = "已对齐" if aligned else "未对齐"
-            lines.append(f"{name}：{state} · {entry['keyframes']} 帧 · {entry['constraints']} 条约束\n")
+            lines.append(f"{name}：{state} · {entry['keyframes']} 帧 · {entry.get('constraints') if entry.get('constraints') is not None else '未报告'} 条约束\n")
         self.manifest = path if aligned_count else None
         self.append_log("".join(lines))
         self.status.set(f"{data['method']} · {aligned_count}/{len(sessions)} 个会话已对齐")
@@ -275,7 +278,7 @@ class AlignmentWindow:
                 raise
             self.config_directory = directory
             self.manifest = None
-            self.pending_result = output / "alignment.yaml"
+            self.pending_result = output / "session.yaml"
             self.status.set("正在对齐，进度见运行日志。")
         except (OSError, ValueError) as error:
             self.show_error(error)
@@ -289,7 +292,8 @@ class AlignmentWindow:
         try:
             self.start_process("preview", [
                 "ros2", "launch", "session_align", "view.launch.py",
-                f"alignment:={self.manifest}",
+                (f"session:={self.manifest.parent}" if self.manifest.name == "session.yaml"
+                 else f"alignment:={self.manifest}"),
             ])
             self.status.set("正在加载点云，预览将在 Iridescence 中打开。")
         except OSError as error:

@@ -151,7 +151,7 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
   --clock --rate 0.5 --topics /unilidar/cloud /unilidar/imu
 ```
 
-每段播放结束后等待后端处理完成，在终端 2 正常按 Ctrl+C。确认出现 `Saved complete session` 后，再停止终端 1 的前端。下一段重新启动所选前端和 RPGO。每个完整 Session 下有 `Scans/`、`SCDs/`、`SOLiDs/`、`times.txt` 和 `singlesession_posegraph.g2o`。
+每段播放结束后等待后端处理完成，在终端 2 正常按 Ctrl+C。确认出现 `Saved complete session` 后，再停止终端 1 的前端。下一段重新启动所选前端和 RPGO。每个完整 Session 下有 `Scans/`、`SCs/`、`SOLiDs/`、`times.txt`、`posegraph.g2o` 和 `optimized_map.pcd`。
 
 若对齐时报缺少 `singlesession_posegraph.g2o`，先核对输入路径和录制终端的保存日志。录制未完成时，重新录制缺失的那一段。
 
@@ -161,7 +161,7 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
 算法参数按 `method` 查阅 [LT-SLAM](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters)
 或 [SOLiD](../src/Descriptor/SOLID/README.md#parameters)。
 
-三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。对齐完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。地图更新与 BA 默认打开 RViz，追加 `rviz:=false` 可关闭。每次计算使用新的输出目录。
+三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。对齐完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。地图更新完成后同样打开 Iridescence，BA 使用 RViz，追加 `rviz:=false` 可关闭。每次计算使用新的输出目录。
 
 如果刚录完，留在终端 2，直接沿用上一步的 `RUN` 和 `SESSIONS`，跳过下面这个代码块。只有复用以前的录制时才重新设置路径。把 `SESSIONS` 指向实际包含 `session-1/Scans` 和 `session-2/Scans` 的目录。
 
@@ -186,9 +186,9 @@ EOF_ALIGN
 ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 ```
 
-将 `method` 改为 `solid` 即使用 SOLiD 多会话算法。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受同一父目录的一对会话，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
+`method` 可选 `solid`、`ltslam`、`lamm` 或 `uni_mapper`。LAMM 直接读取 Session，Uni-Mapper 自动启动合并。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受同一父目录的一对会话，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
 
-输出为 `aligned/alignment.yaml` 和 `aligned/poses/<会话名>.txt`。清单记录原扫描路径、约束数和对齐状态，位姿为共同坐标系下的 KITTI 12 列格式。Iridescence 分色显示参考与查询会话的点云及轨迹，可检查墙面、柱子和地面在重叠区是否重合。
+输出 `aligned/` 是标准 Session，含 `optimized_map.pcd`、`optimized_poses.txt` 和 `session.yaml`。Iridescence 打开结果地图，按源会话分色显示轨迹。
 
 ### 用 Removert 更新地图，再运行 BA
 
@@ -197,7 +197,7 @@ ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 BA 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)，
 求解器入口分别见 [HBA](../src/BA/HBA/README.md#parameters) 和 [BALM2](../src/BA/BALM/README.md#parameters)。
 
-以下命令接上一步。若对齐时改了 `output_dir`，也同步替换命令中的 `alignment.yaml` 路径。Unitree L1 示例按参考会话帧数和雷达视场生成本次 Removert 参数：
+以下命令接上一步。若对齐时改了 `output_dir`，也同步替换命令中的合并 Session 路径。Unitree L1 示例按参考会话帧数和雷达视场生成本次 Removert 参数：
 
 ```bash
 /usr/bin/python3 - "$RUN" <<'PY'
@@ -206,8 +206,8 @@ import sys
 import yaml
 
 run = Path(sys.argv[1])
-alignment = yaml.safe_load((run / "aligned/alignment.yaml").read_text())
-reference = alignment["sessions"][alignment["reference_session"]]
+alignment = yaml.safe_load((run / "aligned/session.yaml").read_text())
+reference = alignment["source_sessions"][alignment["reference_session"]]
 template = Path("src/Lifelong/LT-Mapper/ltremovert/config/params_ltmapper.yaml")
 config = yaml.safe_load(template.read_text())
 config["/**"]["ros__parameters"].update(
@@ -218,7 +218,7 @@ config["/**"]["ros__parameters"].update(
 PY
 
 cat > "$RUN/update.yaml" <<'YAML'
-alignment: aligned/alignment.yaml
+session: aligned
 params_file: removert.yaml
 output_dir: updated
 YAML
@@ -226,7 +226,7 @@ YAML
 ros2 launch session_align update.launch.py config:="$RUN/update.yaml"
 ```
 
-`update.yaml` 是本次任务的输入配置，`updated/update.yaml` 是成功后供 BA 使用的结果清单。多个查询会话时，在输入配置中加 `query: 会话名`。RViz 中可以单独开关更新地图、HD、LD 和四种 Strong/Weak PD/ND 图层。LD 总览默认关闭，以便观察细分类。
+`update.yaml` 是本次任务的输入配置，`updated/update.yaml` 是成功后供 BA 使用的结果清单。多个查询会话时，在输入配置中加 `query: 会话名`。Iridescence 中可以单独开关更新地图、HD、LD 和 Strong/Weak PD/ND 图层。
 
 示例用 `keyframe_gap: 3` 降低投影内存。遇到 `SIGKILL: 9` 时，可用 `journalctl -k -n 100 --no-pager` 查看是否发生 OOM。增大采样间隔会降低扫描密度。
 

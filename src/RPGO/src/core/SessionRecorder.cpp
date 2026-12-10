@@ -1,4 +1,5 @@
 #include "SessionRecorder.hpp"
+#include "rpgo/core/MapWriter.hpp"
 #include "Scancontext.h"
 
 #include <fstream>
@@ -75,8 +76,10 @@ namespace rpgo
     if (!fs::create_directory(directory_))
       throw std::runtime_error("Session output directory already exists: " + directory_.string());
     output(directory_ / "session.incomplete").close();
-    for (const auto *name : {"Scans", "SCDs", "SOLiDs"})
+    for (const auto *name : {"Scans", "SCs", "SOLiDs"})
       fs::create_directory(directory_ / name);
+    fs::create_directory_symlink("SCs", directory_ / "SCDs");
+    fs::create_symlink("posegraph.g2o", directory_ / "singlesession_posegraph.g2o");
   }
 
   void SessionRecorder::add(std::size_t index, const Cloud &body_cloud)
@@ -90,7 +93,7 @@ namespace rpgo
     if (pcl::io::savePCDFileBinary((directory_ / "Scans" / (stem + ".pcd")).string(), cloud) != 0)
       throw std::runtime_error("Cannot save session scan " + stem);
     auto sc = scanContext(settings_);
-    auto scd = output(directory_ / "SCDs" / (stem + ".scd"));
+    auto scd = output(directory_ / "SCs" / (stem + ".scd"));
     scd << sc.makeScancontext(cloud).format(Eigen::IOFormat(9, Eigen::DontAlignCols)) << '\n';
     scd.close();
     const auto descriptor = describeSolid(extractor_, cloud);
@@ -99,13 +102,13 @@ namespace rpgo
     sd.close();
   }
 
-  void SessionRecorder::finish(const Snapshot &state, const LoopMeasurements &measurements) const
+  void SessionRecorder::finish(const Snapshot &state, const LoopMeasurements &measurements, double map_voxel_size) const
   {
     if (state.frames.empty())
       throw std::runtime_error("No accepted keyframes for session " + directory_.string());
     if (!fs::exists(directory_ / "session.incomplete"))
       return;
-    auto graph = output(directory_ / "singlesession_posegraph.g2o.tmp");
+    auto graph = output(directory_ / "posegraph.g2o.tmp");
     auto odom = output(directory_ / "odom_poses.txt");
     auto optimized = output(directory_ / "optimized_poses.txt");
     auto times = output(directory_ / "times.txt");
@@ -162,11 +165,15 @@ namespace rpgo
              << "\n  min_range: " << settings_.solid_min_range
              << "\n  max_range: " << settings_.solid_max_range
              << "\n  voxel_size: " << settings_.solid_voxel_size
-             << "\ngraph_solver: " << settings_.graph_solver
+             << "\nmap: optimized_map.pcd\ngraph_solver: " << settings_.graph_solver
              << "\n";
     manifest.close();
-    fs::rename(directory_ / "singlesession_posegraph.g2o.tmp",
-               directory_ / "singlesession_posegraph.g2o");
+    std::vector<OptimizedMapFrame> map_frames;
+    map_frames.reserve(state.frames.size());
+    for (const auto &frame : state.frames)
+      map_frames.push_back({frame.map_pose, frame.cloud});
+    writeOptimizedMap(map_frames, (directory_ / "optimized_map.pcd").string(), map_voxel_size);
+    fs::rename(directory_ / "posegraph.g2o.tmp", directory_ / "posegraph.g2o");
     fs::remove(directory_ / "session.incomplete");
   }
 }

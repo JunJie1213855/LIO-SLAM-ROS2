@@ -1,0 +1,30 @@
+# UrbanNav 合并任务。此 YAML 放在实验目录的 merge/ 下。
+method: solid
+sessions:
+  - ../sessions/session-1    # 参考会话
+  - ../sessions/session-2    # 查询会话
+output_dir: solid          # 相对于本 YAML。重跑前给新结果选一个目录名
+map_voxel_size: 0.2         # 最终合并 PCD 的体素边长，米
+copy_assets: false          # false 链接扫描和描述子，true 复制
+algorithm_parameters:
+  retrieval:
+    min_score: 0.99            # R-SOLiD 最低余弦相似度，增大更严格
+    knn: 30                    # 每个查询帧检索的近邻数
+    candidate_stride: 1       # 每隔多少个查询关键帧做一次检索
+    max_verifications: 100   # 按分数排序后，最多送多少条候选做 GICP
+  verification:
+    submap_keyframes: 5        # 匹配帧前后各取多少个邻帧构建子图
+    scan_voxel: 0.4           # 读入关键帧的采样体素边长，米
+    icp_voxel: 1.0            # GICP 子图采样体素边长，米
+    icp_max_dist: 2.0         # GICP 最大对应距离，米
+    icp_max_fitness: 0.3      # GICP 最大平均平方距离，平方米
+  consensus:
+    trans: 3.0                # 跨会话变换的一致性平移阈值，米
+    rot_deg: 5.0              # 跨会话变换的一致性旋转阈值，度
+    min_inliers: 3            # 认定会话对齐所需的最少一致回环数
+  graph:
+    odom_sigma_trans: 0.1     # 会话内位移约束标准差，米
+    odom_sigma_rot_deg: 1.0   # 会话内旋转约束标准差，度
+    loop_sigma_trans: 0.5    # 跨会话回环位移标准差，米
+    loop_sigma_rot_deg: 3.0   # 跨会话回环旋转标准差，度
+    iterations: 100          # 图优化最大迭代次数

@@ -1,5 +1,12 @@
 # LAMM — ROS 2 Humble
 
+使用 RPGO 标准 Session 时，直接调用 `session_align align.launch.py`，在任务 YAML 中设置
+`method: lamm`、`sessions` 和 `output_dir`。LAMM 节点直接读取原始 `Scans/`、
+`optimized_poses.txt`、`times.txt` 和 `session.yaml`。合并结果使用标准 Session 格式，
+查看使用 `session_align view.launch.py session:=...`。 [统一入口](../SessionAlign/README.md)
+
+
+
 Large-scale Multi-session Point-cloud Map Merging. This version ports the upstream **PCD-based map merging, result visualization, and moving-object removal pipeline** to ROS 2 Humble / Ubuntu 22.04.
 
 The algorithms retain Eigen, PCL, OpenCV, Ceres, GTSAM and TBB. ROS communication uses native `rclcpp`, ROS 2 messages, node-local parameters, `ament_cmake`, `rosidl`, Python launch files and RViz 2. No ROS 1 installation or bridge is needed for these executables.
