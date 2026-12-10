@@ -59,7 +59,7 @@ def generate_launch_description():
                               description='Coarse alignment method; empty uses relocation YAML'),
         DeclareLaunchArgument('map_path',default_value='',description='Absolute reference PCD path; empty uses YAML'),
         DeclareLaunchArgument('reference_session',default_value='',
-                              description='RPGO Session in the reference map frame for SOLiD retrieval; empty uses YAML'),
+                              description='RPGO Session matched to the PCD; empty uses YAML or the sibling session/'),
         DeclareLaunchArgument('use_sim_time',default_value='false',choices=['true','false']),
         DeclareLaunchArgument('rviz',default_value='true',choices=['true','false']),
         DeclareLaunchArgument('rviz_config',default_value=PathJoinSubstitution([share,'rviz','relocation.rviz'])),

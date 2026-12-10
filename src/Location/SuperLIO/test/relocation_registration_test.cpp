@@ -60,28 +60,12 @@ int main() {
     kiss_settings.kiss_matcher_voxel = .3;
     const rpgo::KissMatcherCoarseRegistration matcher;
     if (rpgo::kissMatcherAvailable()) {
-      for (const bool use_hint : {false, true}) {
-        RelocationSnapshot task;
-        task.local_map = source;
-        task.current_cloud = source;
-        task.reference = target;
-        if (use_hint)
-          task.world_from_local_hint = truth.matrix();
-        const auto result = registerRelocation(task, kiss_settings, 0, 10);
-        std::cout << "KISS relocation hint=" << use_hint << " reason="
-                  << result.registration.reason << std::endl;
-        require(result.registration.accepted, "KISS relocation rejected known transform");
-        require((result.registration.transform - truth.matrix()).norm() < .12,
-                "KISS relocation returned incorrect W<-S transform");
-        require(result.registration.coarse_ms > 0 && result.registration.pairs > 0,
-                "KISS coarse metrics were lost during fine registration");
-      }
       RelocationSnapshot indexed;
       indexed.local_map = source;
       indexed.current_cloud = source;
       indexed.reference = target;
       indexed.coarse_reference = target;
-      indexed.world_from_local_hint = truth.matrix();
+      indexed.world_from_local_guess = truth.matrix();
       const auto relocated = registerRelocation(indexed, kiss_settings, 15, 10);
       require(relocated.registration.accepted && (relocated.registration.transform - truth.matrix()).norm() < .12,
               "Retrieved keyframe did not initialize PCD crop refinement");
@@ -90,6 +74,10 @@ int main() {
       require(!rejected.registration.accepted && rejected.registration.reason == "few_points" &&
                   rejected.registration.fine_ms == 0,
               "Sparse retrieved keyframe bypassed coarse validation");
+      indexed.coarse_reference.reset();
+      require(registerRelocation(indexed, kiss_settings, 15, 10).registration.reason ==
+                  "invalid_relocation_candidate",
+              "Missing candidate should fail without searching the reference map");
       require(!matcher.align(one(0), one(0), kiss_settings).accepted,
               "KISS accepted sparse input");
     } else {

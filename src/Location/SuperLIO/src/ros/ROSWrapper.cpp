@@ -191,18 +191,6 @@ namespace LI2Sup
     node.declare_parameter<bool>("lio.relocation.update_map", false);
     node.get_parameter("lio.relocation.update_map", g_update_map);
 
-    std::vector<double> init_pose;
-    node.declare_parameter<std::vector<double>>(
-        "lio.relocation.init_pose", std::vector<double>(6, 0.0));
-    node.get_parameter("lio.relocation.init_pose", init_pose);
-
-    g_init_px = init_pose[0];
-    g_init_py = init_pose[1];
-    g_init_pz = init_pose[2];
-    g_init_roll = init_pose[3];
-    g_init_pitch = init_pose[4];
-    g_init_yaw = init_pose[5];
-
     LOG(INFO) << GREEN << " ---> [Params]: Load from ROS2 parameter server."
               << RESET;
   }
@@ -975,62 +963,6 @@ namespace LI2Sup
     path_.header.stamp = outputStamp(sensor_time);
     pub_path_->publish(path_);
     last_path_point_ = BASIC::V3(0, 0, -100);
-  }
-
-  double ROSWrapper::sensorTime(const builtin_interfaces::msg::Time &stamp) const
-  {
-    return stampToSec(stamp);
-  }
-
-  void ROSWrapper::setRelocationInitialPoseCallback(
-      std::function<void(const geometry_msgs::msg::PoseWithCovarianceStamped &)> callback)
-  {
-    rclcpp::SubscriptionOptions options;
-    options.callback_group = cb_sensor_;
-    relocation_initial_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-        "/initialpose", rclcpp::QoS(1),
-        [callback = std::move(callback)](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)
-        { callback(*msg); }, options);
-  }
-
-  void ROSWrapper::set_initial_data(BASIC::SE3 &init_pose, bool &flg_get_init_guess, bool flg_finish_init)
-  {
-    static auto init_pose_sub =
-        this->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-            "/initialpose", 1,
-            [this, &init_pose, &flg_get_init_guess](
-                const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)
-            {
-              V3 init_translation;
-              init_translation << msg->pose.pose.position.x,
-                  msg->pose.pose.position.y,
-                  0.2;
-
-              double x = msg->pose.pose.orientation.x;
-              double y = msg->pose.pose.orientation.y;
-              double z = msg->pose.pose.orientation.z;
-              double w = msg->pose.pose.orientation.w;
-
-              Quat init_rotation(w, x, y, z);
-
-              init_pose = BASIC::SE3(SO3(init_rotation.toRotationMatrix()), init_translation);
-
-              flg_get_init_guess = true;
-
-              LOG(INFO) << YELLOW
-                        << " ---> GET Initial guess: "
-                        << init_translation.transpose()
-                        << " yaw: "
-                        << init_rotation.toRotationMatrix()
-                               .eulerAngles(0, 1, 2)
-                               .transpose()
-                        << RESET;
-            });
-
-    if (flg_finish_init)
-    {
-      init_pose_sub.reset();
-    }
   }
 
 } // namespace END.

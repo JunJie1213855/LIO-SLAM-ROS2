@@ -61,7 +61,7 @@ namespace super_lio_slam
     return sample(finite, voxel_size, 0);
   }
 
-  // 粗配准(先验位姿) -> 精配准
+  // 候选关键帧粗配准 -> 参考 PCD 局部精配准
   RelocationResult registerRelocation(const RelocationSnapshot &task,
                                       const RegistrationSettings &settings,
                                       double crop_radius, double max_gravity_angle_deg)
@@ -79,6 +79,12 @@ namespace super_lio_slam
       output.registration.reason = "empty_relocation_snapshot";
       return output;
     }
+    if (!task.coarse_reference || task.coarse_reference->empty() || crop_radius <= 0 ||
+        !std::isfinite(crop_radius) || !rpgo::validRigidTransform(task.world_from_local_guess))
+    {
+      output.registration.reason = "invalid_relocation_candidate";
+      return output;
+    }
     // The source already lives in S. Do not re-anchor it at I_M or transform it
     // by the snapshot pose again; the solver must return W<-S.
 
@@ -90,85 +96,23 @@ namespace super_lio_slam
     pcl::transformPointCloud(*task.current_cloud, *current, task.local_from_current.matrix().cast<float>().eval());
     current = sample(current, settings.voxel, settings.max_source);
 
-    const rpgo::KissMatcherCoarseRegistration registrar;
-    if (task.coarse_reference && task.world_from_local_hint)
-    {
-      // Match the observed keyframe first. Build the larger PCD crop only if
-      // this candidate passes the coarse checks.
-      RegistrationCloud::Ptr keyframe(new RegistrationCloud);
-      pcl::transformPointCloud(*task.coarse_reference, *keyframe,
-                               task.world_from_local_hint->inverse().cast<float>().eval());
-      output.registration = registrar.align(source, keyframe, settings);
-      if (!output.registration.accepted)
-        return output;
-      output.registration.transform = (*task.world_from_local_hint * output.registration.transform).eval();
-    }
+    // Match the retrieved keyframe before preparing a crop of the reference map.
+    RegistrationCloud::Ptr keyframe(new RegistrationCloud);
+    pcl::transformPointCloud(*task.coarse_reference, *keyframe,
+                             task.world_from_local_guess.inverse().cast<float>().eval());
+    output.registration = rpgo::KissMatcherCoarseRegistration{}.align(source, keyframe, settings);
+    if (!output.registration.accepted)
+      return output;
+    output.registration.transform = (task.world_from_local_guess * output.registration.transform).eval();
 
-    // 设置先验的全局参考点云
-    RegistrationCloud::ConstPtr target_input = task.reference;
-    // 仅有先验时才按快照传感器的世界位置裁剪；无初始位姿时必须搜索完整参考地图。
-    if (task.world_from_local_hint && crop_radius > 0)
-    {
-      RegistrationCloud::Ptr cropped(new RegistrationCloud);
-      const Eigen::Vector3d centre = ((*task.world_from_local_hint) * task.local_from_current.matrix()).block<3, 1>(0, 3);
-      for (const auto &p : *task.reference)
-        if ((p.getVector3fMap().cast<double>() - centre).squaredNorm() <= crop_radius * crop_radius)
-          cropped->push_back(p);
-      target_input = cropped;
-    }
-    RegistrationCloud::Ptr target;
-    RegistrationCloud::Ptr hinted_target;
-
-    // 有先验位姿，就把参考帧 target 转换为 hinted_target
-    if (task.world_from_local_hint && !task.coarse_reference)
-    {
-      // Use one approximate frame for feature viewpoints and voxel grids. A remote
-      // world origin otherwise flips normals compared with the local sensor origin.
-      // 有先验时先把目标地图搬到近似 S 系计算特征，减轻不同原点导致的法向朝向/采样差异。
-      RegistrationCloud::Ptr local_target(new RegistrationCloud);
-      pcl::transformPointCloud(*target_input, *local_target,
-                               task.world_from_local_hint->inverse().cast<float>().eval());
-      hinted_target = sample(local_target, settings.voxel, settings.max_target);
-      target.reset(new RegistrationCloud);
-      pcl::transformPointCloud(*hinted_target, *target, task.world_from_local_hint->cast<float>().eval());
-    }
-    else
-    {
-      target = sample(target_input, settings.voxel, settings.max_target);
-    }
-    auto attempt = [&](const Eigen::Matrix4d *hint)
-    {
-      RegistrationResult result;
-
-      // 粗配准 -> 初始化位姿
-      if (hint) // 有先验
-      {
-        result = registrar.align(source, hinted_target, settings);
-        if (result.accepted)
-          // hinted_target 在近似 S 系：将其坐标系到 W 的先验左乘，恢复完整的 T_W_S。
-          result.transform = (*hint * result.transform).eval();
-      }
-      else // 无先验，直接粗匹配
-      {
-        // 按配置执行全局粗配准，返回 T_W_S。
-        result = registrar.align(source, target, settings);
-      }
-
-      // 粗配准接受，开始 gicp 精配准
-      if (result.accepted)
-        result = refineRegister(source, target, current, settings, result);
-      return result;
-    };
-
-    if (task.coarse_reference && task.world_from_local_hint)
-      output.registration = refineRegister(source, target, current, settings, output.registration);
-    else
-    {
-      output.registration = attempt(task.world_from_local_hint ? &*task.world_from_local_hint : nullptr);
-      // 先验坐标下配准失败后在 W 系重试，复用本次目标点云。
-      if (!output.registration.accepted && task.world_from_local_hint)
-        output.registration = attempt(nullptr);
-    }
+    const Eigen::Vector3d centre =
+        (task.world_from_local_guess * task.local_from_current.matrix()).block<3, 1>(0, 3);
+    RegistrationCloud::Ptr cropped(new RegistrationCloud);
+    for (const auto &point : *task.reference)
+      if ((point.getVector3fMap().cast<double>() - centre).squaredNorm() <= crop_radius * crop_radius)
+        cropped->push_back(point);
+    const auto target = sample(cropped, settings.voxel, settings.max_target);
+    output.registration = refineRegister(source, target, current, settings, output.registration);
     if (output.registration.accepted)
     {
       // 配准平移不影响重力；只检查旋转后的重力是否朝向 W 系 -Z，抑制倒置/大倾斜解。

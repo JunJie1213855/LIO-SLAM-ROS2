@@ -84,11 +84,7 @@ namespace LI2Sup
 
     void set_global_map(const BASIC::CloudPtr &global_map);
 
-    void set_initial_data(BASIC::SE3 &init_pose, bool &flg_get_init_guess, bool flg_finish_init = false);
     void commitRelocationFrame(double sensor_time);
-    void setRelocationInitialPoseCallback(
-        std::function<void(const geometry_msgs::msg::PoseWithCovarianceStamped &)> callback);
-    double sensorTime(const builtin_interfaces::msg::Time &stamp) const;
 
     rclcpp::CallbackGroup::SharedPtr getSensorCallbackGroup()
     {
@@ -126,7 +122,6 @@ namespace LI2Sup
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
     BASIC::V3 last_path_point_ = BASIC::V3(0, 0, -100);
-    rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr relocation_initial_sub_;
 
     /// output.
   private:

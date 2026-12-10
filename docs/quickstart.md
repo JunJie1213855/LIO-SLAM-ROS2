@@ -439,7 +439,7 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 
 ## 四、参考地图重定位
 
-停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的地图路径。重定位配置默认使用 KISS-Matcher 粗配准和 CPU GICP 精配准。先验、采样和验收参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#执行入口与参数说明)。
+停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的地图路径。重定位先从配套 RPGO Session 检索候选，再用 KISS-Matcher 粗配准和 CPU GICP 精配准。默认读取参考 PCD 同目录下的 `session/`。采样和验收参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#执行入口与参数说明)。
 
 ```bash
 MAP="/absolute/path/to/optimized_map.pcd"
@@ -459,18 +459,16 @@ ros2 topic echo /lio/relocation/status \
   --qos-durability transient_local --qos-reliability reliable
 ```
 
-参考图也可以是第四阶段输出的 `final_map.pcd`。配置与 `/initialpose` 用法见 [SuperLIO README](../src/Location/SuperLIO/README.md)，理论见 [重定位数学说明](relocation_math.md)。
+如果 Session 位于其他目录，在启动命令中加 `reference_session:=...`，并确认 Session 的优化位姿与参考图位于同一坐标系。配置见 [SuperLIO README](../src/Location/SuperLIO/README.md)，理论见 [重定位数学说明](relocation_math.md)。
 
 ### NCLT 从指定时间重定位
 
-在工作区根目录加载 ROS 2 和工作区环境，先启动重定位。`MAP` 指向此前保存的 NCLT 地图，`reference_session` 指向生成该地图的 RPGO Session。Super-LIO 先从 Session 检索候选地点，再做附近的点云配准。
+在工作区根目录加载 ROS 2 和工作区环境，先启动重定位。`MAP` 指向此前保存的 NCLT 地图，默认使用地图同目录下的 `session/`，也可以用 `reference_session` 指定配套 RPGO Session。Super-LIO 先从 Session 检索候选地点，再做附近的点云配准。
 
 ```bash
 MAP="$PWD/maps/nclt/2012-02-02_teaser/optimized_map.pcd"
-SESSION="$(dirname "$MAP")/session"
 ros2 launch super_lio_slam relocation.launch.py \
   sensor_config:="$PWD/src/Location/SuperLIO/config/common/nclt_raw.yaml" \
-  reference_session:="$SESSION" \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
 
@@ -483,7 +481,7 @@ python3 tools/nclt_se3_publisher.py --dataset-root "$DATASET" \
   --date 2012-02-02 --start-offset "$START" --rate 1.0 --imu-orientation
 ```
 
-`--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 Super-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。使用大范围参考地图时，可在 RViz 通过 **2D Pose Estimate** 给出当前位置和朝向，缩小配准搜索范围。
+`--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 Super-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。候选配准失败时，继续用后续扫描检索并重试。
 
 ## 五、独立查看 Scan Context
 

@@ -88,9 +88,9 @@ ros2 launch super_lio_slam relocation.launch.py \
   map_path:="$REFERENCE_MAP" use_sim_time:=true rviz:=true
 ```
 
-固定局部 S 系累积地图快照先执行粗配准，再经 small_gicp 精配准对齐参考地图。验收后将最新状态、速度、重力、协方差和预测缓存统一变换，随后默认跟踪参考地图。重定位使用 `kiss_matcher` 粗配准。
+重定位使用参考 PCD 和生成它的 RPGO Session。默认读取 PCD 同目录下的 `session/`。SOLiD 先检索候选关键帧，KISS-Matcher 粗配准通过后，在候选附近裁剪参考 PCD 并用 small_gicp 精配准。验收成功后切换到参考地图跟踪。
 
-以下示例为重定位指定传感器、配准参数和参考地图。
+以下示例显式指定 Session，适用于 Session 与 PCD 分开存放的情况。
 
 ```bash
 export WS="$(git rev-parse --show-toplevel)"
@@ -99,9 +99,10 @@ source "$WS/install/setup.bash"
 export SENSOR_CONFIG="/absolute/path/to/sensor.yaml"
 export RELOCATION_CONFIG="$WS/src/Location/SuperLIO/config/relocation/relocation.yaml"
 export REFERENCE_MAP="/absolute/path/to/reference_map.pcd"
+export REFERENCE_SESSION="/absolute/path/to/session"
 ros2 launch super_lio_slam relocation.launch.py \
   sensor_config:="$SENSOR_CONFIG" relocation_config:="$RELOCATION_CONFIG" \
-  map_path:="$REFERENCE_MAP" \
+  map_path:="$REFERENCE_MAP" reference_session:="$REFERENCE_SESSION" \
   use_sim_time:=true rviz:=true
 ```
 
@@ -109,11 +110,11 @@ ros2 launch super_lio_slam relocation.launch.py \
 
 精配准默认使用 small_gicp 的 CPU GICP。可在 `config/relocation/relocation.yaml` 选择 `gicp`、`gicp_st` 或 `vgicp`，并调整线程数和 VGICP 体素尺寸。
 
-默认状态流程为 `WAITING_FOR_IMU_ORIENTATION → LOCAL_TRACKING → WORLD_MAP_TRACKING`，通过 `/lio/relocation/status` 发布。收到有效 IMU 姿态即可启动局部建图。可通过配置或 `/initialpose` 提供地图位姿先验。
+默认状态流程为 `WAITING_FOR_IMU_ORIENTATION → LOCAL_TRACKING → WORLD_MAP_TRACKING`，通过 `/lio/relocation/status` 发布。收到有效 IMU 姿态即可启动局部建图。
 
 重定位前，RViz 显示黄色局部地图、当前扫描和局部轨迹，默认视角使用 `world`，启动时即可显示参考地图。成功接管参考地图后，局部预览清除，显示参考地图和校正后的轨迹，场景文字、终端 `Relocation succeeded: method=kiss_matcher` 与 `WORLD_MAP_TRACKING` 状态标绿。启动时的 `Relocation coarse profile` 用于确认配置，最终成功以接管日志为准。
 
-当前 YAML 将 `relocation.visualize_reference_before_alignment` 设为 `true`，支持提前显示参考地图并使用 RViz 的初始位姿工具。参考地图按 Transient Local QoS 发布，晚打开 RViz 也能收到。
+当前 YAML 将 `relocation.visualize_reference_before_alignment` 设为 `true`，可提前显示参考地图。参考地图按 Transient Local QoS 发布，晚打开 RViz 也能收到。
 
 [重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。
 
@@ -133,7 +134,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `log_level` | `info` | 节点日志级别 |
 | `relocation_config` | `config/relocation/relocation.yaml` | 重定位入口的配准参数文件 |
 | `coarse_registration_method` | 空值，使用重定位 YAML | 粗配准方法为 `kiss_matcher` |
-| `reference_session` | 空值，使用重定位 YAML | 生成参考 PCD 的 RPGO Session 路径，可用于全局地点检索 |
+| `reference_session` | YAML 路径或 PCD 同目录的 `session/` | 用于全局地点检索的 RPGO Session，与参考 PCD 使用同一坐标系 |
 | `map_path` | 空 | 重定位入口覆盖参考 PCD 路径；空值沿用配置 |
 | `rviz_config` / `rviz_log_level` | `relocation.rviz` / `warn` | 重定位窗口的配置路径与日志级别 |
 
@@ -153,10 +154,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `lio.kf.kf_max_iterations` / `lio.kf.kf_quit_eps` | ESKF 最大迭代数及停止阈值 |
 | `lio.output.dense` | 是否发布完整去畸变扫描 |
 
-[重定位 YAML](config/relocation/relocation.yaml) 中，`relocation.use_initial_pose`
-决定是否使用先验，`lio.relocation.init_pose` 为 `[x,y,z,roll,pitch,yaw]`，米/度；
-`relocation.reference_map_voxel_size_m` 是参考地图加载采样尺寸，`0` 关闭；
-`relocation.map_crop_radius_m` 是有先验时的裁剪半径，米，`0` 关闭。
+[重定位 YAML](config/relocation/relocation.yaml) 中，`relocation.session_candidates` 控制每轮最多验证的候选数，默认 4。粗配准通过后按 `relocation.session_crop_radius_m` 裁剪参考图，默认 45 m。`relocation.reference_map_voxel_size_m` 控制地图加载时的采样尺寸，`0` 关闭。
 配准算法、线程和设备参数见 [RPGO 参数说明](../../RPGO/README.md#parameters)。
 观测数绘图的 `--topic` 指定消息话题，`--history` 保留最近样本数，
 `--refresh-ms` 为界面刷新间隔（毫秒），不改变消息接收频率。

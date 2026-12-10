@@ -107,7 +107,7 @@ int main() {
       truth.linear()=Eigen::AngleAxisd(.35,Eigen::Vector3d::UnitZ()).toRotationMatrix(); truth.translation()=Eigen::Vector3d(3,-2,0);
       RegistrationCloud::Ptr reference(new RegistrationCloud);
       pcl::transformPointCloud(*local,*reference,truth.matrix().cast<float>().eval());
-      task.reference=prepareRelocationReference(reference,.3); task.world_from_local_hint=truth.matrix();
+      task.reference=prepareRelocationReference(reference,.3); task.coarse_reference=reference; task.world_from_local_guess=truth.matrix();
       RegistrationSettings settings; settings.voxel=.3; settings.kiss_matcher_voxel=.3;
       const auto result=registerRelocation(task,settings,80,10);
       std::cout<<"registration "<<result.registration.reason<<" mse="<<result.registration.mse<<std::endl;

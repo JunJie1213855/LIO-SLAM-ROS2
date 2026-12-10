@@ -90,9 +90,6 @@ namespace LI2Sup
     max_accel_std_ = positive("relocation.imu_max_accel_std", .15);
     min_plane_points_ = integer("relocation.local_min_plane_points", 30, 6, 20000);
     registration_interval_ = positive("relocation.registration_interval_s", 1.0);
-    crop_radius_ = node.declare_parameter<double>("relocation.map_crop_radius_m", 80.0);
-    if (!std::isfinite(crop_radius_) || crop_radius_ < 0)
-      throw std::invalid_argument("map crop radius must be nonnegative");
     gravity_angle_ = positive("relocation.max_gravity_angle_deg", 10.0);
     if (gravity_angle_ > 180)
       throw std::invalid_argument("gravity angle must be <=180 degrees");
@@ -100,13 +97,6 @@ namespace LI2Sup
     const auto rotation_sigma = positive("relocation.registration_rotation_sigma_deg", 2.0) * M_PI / 180.0;
     position_variance_ = position_sigma * position_sigma;
     rotation_variance_ = rotation_sigma * rotation_sigma;
-    have_prior_ = node.declare_parameter<bool>("relocation.use_initial_pose", true);
-    const M3 R = (Eigen::AngleAxisf(g_init_yaw * M_PI / 180.0, V3::UnitZ()) *
-                  Eigen::AngleAxisf(g_init_pitch * M_PI / 180.0, V3::UnitY()) *
-                  Eigen::AngleAxisf(g_init_roll * M_PI / 180.0, V3::UnitX()))
-                     .toRotationMatrix();
-    prior_pose_ = SE3(R, V3(g_init_px, g_init_py, g_init_pz));
-
     // 设置
     auto &s = settings_;
     s.coarse_registration_method = node.declare_parameter<std::string>("coarse_registration_method", "kiss_matcher");
@@ -160,15 +150,18 @@ namespace LI2Sup
         std::filesystem::weakly_canonical(std::filesystem::path(debug_snapshot_dir_) / "source.pcd") ==
             std::filesystem::weakly_canonical(map_path))
       throw std::invalid_argument("Debug snapshot source.pcd must not overwrite the reference map");
-    const auto session_path = node.declare_parameter<std::string>("relocation.reference_session", "");
+    const auto configured_session = node.declare_parameter<std::string>("relocation.reference_session", "");
+    const auto session_path = configured_session.empty()
+        ? std::filesystem::path(map_path).parent_path() / "session"
+        : std::filesystem::path(configured_session);
+    if (!std::filesystem::is_regular_file(session_path / "session.yaml"))
+      throw std::runtime_error("Relocation requires a matching RPGO Session at " + session_path.string() +
+                               "; set reference_session to the Session directory");
     session_candidates_ = integer("relocation.session_candidates", 4, 1, 20);
     session_crop_radius_ = positive("relocation.session_crop_radius_m", 45.0);
-    if (!session_path.empty())
-    {
-      reference_session_ = std::make_unique<super_lio_slam::RelocationSession>(session_path);
-      RCLCPP_INFO(node.get_logger(), "Relocation SOLiD index loaded: %zu keyframes, %s",
-                  reference_session_->size(), session_path.c_str());
-    }
+    reference_session_ = std::make_unique<RelocationSession>(session_path);
+    RCLCPP_INFO(node.get_logger(), "Relocation SOLiD index loaded: %zu keyframes, %s",
+                reference_session_->size(), session_path.c_str());
     reference_cloud_.reset(new PointCloudType);
     if (pcl::io::loadPCDFile<PointType>(map_path, *reference_cloud_) < 0)
       throw std::runtime_error("Cannot load relocation reference map: " + map_path);
@@ -191,9 +184,6 @@ namespace LI2Sup
     if (visualize_reference_before_alignment_)
       data_wrapper_->set_global_map(reference_cloud_);
 
-    // 设置初始化位姿猜测回调函数
-    data_wrapper_->setRelocationInitialPoseCallback([this](const auto &msg)
-                                                    { receivePrior(msg); });
     setStatus(imu_initialization_mode_ == "imu_orientation" ? "WAITING_FOR_IMU_ORIENTATION" : "WAITING_FOR_STATIONARY_IMU");
     registration_thread_ = std::thread(&SuperLIOReLoc::registrationWorker, this);
     RCLCPP_INFO(node.get_logger(), "Relocation reference loaded: %zu -> %zu points, voxel=%.3f m, %s",
@@ -319,11 +309,10 @@ namespace LI2Sup
     local_ivox_->insert(points);
     // 系统初始位姿
     sys_init_pose_ = kf_->GetSE3();
-    prior_local_pose_ = sys_init_pose_;
     // 状态变化
     stage_ = Stage::Local;
     tracking_good_ = true;
-    rememberLocalPose();
+    ++local_frame_count_;
     initialization_imu_.clear();
     setStatus("LOCAL_TRACKING");
     Output();
@@ -340,19 +329,6 @@ namespace LI2Sup
       capped->push_back((*ds_undistort_)[i * ds_undistort_->size() / 20000]);
     ds_undistort_ = capped;
     map_undistort_ = ds_undistort_;
-  }
-
-  void SuperLIOReLoc::rememberLocalPose()
-  {
-    // 该 deque 只为带时间戳的 /initialpose 查找同一时刻局部位姿，不存点云，也不裁剪配准地图。
-    ++local_frame_count_;
-    prior_pose_history_.push_back({measures_.lidar.end_time, kf_->GetSE3()});
-    // This small pose-only history supports stamped /initialpose messages.
-    // It contains no clouds and has no effect on registration map coverage.
-    while (prior_pose_history_.size() > 1 &&
-           (prior_pose_history_.back().stamp - prior_pose_history_.front().stamp > 5.0 ||
-            prior_pose_history_.size() > 2000))
-      prior_pose_history_.pop_front();
   }
 
   void SuperLIOReLoc::enqueueRegistration()
@@ -391,11 +367,7 @@ namespace LI2Sup
     task.reference = reference_cloud_; // 参考帧的先验地图
     task.local_gravity = kf_->GetGravity().cast<double>();
 
-    // 先验给的是某帧 T_W_I，与对应 T_S_I 相消后得到整张局部地图的 T_W_S 提示。
-    if (have_prior_) // 如果存在局部相对全局的先验位姿，使用先验
-      task.world_from_local_hint = (prior_pose_ * prior_local_pose_.inverse()).matrix().cast<double>();
-    else if (reference_session_)
-      pending.descriptor_scan.reset(new PointCloudType(*scan_undistort_full_));
+    pending.descriptor_scan.reset(new PointCloudType(*scan_undistort_full_));
     // 并行提交任务
     {
       std::lock_guard<std::mutex> lock(registration_mutex_);
@@ -458,41 +430,36 @@ namespace LI2Sup
       }
       try
       {
-        if (pending.descriptor_scan)
+        const Eigen::Isometry3d body_from_sensor(g_lidar_imu.matrix().cast<double>());
+        pcl::transformPointCloud(*pending.descriptor_scan, *pending.descriptor_scan,
+                                 body_from_sensor.inverse().matrix().cast<float>().eval());
+        const auto candidates = reference_session_->retrieve(*pending.descriptor_scan, session_candidates_,
+                                                             session_crop_radius_ * .5);
+        result.generation = task.generation;
+        result.stamp = task.stamp;
+        result.registration.reason = "no_session_candidate";
+        for (const auto &candidate : candidates)
         {
-          const Eigen::Isometry3d body_from_sensor(g_lidar_imu.matrix().cast<double>());
-          pcl::transformPointCloud(*pending.descriptor_scan, *pending.descriptor_scan,
-                                   body_from_sensor.inverse().matrix().cast<float>().eval());
-          const auto candidates = reference_session_->retrieve(*pending.descriptor_scan, session_candidates_,
-                                                               session_crop_radius_ * .5);
-          result.generation = task.generation;
-          result.stamp = task.stamp;
-          result.registration.reason = "no_session_candidate";
-          for (const auto &candidate : candidates)
+          if (stopping_ || task.generation != generation_)
+            break;
+          CloudPtr keyframe(new PointCloudType);
+          if (pcl::io::loadPCDFile<PointType>(candidate.scan.string(), *keyframe) < 0)
           {
-            if (stopping_ || task.generation != generation_)
-              break;
-            CloudPtr keyframe(new PointCloudType);
-            if (pcl::io::loadPCDFile<PointType>(candidate.scan.string(), *keyframe) < 0)
-            {
-              RCLCPP_WARN(data_wrapper_->get_logger(), "Cannot load relocation candidate: %s", candidate.scan.c_str());
-              continue;
-            }
-            pcl::transformPointCloud(*keyframe, *keyframe, candidate.world_from_sensor.matrix().cast<float>().eval());
-            Eigen::Isometry3d yaw(Eigen::AngleAxisd(candidate.yaw, Eigen::Vector3d::UnitZ()));
-            task.world_from_local_hint = (candidate.world_from_sensor * yaw * body_from_sensor.inverse() *
-                                         task.local_from_current.inverse()).matrix();
-            task.coarse_reference = keyframe;
-            result = registerRelocation(task, settings_, session_crop_radius_, gravity_angle_);
-            const auto &checked = result.registration;
-            RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation SOLiD candidate: id=%zu similarity=%.4f coarse_ms=%.1f fine_ms=%.1f stage=%s",
-                        candidate.id, candidate.similarity, checked.coarse_ms, checked.fine_ms, checked.reason.c_str());
-            if (checked.accepted)
-              break;
+            RCLCPP_WARN(data_wrapper_->get_logger(), "Cannot load relocation candidate: %s", candidate.scan.c_str());
+            continue;
           }
+          pcl::transformPointCloud(*keyframe, *keyframe, candidate.world_from_sensor.matrix().cast<float>().eval());
+          Eigen::Isometry3d yaw(Eigen::AngleAxisd(candidate.yaw, Eigen::Vector3d::UnitZ()));
+          task.world_from_local_guess = (candidate.world_from_sensor * yaw * body_from_sensor.inverse() *
+                                       task.local_from_current.inverse()).matrix();
+          task.coarse_reference = keyframe;
+          result = registerRelocation(task, settings_, session_crop_radius_, gravity_angle_);
+          const auto &checked = result.registration;
+          RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation SOLiD candidate: id=%zu similarity=%.4f coarse_ms=%.1f fine_ms=%.1f stage=%s",
+                      candidate.id, candidate.similarity, checked.coarse_ms, checked.fine_ms, checked.reason.c_str());
+          if (checked.accepted)
+            break;
         }
-        else
-          result = registerRelocation(task, settings_, crop_radius_, gravity_angle_);
       }
       catch (const std::exception &e)
       {
@@ -598,7 +565,6 @@ namespace LI2Sup
     ++generation_;
     stopping_ = true;
     registration_cv_.notify_all();
-    prior_pose_history_.clear();
     {
       std::lock_guard<std::mutex> lock(registration_mutex_);
       pending_task_.reset();
@@ -610,61 +576,6 @@ namespace LI2Sup
                 settings_.coarse_registration_method.c_str(), result->stamp, measures_.lidar.end_time, latest_time, mse, overlap,
                 decisionText(true, "accepted").c_str(), decisionText(true, "latest_scan_quality_passed").c_str());
     return true;
-  }
-
-  // 接收先验参数
-  void SuperLIOReLoc::receivePrior(const geometry_msgs::msg::PoseWithCovarianceStamped &msg)
-  {
-    if (stage_ == Stage::World || stage_ == Stage::Failed)
-    {
-      RCLCPP_WARN(data_wrapper_->get_logger(), "Relocation already completed/failed; restart for a new localization session");
-      return;
-    }
-    if (!msg.header.frame_id.empty() && msg.header.frame_id != "world")
-    {
-      RCLCPP_WARN(data_wrapper_->get_logger(), "Initial pose must be expressed in world");
-      return;
-    }
-    // 位姿分解
-    const auto &p = msg.pose.pose.position;
-    const auto &q = msg.pose.pose.orientation;
-
-    // 旋转
-    Quat rotation(q.w, q.x, q.y, q.z);
-    if (!V3(p.x, p.y, p.z).allFinite() || !rotation.coeffs().allFinite() || rotation.norm() < 1e-6)
-      return;
-    // 局部位姿
-    SE3 local_pose = kf_->GetSE3();
-    if (stage_ == Stage::Local && (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0))
-    {
-      const double stamp = data_wrapper_->sensorTime(msg.header.stamp);
-      auto best = prior_pose_history_.end();
-      double gap = .25;
-      for (auto it = prior_pose_history_.begin(); it != prior_pose_history_.end(); ++it)
-        if (std::abs(it->stamp - stamp) <= gap)
-        {
-          best = it;
-          gap = std::abs(it->stamp - stamp);
-        }
-      if (best == prior_pose_history_.end())
-      {
-        RCLCPP_WARN(data_wrapper_->get_logger(), "Initial pose timestamp has no matching local pose (tolerance 0.25 s)");
-        return;
-      }
-      local_pose = best->pose;
-    }
-    // 四元数归一化
-    rotation.normalize();
-    // 先验位姿
-    prior_pose_ = SE3(rotation, V3(p.x, p.y, p.z));
-    prior_local_pose_ = local_pose;
-    have_prior_ = true;
-    // 新先验使旧任务过期；后台无需强制中断，但返回结果的 generation 必须与当前一致。
-    ++generation_;
-    last_task_time_ = -1;
-    std::lock_guard<std::mutex> lock(registration_mutex_);
-    pending_task_.reset();
-    pending_result_.reset();
   }
 
   void SuperLIOReLoc::process()
@@ -705,7 +616,7 @@ namespace LI2Sup
       if (tracking_good_)
       {
         SuperLIO::UpdateMap(); // 先地图更新
-        rememberLocalPose();   // 记录局部地图的位姿
+        ++local_frame_count_;
         // 没有可提交结果也会返回 false；不等同于“后台刚刚配准失败”。先尝试接管，再投递快照。
         if (!commitRegistration())
         {

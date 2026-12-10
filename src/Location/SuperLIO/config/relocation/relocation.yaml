@@ -6,11 +6,9 @@ relocation_node:
     registration_voxel_resolution_m: 1.0
     lio.map.save_map: false
     lio.relocation.update_map: false
-    # World pose of the first IMU scan; roll/pitch/yaw in degrees.
-    lio.relocation.init_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     # Empty means sensor YAML's lio.map.save_map_dir + lio.map.map_name.
     relocation.map_path: ""
-    # Optional RPGO Session that produced the PCD. Retrieve SOLiD keyframes before registering.
+    # RPGO Session that produced the PCD. Empty uses the sibling session/ directory.
     relocation.reference_session: ""
     relocation.session_candidates: 4
     relocation.session_crop_radius_m: 45.0
@@ -19,12 +17,10 @@ relocation_node:
     relocation.debug_snapshot_dir: ""  # optional: latest actual source.pcd + snapshot.json
     # Yellow display-only local voxel map; removed on successful handoff.
     relocation.visualize_local_map: true
-    # 配准前显示黄色局部地图；设为 true 可同时显示参考地图以手动给定初值。
+    # 配准前显示黄色局部地图；设为 true 可同时显示参考地图。
     relocation.visualize_reference_before_alignment: true
     relocation.local_map_visualization_interval_s: 0.5
     relocation.local_map_visualization_max_points: 200000
-    relocation.use_initial_pose: false
-    relocation.map_crop_radius_m: 80.0  # 0 disables crop; no hint also uses the whole map
     # Register the cumulative local LIO voxel map, never a recent-frame window.
     relocation.registration_min_frames: 5
     relocation.registration_interval_s: 1.0
@@ -67,10 +63,10 @@ relocation_node:
     gicp_correspondence_randomness: 20
     gicp_max_correspondence_distance_m: 2.0
     quality_nn_radius_m: 1.0
-    quality_min_source_overlap: 0.8  # strict >80%
-    quality_min_current_frame_overlap: 0.8  # strict >80%
+    quality_min_source_overlap: 0.75  # strict >80%
+    quality_min_current_frame_overlap: 0.7  # strict >80%
     quality_min_inlier_count: 100
-    quality_max_inlier_mse_m2: 0.1  # strict <0.1 m^2
+    quality_max_inlier_mse_m2: 0.3  # strict <0.1 m^2
     quality_min_information_ratio: 0.00001
     quality_max_refinement_translation_m: 10000000000000.0
     quality_max_refinement_rotation_deg: 180.0

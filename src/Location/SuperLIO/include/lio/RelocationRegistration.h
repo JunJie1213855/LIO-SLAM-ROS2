@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <cstdint>
 #include "lio/Registration.h"
 
@@ -16,7 +15,7 @@ namespace super_lio_slam
   // S<-I_M pose are captured at the same sensor time, independently of map size.
   struct RelocationSnapshot
   {
-    // generation 隔离不同初始位姿先验；旧任务可完成计算，但不能跨代接管当前滤波器。
+    // generation 标识跟踪阶段，避免旧任务接管已切换参考系的状态。
     std::uint64_t generation = 0;
     double stamp = 0.0;
     RegistrationCloud::ConstPtr local_map; // S 系累积体素地图；与前端正在更新的地图存储分离
@@ -24,8 +23,8 @@ namespace super_lio_slam
     Eigen::Isometry3d local_from_current = Eigen::Isometry3d::Identity(); // T_S_IM：与快照扫描同一时刻
     std::size_t frame_count = 0;
     RegistrationCloud::ConstPtr reference;
-    RegistrationCloud::ConstPtr coarse_reference; // optional retrieved keyframe in W
-    std::optional<Eigen::Matrix4d> world_from_local_hint;
+    RegistrationCloud::ConstPtr coarse_reference; // retrieved keyframe in W
+    Eigen::Matrix4d world_from_local_guess = Eigen::Matrix4d::Identity();
     Eigen::Vector3d local_gravity = Eigen::Vector3d(0, 0, -9.81);
   };
 

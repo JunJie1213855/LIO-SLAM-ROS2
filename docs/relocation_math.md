@@ -66,7 +66,7 @@ $$
 ## 2. 整体流程与状态机
 
 ~~~text
-加载参考 PCD，建立参考体素地图与近邻索引
+加载参考 PCD 和 RPGO Session，建立地图索引和地点检索数据
     ↓
 读取有效 IMU 融合姿态并加载配置初值
     ↓
@@ -74,7 +74,7 @@ $$
     ↓
 去畸变、局部地图匹配、更新 S 系累积体素地图、冻结配准快照
     ↓
-后台 KISS-Matcher → GICP，估计 T_W_S
+后台 SOLiD 检索 → KISS-Matcher → 裁剪参考地图 → GICP，估计 T_W_S
     ↓
 粗精配准、几何退化、重力方向等验收
     ↓
@@ -96,7 +96,7 @@ WORLD_MAP_TRACKING
 
 **当前实现**使用独立配准线程。LIO 不等待后台求解结束；最多保留一个运行任务和一个最新待处理任务，新待处理快照覆盖旧待处理快照。
 
-每个任务和结果都携带 generation。初始位姿更新或重定位完成后改变 generation，以阻止旧任务结果被当前会话错误接收。成功后停止新的重定位任务；当前没有自动丢失恢复和再次全局搜索状态机。
+每个任务和结果都携带 generation。重定位完成后更新 generation 并停止后台配准，防止旧任务在坐标系切换后被提交。跟踪丢失后需要重新启动重定位节点。
 
 ## 3. IMU 初始化和局部 LIO
 
@@ -163,7 +163,7 @@ $$
 
 当前重定位直接提取局部 LIO 的 `local_ivox_` 全部保留点，生成不可变 S 系点云快照，不再保存或拼接滑动窗口。它沿用 LIO 的点筛选、体素表示与容量策略，因此不是原始扫描的无损并集，也不能恢复已过滤或容量淘汰的点；没有另外施加最近帧数、时间跨度或行程裁剪。
 
-每个后台任务同时保存：地图快照 \(\mathcal P_S^{(M)}\)、同一时刻的 \(T_{S,I_M}\)、时间 \(t_M\)、当前扫描和 generation。扫描仅用于质量验收；配准源是累积地图，不能再乘一次 \(T_{S,I_M}\)，也不以 M 帧为新原点。
+每个后台任务同时保存：地图快照 \(\mathcal P_S^{(M)}\)、同一时刻的 \(T_{S,I_M}\)、时间 \(t_M\)、当前扫描和 generation。扫描用于 SOLiD 检索与质量验收；配准源是累积地图，不能再乘一次 \(T_{S,I_M}\)，也不以 M 帧为新原点。
 
 ### 4.3 异步快照与最新帧接管
 
@@ -182,56 +182,36 @@ $$
 
 M 小于 N 不构成拒绝原因；新任务失败也不会在前端消费前覆盖一个成功待提交结果。仍须检查 generation、局部跟踪质量和最新扫描，再变换最新 ESKF 状态及协方差，不回退滤波器时间。
 
-`registration_max_source_points`、`registration_max_target_points` 是对完整地图体素过滤后的空间采样上限，0 表示不追加点数限制。抽点不会改成最近帧窗口。累积地图越大，快照复制和配准开销越高，可通过体素大小、点数上限和任务间隔控制；LIO 漂移造成的地图内部畸变也不会由一个刚体变换完全消除。
+`registration_max_source_points`、`registration_max_target_points` 是对局部累积地图和参考图裁剪区域体素过滤后的空间采样上限，0 表示不追加点数限制。抽点不会改成最近帧窗口。累积地图越大，快照复制和配准开销越高，可通过体素大小、点数上限和任务间隔控制；LIO 漂移造成的地图内部畸变也不会由一个刚体变换完全消除。
 
-## 5. 初始位姿与参考地图范围
+## 5. Session 检索与参考地图范围
 
-设用户提供某个局部关键帧 \(k\) 的世界位姿先验：
+重定位从参考 PCD 配套的 RPGO Session 加载描述子、关键帧点云路径和优化位姿。查询使用当前去畸变扫描，将其从 IMU 系变换到 LiDAR 系，再按 Session 中的参数提取 SOLiD。
 
-$$
-\widehat T_{W,I_k},
-$$
-
-该关键帧的局部位姿为 \(T_{S,I_k}\)，则局部系到地图系的提示为：
+设当前快照的 IMU 局部位姿为 \(T_{S,I}\)，该传感器的 LiDAR 外参为 \(T_{I,L}\)，候选关键帧的地图位姿为 \(T_{W,L_h}\)。SOLiD 估计从当前 LiDAR 系到候选 LiDAR 系的偏航旋转 \(R_z(\psi)\)。由此构造局部坐标系的初值
 
 $$
-\boxed{
-\widehat T_{W,S}
-=
-\widehat T_{W,I_k}T_{S,I_k}^{-1}.
-}
+\widehat T_{W,S}=T_{W,L_h}\,R_z(\psi)\,T_{I,L}^{-1}\,T_{S,I}^{-1}.
 $$
 
-于是最新扫描的预测世界位姿为：
-
-$$
-\widehat T_{W,I}(t)
-=
-\widehat T_{W,S}T_{S,I}(t).
-$$
-
-当前支持配置中的初始位姿以及 /initialpose。带非零时间戳的运行时初始位姿，通过最近 5 秒的纯位姿记录匹配时间接近的局部状态，容差为 0.25 s。这些记录不含点云，不用于限制配准地图范围。
-
-有先验且裁剪半径 \(r>0\) 时，参考点云按最新预测位置裁剪：
+粗配准通过后，取 \(\widehat T_{W,S}T_{S,I}\) 的平移分量 \(\widehat p_{W,I}\) 为中心，裁剪参考地图作为 GICP 目标。
 
 $$
 \mathcal M_{\mathrm{crop}}
 =
 \left\{
 q\in\mathcal M_W:
-\|q-\widehat p_{W,I}(t)\|\le r
+\|q-\widehat p_{W,I}\|\le r
 \right\}.
 $$
 
-默认 \(r=80\) m；无先验或裁剪半径为零时不裁剪。当前 YAML 关闭初始位姿；启用后全零初值也是一个被使用的先验，不等于“没有先验”。
-
-先验失败后的无提示重试仍使用已经选出的目标区域；它不会自动扩展为整张地图。要进行整图尝试，应明确关闭先验或关闭裁剪。
+默认 \(r=45\) m。每个快照最多验证 4 个地点候选。候选用尽时，等待下一次局部地图快照重新检索。
 
 ## 6. 粗配准与精配准
 
 ### 6.1 KISS-Matcher
 
-对源点 \(a_j\in\mathcal P_S\) 和目标对应点 \(b_j\in\mathcal M_W\)，固定尺度刚体模型为
+对源点 \(a_j\in\mathcal P_S\) 和目标对应点 \(b_j\in\widetilde{\mathcal P}_h\)，固定尺度刚体模型为
 
 $$
 b_j=Aa_j+t+\epsilon_j.
@@ -247,20 +227,20 @@ $$
 
 粗配准检查刚体变换合法性、内点数量、内点比例和内点 RMSE。粗解通过后进入 GICP 精配准。
 
-### 6.2 使用先验时的坐标关系
+### 6.2 候选关键帧的坐标关系
 
-当前实现会把裁剪参考点云先变换到近似局部系：
+候选关键帧点云先由 \(T_{W,L_h}\) 投影到世界坐标系，再变换到近似局部系作为粗配准目标。
 
 $$
-\widetilde{\mathcal M}
+\widetilde{\mathcal P}_h
 =
-\widehat T_{W,S}^{-1}\mathcal M_W.
+\widehat T_{W,S}^{-1}T_{W,L_h}\mathcal P_h.
 $$
 
 这样源、目标特征在近似一致的坐标和法向视点下计算。若 KISS-Matcher 求得：
 
 $$
-\Delta T:\mathcal P_S\rightarrow\widetilde{\mathcal M},
+\Delta T:\mathcal P_S\rightarrow\widetilde{\mathcal P}_h,
 $$
 
 则世界系粗变换为：
@@ -273,7 +253,7 @@ T_{\mathrm{coarse}}
 }
 $$
 
-重试无提示时，直接在局部源子图和世界目标点云之间求 \(T_{W,S}\)。
+候选粗配准失败时继续验证本轮剩余候选。
 
 ### 6.3 GICP
 
@@ -327,7 +307,7 @@ $$
 
 RMSE 是 MSE 的平方根，二者单位分别是 m 与 m²。MSE、覆盖率和信息特征值比都不是完整的 6×6 位姿协方差。
 
-当前覆盖率检查针对源子图及最新源单帧，不等于源—目标双向覆盖率。GICP 相对粗配准的修正限制，也不等于最终变换与 LIO / 用户先验的一致性约束。
+当前覆盖率检查针对源子图及最新源单帧，不等于源—目标双向覆盖率。GICP 相对粗配准的修正限制，也不等于最终变换与 SOLiD 候选初值的一致性约束。
 
 ## 7. 异步结果为什么必须作用于最新状态
 
@@ -853,7 +833,7 @@ ROS 输出与 TF 在接管前后统一使用 world：
 接管后：world → imu   （数值为配准后的真实 W 系位姿）
 ~~~
 
-定位前，局部地图预览、当前扫描、里程计及轨迹都直接使用 S 系数值并标记为 world，便于在同一 RViz 中观察。内部 S 系仍固定，不额外发布局部 TF，也不单独按初始位姿移动预览地图。初始位姿只参与配准先验。
+定位前，局部地图预览、当前扫描、里程计及轨迹都直接使用 S 系数值并标记为 world，便于在同一 RViz 中观察。内部 S 系仍固定，不额外发布局部 TF。候选初值只用于后台配准。
 
 接管时，输出位姿从：
 
@@ -878,7 +858,9 @@ $$
 | relocation.reference_map_voxel_size_m | 0.3 m | 先验 PCD 加载时的统一体素降采样；0 关闭 |
 | relocation.registration_min_frames | 5 | 首次配准前的最少成功局部跟踪帧数；不是窗口大小 |
 | relocation.registration_interval_s | 1.0 s | 基于传感器时间的任务提交间隔 |
-| relocation.map_crop_radius_m | 80.0 m | 有先验时的参考地图裁剪半径 |
+| relocation.reference_session | PCD 同目录的 session/ | 保存 SOLiD 描述子和优化位姿的 RPGO Session |
+| relocation.session_candidates | 4 | 每轮最多验证的候选地点数 |
+| relocation.session_crop_radius_m | 45.0 m | GICP 精配准的参考地图裁剪半径 |
 | relocation.max_gravity_angle_deg | 10° | 世界重力方向验收 |
 | coarse_min_inliers | 3 | 最少粗对应内点 |
 | coarse_min_inlier_ratio | 0.01 | 最低粗内点比例 |
@@ -896,7 +878,7 @@ $$
 | 环节 | 当前代码 |
 |---|---|
 | 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [super_lio_reloc.cpp](../src/Location/SuperLIO/src/lio/super_lio_reloc.cpp) |
-| 固定 S 系点云、先验裁剪、KISS-Matcher / GICP 组合、重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
+| 固定 S 系点云、候选关键帧粗配准、参考地图裁剪、GICP 与重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
 | 配准快照与结果定义 | [RelocationRegistration.h](../src/Location/SuperLIO/include/lio/RelocationRegistration.h) |
 | 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/SuperLIO/include/lio/ESKF.h) |
 | ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/SuperLIO/src/lio/ESKF.cpp) |

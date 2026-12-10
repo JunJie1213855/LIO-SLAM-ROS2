@@ -5,6 +5,8 @@
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <random>
 #include <thread>
 #include <iostream>
@@ -44,6 +46,27 @@ int main(int argc,char** argv) {
     pcl::transformPointCloud(*scene,world,truth.matrix());
     auto map_path=folder/"reference.pcd";
     pcl::io::savePCDFileBinary(map_path.string(),world);
+    const auto session = folder / (adaptive ? "explicit_session" : "session");
+    std::filesystem::create_directories(session / "Scans");
+    std::filesystem::create_directories(session / "SOLiDs");
+    pcl::io::savePCDFileBinary((session / "Scans/000000.pcd").string(), *scene);
+    std::ofstream(session / "session.yaml")
+        << "keyframes: 1\nscan_frame: sensor\ndescriptor_frame: sensor\n"
+           "pose_convention: parent_from_sensor\n"
+           "solid: {num_range: 40, num_angle: 60, num_height: 32, fov_down: -25, "
+           "fov_up: 30, min_range: 0, max_range: 30, voxel_size: 0.3}\n";
+    {
+      // One matching keyframe; uniform cached signatures keep its yaw guess zero.
+      std::ofstream descriptor(session / "SOLiDs/000000.txt");
+      for (int bins : {40, 60})
+        for (int i = 0; i < bins; ++i)
+          descriptor << 1 << (i == bins - 1 ? '\n' : ' ');
+      std::ofstream poses(session / "optimized_poses.txt");
+      poses << std::setprecision(12);
+      for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 4; ++col)
+          poses << truth.matrix()(row, col) << (row == 2 && col == 3 ? '\n' : ' ');
+    }
     std::vector<rclcpp::Parameter> params{
       {"lio.downsample.mode", adaptive ? "adaptive" : "fixed"},
       // A stopped ROS clock and a legacy alignment flag must not block sensor-time tracking.
@@ -53,7 +76,6 @@ int main(int argc,char** argv) {
       {"lio.sensor.blind",.1},{"lio.sensor.maxrange",60.0},{"lio.sensor.filter_rate",1},
       {"lio.sensor.voxel_fliter_size",.3},{"lio.sensor.gravity_norm",9.81},
       {"lio.extrinsic.lidar_imu",std::vector<double>{0,0,0,1,0,0,0,1,0,0,0,1}},
-      {"lio.relocation.init_pose",std::vector<double>{3,-2,0,0,0,.35*180/M_PI}},
       {"lio.output.map",true},{"lio.output.dense",true},{"lio.output.pub_step",1},
       {"lio.output.robot",false},{"lio.map.save_map",false},
       {"lio.hash_map.hash_capacity",2000000},{"lio.hash_map.vox_resolution",.5},
@@ -65,7 +87,9 @@ int main(int argc,char** argv) {
       {"relocation.registration_interval_s",.5},{"registration_voxel_size_m",.3},
       {"relocation.local_map_visualization_interval_s",.1}
     };
-    // Exercise the production default for orientation startup, with explicit legacy coverage.
+    if (adaptive)
+      params.emplace_back("relocation.reference_session", session.string());
+    // Exercise the production default for orientation startup, with explicit stationary coverage.
     if (!orientation_mode)
       params.emplace_back("relocation.imu_initialization_mode", "stationary");
     rclcpp::NodeOptions options; options.use_intra_process_comms(true); options.parameter_overrides(params);
