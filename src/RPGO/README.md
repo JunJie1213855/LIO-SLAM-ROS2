@@ -542,7 +542,13 @@ source install/setup.bash
 
 在 `registration_config` 指定的 ROS 参数 YAML 中选择 `coarse_registration_method: kiss_matcher`，也可附加 `coarse_registration_method:=kiss_matcher` 覆盖 Launch 参数。`kiss_matcher_voxel_size_m` 默认 `0.5` m，`kiss_matcher_max_correspondences` 默认 `1000`。粗配准使用 `coarse_residual_threshold_m`、`coarse_min_inliers`、`coarse_min_inlier_ratio` 和 `coarse_max_inlier_rmse_m` 验收粗解。
 
-旧配置中的 `coarse_registration_method: teaserpp` 改为 `kiss_matcher`。可以删除旧的 `teaser_*` 和 `fpfh_*` 参数，并参考 NCLT 配置填写 KISS-Matcher 参数。
+| 配准配置 | 粗配准设置 | 精配准覆盖率要求 |
+| --- | --- | --- |
+| [indoor.yaml](config/registration/indoor.yaml) | `none` | 源子图和当前帧均 >90% |
+| [outdoor.yaml](config/registration/outdoor.yaml) | `none` | 源子图和当前帧均 >80% |
+| [nclt.yaml](config/registration/nclt.yaml) | `kiss_matcher` | 源子图和当前帧均 >80% |
+
+`registration_voxel_size_m` 控制子图送入配准前的采样，`kiss_matcher_voxel_size_m` 控制 KISS-Matcher 内部采样及特征邻域。`coarse_min_inlier_ratio` 衡量粗配准特征对应的内点比例。精配准覆盖率分别由 `quality_min_source_overlap` 和 `quality_min_current_frame_overlap` 验收。
 
 NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点之后已经存在的帧，
 遵守同一帧数/时间/路程上限，并排除与当前源窗口共享的帧。所有点仍变换到原历史锚点，图中回环端点不改变。
@@ -555,6 +561,12 @@ NCLT 使用 `registration_target_window=auto`：反向重访时取历史锚点�
 
 启动日志会输出选择的 `coarse_registration_method`、窗口策略和查询预算。
 `KISS-Matcher h -> q CoarsePass` 表示粗解通过，精配准日志显示 `GICP ... Initial=KISS-Matcher`。
+
+#### 旧粗配准配置迁移
+
+自定义 YAML 或 Launch 若指定了 `teaserpp`，将 `coarse_registration_method` 改为 `kiss_matcher`。离线补检命令改用 `--coarse-registration-method kiss_matcher`。删除旧的 `teaser_*`、`fpfh_*`、`correspondence_min_unique`、`correspondence_max_unique` 和 `correspondence_min_baseline_m`，再按场景填写 KISS-Matcher 参数。`gicp_max_correspondence_distance_m` 仍用于精配准。
+
+已录制的 Session 可直接继续离线补检。新参数用于本轮候选，已保存的扫描、描述子和回环约束仍可读取。
 `Loop ... Stage=GraphSelected` 表示回环被图优化器选中。
 NCLT 每次查询软预算为 4000 ms，最多三个候选；队列仍有界。若出现队列丢弃，可降低发布速率（如 `--rate 0.5`）。
 局部 4 组失败帧对与 4 组不同地点对照已验证；这不是完整序列的精度或 PCM 接受率保证。

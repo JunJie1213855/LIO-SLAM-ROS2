@@ -90,6 +90,20 @@ namespace super_lio_slam
     pcl::transformPointCloud(*task.current_cloud, *current, task.local_from_current.matrix().cast<float>().eval());
     current = sample(current, settings.voxel, settings.max_source);
 
+    const rpgo::KissMatcherCoarseRegistration registrar;
+    if (task.coarse_reference && task.world_from_local_hint)
+    {
+      // Match the observed keyframe first. Build the larger PCD crop only if
+      // this candidate passes the coarse checks.
+      RegistrationCloud::Ptr keyframe(new RegistrationCloud);
+      pcl::transformPointCloud(*task.coarse_reference, *keyframe,
+                               task.world_from_local_hint->inverse().cast<float>().eval());
+      output.registration = registrar.align(source, keyframe, settings);
+      if (!output.registration.accepted)
+        return output;
+      output.registration.transform = (*task.world_from_local_hint * output.registration.transform).eval();
+    }
+
     // 设置先验的全局参考点云
     RegistrationCloud::ConstPtr target_input = task.reference;
     // 仅有先验时才按快照传感器的世界位置裁剪；无初始位姿时必须搜索完整参考地图。
@@ -106,7 +120,7 @@ namespace super_lio_slam
     RegistrationCloud::Ptr hinted_target;
 
     // 有先验位姿，就把参考帧 target 转换为 hinted_target
-    if (task.world_from_local_hint)
+    if (task.world_from_local_hint && !task.coarse_reference)
     {
       // Use one approximate frame for feature viewpoints and voxel grids. A remote
       // world origin otherwise flips normals compared with the local sensor origin.
@@ -122,7 +136,6 @@ namespace super_lio_slam
     {
       target = sample(target_input, settings.voxel, settings.max_target);
     }
-    const rpgo::KissMatcherCoarseRegistration registrar;
     auto attempt = [&](const Eigen::Matrix4d *hint)
     {
       RegistrationResult result;
@@ -147,10 +160,15 @@ namespace super_lio_slam
       return result;
     };
 
-    output.registration = attempt(task.world_from_local_hint ? &*task.world_from_local_hint : nullptr);
-    // 先验坐标下配准失败后在 W 系重试；仍复用本次构建的目标点云，不重新做全图裁剪。
-    if (!output.registration.accepted && task.world_from_local_hint)
-      output.registration = attempt(nullptr);
+    if (task.coarse_reference && task.world_from_local_hint)
+      output.registration = refineRegister(source, target, current, settings, output.registration);
+    else
+    {
+      output.registration = attempt(task.world_from_local_hint ? &*task.world_from_local_hint : nullptr);
+      // 先验坐标下配准失败后在 W 系重试，复用本次目标点云。
+      if (!output.registration.accepted && task.world_from_local_hint)
+        output.registration = attempt(nullptr);
+    }
     if (output.registration.accepted)
     {
       // 配准平移不影响重力；只检查旋转后的重力是否朝向 W 系 -Z，抑制倒置/大倾斜解。

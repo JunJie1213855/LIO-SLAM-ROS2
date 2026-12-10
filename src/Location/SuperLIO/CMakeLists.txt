@@ -44,6 +44,7 @@ find_package(PCL REQUIRED COMPONENTS common io filters kdtree registration featu
 find_package(Glog REQUIRED)
 find_package(gflags REQUIRED)
 find_package(rpgo CONFIG REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 
 # Record the actual libraries selected by CMake, for isolated launch-time lookup.
@@ -55,10 +56,12 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_library_dirs.txt"
   DESTINATION share/${PROJECT_NAME}/config)
 
 add_library(relocation_registration STATIC
-  src/lio/RelocationRegistration.cpp)
+  src/lio/RelocationRegistration.cpp
+  src/lio/RelocationSession.cpp)
 set_target_properties(relocation_registration PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(relocation_registration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(relocation_registration PUBLIC rpgo::rpgo)
+target_include_directories(relocation_registration PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Descriptor/SOLID/cpp/include)
+target_link_libraries(relocation_registration PUBLIC rpgo::rpgo PRIVATE yaml-cpp)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CloudPose.msg"

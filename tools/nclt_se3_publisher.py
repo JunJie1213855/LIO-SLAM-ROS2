@@ -100,7 +100,7 @@ def raw_scans(path, scan_period=0.1, start_offset=0.0, max_frames=0):
         yield Scan(start, end, np.concatenate(blocks))
 
 
-def imu_samples(path, start_us):
+def imu_samples(path, start_us, value_count=9):
     with Path(path).open() as stream:
         previous = None
         for row in csv.reader(stream):
@@ -108,7 +108,7 @@ def imu_samples(path, start_us):
             if utime < start_us:
                 continue
             values = np.asarray(row[1:], dtype=float)
-            if len(values) != 9 or not np.isfinite(values).all():
+            if len(values) != value_count or not np.isfinite(values).all():
                 continue
             if previous is not None and utime <= previous:
                 continue
@@ -131,7 +131,7 @@ def cloud_message(scan):
     return message
 
 
-def imu_message(utime, values):
+def imu_message(utime, values, euler=None):
     message = Imu()
     message.header.stamp = ros_stamp(utime)
     message.header.frame_id = 'nclt_imu'
@@ -142,11 +142,24 @@ def imu_message(utime, values):
     (message.angular_velocity.x, message.angular_velocity.y,
      message.angular_velocity.z) = map(float, values[6:9] * [1, -1, -1])
     message.orientation_covariance[0] = -1.0
+    if euler is not None:
+        roll, pitch, yaw = euler / 2.0
+        cr, cp, cy = np.cos([roll, pitch, yaw])
+        sr, sp, sy = np.sin([roll, pitch, yaw])
+        # ZYX angles in the original IMU convention. Changing both bases by
+        # diag(1,-1,-1) keeps the rotation scalar and flips quaternion y/z.
+        message.orientation.x = float(sr * cp * cy - cr * sp * sy)
+        message.orientation.y = -float(cr * sp * cy + sr * cp * sy)
+        message.orientation.z = -float(cr * cp * sy - sr * sp * cy)
+        message.orientation.w = float(cr * cp * cy + sr * sp * sy)
+        message.orientation_covariance[0] = 0.0
     return message
 
 
 def sensor_events(scans, imu_path):
-    first = next(scans)
+    first = next(scans, None)
+    if first is None:
+        return
     imu = iter(imu_samples(imu_path, first.start_us - 1_000_000))
     next_imu = next(imu, None)
     scan = first
@@ -172,7 +185,10 @@ def main():
     parser.add_argument('--dataset-root', type=Path, default=Path('/home/ros/dataset/NCLT'))
     parser.add_argument('--rate', type=float, default=0.5)
     parser.add_argument('--scan-period', type=float, default=0.1)
-    parser.add_argument('--start-offset', type=float, default=0.0)
+    parser.add_argument('--start-offset', type=float, default=0.0,
+                        help='Start this many data seconds after the first LiDAR packet')
+    parser.add_argument('--imu-orientation', action='store_true',
+                        help='Attach MS25 Euler attitude for Super-LIO dynamic initialization')
     parser.add_argument('--max-frames', type=int, default=0, help='0 publishes the full sequence')
     parser.add_argument('--startup-delay', type=float, default=3.0)
     args, ros_args = parser.parse_known_args()
@@ -182,7 +198,8 @@ def main():
         parser.error('rate > 0, 0 < scan-period <= 0.1; offsets, delay and max-frames must be nonnegative')
     raw = args.dataset_root / f'{args.date}_vel' / args.date / 'velodyne_hits.bin'
     imu = args.dataset_root / f'{args.date}_sen' / args.date / 'ms25.csv'
-    for path in [raw, imu]:
+    euler = imu.with_name('ms25_euler.csv')
+    for path in [raw, imu, *([euler] if args.imu_orientation else [])]:
         if not path.is_file():
             parser.error(f'Missing input: {path}')
     rclpy.init(args=ros_args)
@@ -191,14 +208,22 @@ def main():
     imu_pub = node.create_publisher(Imu, '/nclt/imu', 200)
     clock_pub = node.create_publisher(Clock, '/clock', 10)
     events = iter(sensor_events(iter(raw_scans(raw, args.scan_period, args.start_offset, args.max_frames)), imu))
-    event = next(events)
+    event = next(events, None)
+    if event is None:
+        node.destroy_node()
+        rclpy.shutdown()
+        parser.error('No scans at this --start-offset')
     origin = event[0]
+    attitudes = (imu_samples(euler, origin - 100_000, value_count=3)
+                 if args.imu_orientation else iter(()))
+    next_attitude = next(attitudes, None)
+    attitude = None
     wall_start = time.monotonic() + args.startup_delay
     counts = {'cloud': 0, 'imu': 0}
     done = False
 
     def tick():
-        nonlocal event, done
+        nonlocal event, done, attitude, next_attitude
         elapsed = time.monotonic() - wall_start
         if elapsed < 0:
             return
@@ -210,7 +235,11 @@ def main():
                 break
             utime, kind, value = event
             if kind == 'imu':
-                imu_pub.publish(imu_message(utime, value))
+                while next_attitude is not None and next_attitude[0] <= utime:
+                    attitude = next_attitude
+                    next_attitude = next(attitudes, None)
+                angles = attitude[1] if attitude and utime - attitude[0] <= 50_000 else None
+                imu_pub.publish(imu_message(utime, value, angles))
             else:
                 cloud_pub.publish(cloud_message(value))
             counts[kind] += 1
@@ -227,7 +256,8 @@ def main():
 
     timer = node.create_timer(0.005, tick, clock=RclClock(clock_type=ClockType.STEADY_TIME))
     node.get_logger().info(f'{args.date}: raw packets + MS25; rate={args.rate}; '
-        '/nclt/velodyne_points, /nclt/imu, /clock; use config/nclt.yaml')
+        f'start_offset={args.start_offset}s; imu_orientation={args.imu_orientation}; '
+        '/nclt/velodyne_points, /nclt/imu, /clock')
     try:
         while rclpy.ok() and not done:
             rclpy.spin_once(node, timeout_sec=0.1)
@@ -238,6 +268,8 @@ def main():
         pass
     finally:
         events.close()
+        if args.imu_orientation:
+            attitudes.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

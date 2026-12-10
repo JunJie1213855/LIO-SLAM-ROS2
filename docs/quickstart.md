@@ -439,18 +439,20 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 
 ## 四、参考地图重定位
 
-`map_path`、先验、地图采样和配准参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#parameters)。
-
-停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的 PCD 绝对路径。
+停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的地图路径。重定位配置默认使用 KISS-Matcher 粗配准和 CPU GICP 精配准。先验、采样和验收参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#执行入口与参数说明)。
 
 ```bash
 MAP="/absolute/path/to/optimized_map.pcd"
+RELOC_CFG="$PWD/src/Location/SuperLIO/config/relocation/relocation.yaml"
 ros2 launch super_lio_slam relocation.launch.py \
   sensor_config:="$PWD/src/Location/SuperLIO/config/common/urbannav.yaml" \
+  relocation_config:="$RELOC_CFG" \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
 
 另一个终端按第三节回放。重定位默认使用 IMU 消息中的融合姿态直接启动，支持 UrbanNav `session-2` 等移动片段。跟踪状态依次为 `WAITING_FOR_IMU_ORIENTATION`、`LOCAL_TRACKING`、`WORLD_MAP_TRACKING`。消息须包含有效的 Z 轴向上参考系姿态，零偏和初速度由重定位 YAML 设置。
+
+终端出现 `Relocation coarse profile: method=kiss_matcher` 表示配置已加载。进入 `WORLD_MAP_TRACKING` 表示已对齐参考图并完成跟踪接管。
 
 ```bash
 ros2 topic echo /lio/relocation/status \
@@ -458,6 +460,30 @@ ros2 topic echo /lio/relocation/status \
 ```
 
 参考图也可以是第四阶段输出的 `final_map.pcd`。配置与 `/initialpose` 用法见 [SuperLIO README](../src/Location/SuperLIO/README.md)，理论见 [重定位数学说明](relocation_math.md)。
+
+### NCLT 从指定时间重定位
+
+在工作区根目录加载 ROS 2 和工作区环境，先启动重定位。`MAP` 指向此前保存的 NCLT 地图，`reference_session` 指向生成该地图的 RPGO Session。Super-LIO 先从 Session 检索候选地点，再做附近的点云配准。
+
+```bash
+MAP="$PWD/maps/nclt/2012-02-02_teaser/optimized_map.pcd"
+SESSION="$(dirname "$MAP")/session"
+ros2 launch super_lio_slam relocation.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/nclt_raw.yaml" \
+  reference_session:="$SESSION" \
+  map_path:="$MAP" use_sim_time:=true rviz:=true
+```
+
+等参考图加载完成后，从另一个已加载环境的终端发布。这里从第 1200 秒开始，修改 `START` 即可切换测试起点。
+
+```bash
+DATASET=/home/ros/dataset/NCLT
+START=1200
+python3 tools/nclt_se3_publisher.py --dataset-root "$DATASET" \
+  --date 2012-02-02 --start-offset "$START" --rate 1.0 --imu-orientation
+```
+
+`--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 Super-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。使用大范围参考地图时，可在 RViz 通过 **2D Pose Estimate** 给出当前位置和朝向，缩小配准搜索范围。
 
 ## 五、独立查看 Scan Context
 
@@ -494,6 +520,7 @@ Open3D 自动叠加对应的优化位姿、编号圆球及轨迹；左上角可�
 | 手动生成 Removert 参数里的扫描和位姿路径 | `ros2 launch session_align update.launch.py config:=...`，读取统一的 `alignment.yaml` |
 | 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
 | SuperLIO 旧 `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
+| 粗配准配置或命令行使用 `teaserpp` | YAML 和在线 Launch 改用 `kiss_matcher`，离线补检用 `--coarse-registration-method kiss_matcher`。自定义参数迁移见 [RPGO README](../src/RPGO/README.md#旧粗配准配置迁移) |
 
 模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [Removert 实现说明](3.lifelong_removert.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
 

@@ -2,6 +2,7 @@
 #include "rpgo/core/CoarseRegistration.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -159,6 +160,15 @@ namespace LI2Sup
         std::filesystem::weakly_canonical(std::filesystem::path(debug_snapshot_dir_) / "source.pcd") ==
             std::filesystem::weakly_canonical(map_path))
       throw std::invalid_argument("Debug snapshot source.pcd must not overwrite the reference map");
+    const auto session_path = node.declare_parameter<std::string>("relocation.reference_session", "");
+    session_candidates_ = integer("relocation.session_candidates", 4, 1, 20);
+    session_crop_radius_ = positive("relocation.session_crop_radius_m", 45.0);
+    if (!session_path.empty())
+    {
+      reference_session_ = std::make_unique<super_lio_slam::RelocationSession>(session_path);
+      RCLCPP_INFO(node.get_logger(), "Relocation SOLiD index loaded: %zu keyframes, %s",
+                  reference_session_->size(), session_path.c_str());
+    }
     reference_cloud_.reset(new PointCloudType);
     if (pcl::io::loadPCDFile<PointType>(map_path, *reference_cloud_) < 0)
       throw std::runtime_error("Cannot load relocation reference map: " + map_path);
@@ -351,7 +361,8 @@ namespace LI2Sup
     if (local_frame_count_ < static_cast<std::size_t>(registration_min_frames_) ||
         (last_task_time_ >= 0 && measures_.lidar.end_time - last_task_time_ < registration_interval_))
       return;
-    RelocationSnapshot task;
+    RegistrationTask pending;
+    auto &task = pending.snapshot;
     task.generation = generation_;
     task.stamp = measures_.lidar.end_time;
     task.frame_count = local_frame_count_;
@@ -383,11 +394,13 @@ namespace LI2Sup
     // 先验给的是某帧 T_W_I，与对应 T_S_I 相消后得到整张局部地图的 T_W_S 提示。
     if (have_prior_) // 如果存在局部相对全局的先验位姿，使用先验
       task.world_from_local_hint = (prior_pose_ * prior_local_pose_.inverse()).matrix().cast<double>();
+    else if (reference_session_)
+      pending.descriptor_scan.reset(new PointCloudType(*scan_undistort_full_));
     // 并行提交任务
     {
       std::lock_guard<std::mutex> lock(registration_mutex_);
       // 替换尚未运行的旧快照；正在求解的快照保持不变，前端继续累积地图和估计位姿。
-      pending_task_ = std::move(task); // Latest pending map wins; running solver is not interrupted.
+      pending_task_ = std::move(pending); // Latest pending map wins; running solver is not interrupted.
     }
     last_task_time_ = measures_.lidar.end_time;
     registration_cv_.notify_one();
@@ -400,7 +413,7 @@ namespace LI2Sup
     // 求解时不持 registration_mutex_，让前端继续投递和取回结果。
     while (!stopping_)
     {
-      RelocationSnapshot task;
+      RegistrationTask pending;
       {
         // 接收任务并且执行配准任务
         std::unique_lock<std::mutex> lock(registration_mutex_);
@@ -408,9 +421,11 @@ namespace LI2Sup
                               { return stopping_ || pending_task_.has_value(); });
         if (stopping_)
           return;
-        task = std::move(*pending_task_);
+        pending = std::move(*pending_task_);
         pending_task_.reset();
       }
+      auto &task = pending.snapshot;
+      const auto started = std::chrono::steady_clock::now();
       RelocationResult result;
       if (!debug_snapshot_dir_.empty())
       {
@@ -443,8 +458,41 @@ namespace LI2Sup
       }
       try
       {
-        // ！！！重定位配准！！！
-        result = registerRelocation(task, settings_, crop_radius_, gravity_angle_);
+        if (pending.descriptor_scan)
+        {
+          const Eigen::Isometry3d body_from_sensor(g_lidar_imu.matrix().cast<double>());
+          pcl::transformPointCloud(*pending.descriptor_scan, *pending.descriptor_scan,
+                                   body_from_sensor.inverse().matrix().cast<float>().eval());
+          const auto candidates = reference_session_->retrieve(*pending.descriptor_scan, session_candidates_,
+                                                               session_crop_radius_ * .5);
+          result.generation = task.generation;
+          result.stamp = task.stamp;
+          result.registration.reason = "no_session_candidate";
+          for (const auto &candidate : candidates)
+          {
+            if (stopping_ || task.generation != generation_)
+              break;
+            CloudPtr keyframe(new PointCloudType);
+            if (pcl::io::loadPCDFile<PointType>(candidate.scan.string(), *keyframe) < 0)
+            {
+              RCLCPP_WARN(data_wrapper_->get_logger(), "Cannot load relocation candidate: %s", candidate.scan.c_str());
+              continue;
+            }
+            pcl::transformPointCloud(*keyframe, *keyframe, candidate.world_from_sensor.matrix().cast<float>().eval());
+            Eigen::Isometry3d yaw(Eigen::AngleAxisd(candidate.yaw, Eigen::Vector3d::UnitZ()));
+            task.world_from_local_hint = (candidate.world_from_sensor * yaw * body_from_sensor.inverse() *
+                                         task.local_from_current.inverse()).matrix();
+            task.coarse_reference = keyframe;
+            result = registerRelocation(task, settings_, session_crop_radius_, gravity_angle_);
+            const auto &checked = result.registration;
+            RCLCPP_INFO(data_wrapper_->get_logger(), "Relocation SOLiD candidate: id=%zu similarity=%.4f coarse_ms=%.1f fine_ms=%.1f stage=%s",
+                        candidate.id, candidate.similarity, checked.coarse_ms, checked.fine_ms, checked.reason.c_str());
+            if (checked.accepted)
+              break;
+          }
+        }
+        else
+          result = registerRelocation(task, settings_, crop_radius_, gravity_angle_);
       }
       catch (const std::exception &e)
       {
@@ -455,11 +503,12 @@ namespace LI2Sup
       const auto &r = result.registration;
       RCLCPP_INFO(data_wrapper_->get_logger(),
                   "Relocation registration %s: generation=%lu stamp=%.6f frames=%zu map_points=%zu scan_points=%zu coarse=%zu/%zu rmse=%.4f "
-                  "mse=%.4f overlap=%.3f current_overlap=%.3f stage=%s",
+                  "mse=%.4f overlap=%.3f current_overlap=%.3f stage=%s total_ms=%.1f",
                   decisionText(r.accepted, r.accepted ? "accepted" : "rejected").c_str(),
                   static_cast<unsigned long>(result.generation), result.stamp, task.frame_count,
                   task.local_map->size(), task.current_cloud->size(), r.coarse_inliers, r.pairs,
-                  r.coarse_rmse, r.mse, r.overlap, r.current_overlap, decisionText(r.accepted, r.reason).c_str());
+                  r.coarse_rmse, r.mse, r.overlap, r.current_overlap, decisionText(r.accepted, r.reason).c_str(),
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
       std::lock_guard<std::mutex> lock(registration_mutex_);
       // 成功结果需留给前端进行最新扫描复查，不能被稍后返回的失败结果覆盖。
       // A newer rejected task must not overwrite a successful older snapshot

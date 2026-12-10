@@ -57,6 +57,12 @@ class RawNCLTTests(unittest.TestCase):
         self.assertEqual(message.orientation_covariance[0], -1.)
         self.assertEqual(ros_stamp(1328211274582170).nanosec, 582_170_000)
 
+        oriented = imu_message(1_234_567, np.zeros(9), np.array([0., 0., np.pi / 2]))
+        self.assertEqual(oriented.orientation_covariance[0], 0.)
+        np.testing.assert_allclose([oriented.orientation.x, oriented.orientation.y,
+                                    oriented.orientation.z, oriented.orientation.w],
+                                   [0., 0., -np.sqrt(.5), np.sqrt(.5)])
+
     def test_scan_delivery_uses_acquisition_end_and_final_imu_bracket(self):
         with tempfile.TemporaryDirectory() as folder:
             raw = Path(folder) / 'hits.bin'
@@ -79,6 +85,10 @@ class RawNCLTTests(unittest.TestCase):
         np.testing.assert_allclose(front['sensors']['t_exts'], back['body_from_sensor'][:3])
         self.assertEqual(front['odom_frame_id'], back['odom_frame_id'])
         self.assertEqual(front['body_frame_id'], back['body_frame_id'])
+        super_lio = yaml.safe_load((root/'src/Location/SuperLIO/config/common/nclt_raw.yaml').read_text())['/**']['ros__parameters']
+        extrinsic = super_lio['lio.extrinsic.lidar_imu']
+        np.testing.assert_allclose(extrinsic[:3], front['sensors']['t_exts'])
+        np.testing.assert_allclose(np.array(extrinsic[3:]).reshape(3, 3, order='F'), matrix)
 
 
 if __name__ == '__main__':

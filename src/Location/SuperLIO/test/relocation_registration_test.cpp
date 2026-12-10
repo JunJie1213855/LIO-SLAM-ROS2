@@ -76,6 +76,20 @@ int main() {
         require(result.registration.coarse_ms > 0 && result.registration.pairs > 0,
                 "KISS coarse metrics were lost during fine registration");
       }
+      RelocationSnapshot indexed;
+      indexed.local_map = source;
+      indexed.current_cloud = source;
+      indexed.reference = target;
+      indexed.coarse_reference = target;
+      indexed.world_from_local_hint = truth.matrix();
+      const auto relocated = registerRelocation(indexed, kiss_settings, 15, 10);
+      require(relocated.registration.accepted && (relocated.registration.transform - truth.matrix()).norm() < .12,
+              "Retrieved keyframe did not initialize PCD crop refinement");
+      indexed.coarse_reference = one(0);
+      const auto rejected = registerRelocation(indexed, kiss_settings, 15, 10);
+      require(!rejected.registration.accepted && rejected.registration.reason == "few_points" &&
+                  rejected.registration.fine_ms == 0,
+              "Sparse retrieved keyframe bypassed coarse validation");
       require(!matcher.align(one(0), one(0), kiss_settings).accepted,
               "KISS accepted sparse input");
     } else {

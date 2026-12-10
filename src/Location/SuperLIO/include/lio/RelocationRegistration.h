@@ -24,6 +24,7 @@ namespace super_lio_slam
     Eigen::Isometry3d local_from_current = Eigen::Isometry3d::Identity(); // T_S_IM：与快照扫描同一时刻
     std::size_t frame_count = 0;
     RegistrationCloud::ConstPtr reference;
+    RegistrationCloud::ConstPtr coarse_reference; // optional retrieved keyframe in W
     std::optional<Eigen::Matrix4d> world_from_local_hint;
     Eigen::Vector3d local_gravity = Eigen::Vector3d(0, 0, -9.81);
   };

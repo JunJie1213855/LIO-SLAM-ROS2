@@ -101,11 +101,11 @@ export RELOCATION_CONFIG="$WS/src/Location/SuperLIO/config/relocation/relocation
 export REFERENCE_MAP="/absolute/path/to/reference_map.pcd"
 ros2 launch super_lio_slam relocation.launch.py \
   sensor_config:="$SENSOR_CONFIG" relocation_config:="$RELOCATION_CONFIG" \
-  map_path:="$REFERENCE_MAP" coarse_registration_method:=kiss_matcher \
+  map_path:="$REFERENCE_MAP" \
   use_sim_time:=true rviz:=true
 ```
 
-`kiss_matcher_voxel_size_m` 默认 `0.5` 米，控制 KISS-Matcher 内部采样尺度和特征邻域。`kiss_matcher_max_correspondences` 默认 `1000`，限制特征对应点数量。增大对应点上限会增加计算量。粗配准使用 `coarse_min_inliers`、`coarse_min_inlier_ratio`、`coarse_max_inlier_rmse_m` 和后续 GICP 质量验收。
+在 [relocation.yaml](config/relocation/relocation.yaml) 中，`coarse_registration_method` 默认且只接受 `kiss_matcher`。`kiss_matcher_voxel_size_m` 默认 `0.5` 米，控制 KISS-Matcher 内部采样尺度和特征邻域。`kiss_matcher_max_correspondences` 默认 `1000`，限制特征对应点数量。粗解按 `coarse_residual_threshold_m`、`coarse_min_inliers`、`coarse_min_inlier_ratio` 和 `coarse_max_inlier_rmse_m` 验收，通过后进入 GICP。使用旧自定义配置时，按 [粗配准配置迁移](../../RPGO/README.md#旧粗配准配置迁移) 更新参数。
 
 精配准默认使用 small_gicp 的 CPU GICP。可在 `config/relocation/relocation.yaml` 选择 `gicp`、`gicp_st` 或 `vgicp`，并调整线程数和 VGICP 体素尺寸。
 
@@ -133,6 +133,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `log_level` | `info` | 节点日志级别 |
 | `relocation_config` | `config/relocation/relocation.yaml` | 重定位入口的配准参数文件 |
 | `coarse_registration_method` | 空值，使用重定位 YAML | 粗配准方法为 `kiss_matcher` |
+| `reference_session` | 空值，使用重定位 YAML | 生成参考 PCD 的 RPGO Session 路径，可用于全局地点检索 |
 | `map_path` | 空 | 重定位入口覆盖参考 PCD 路径；空值沿用配置 |
 | `rviz_config` / `rviz_log_level` | `relocation.rviz` / `warn` | 重定位窗口的配置路径与日志级别 |
 
@@ -174,7 +175,7 @@ export RELOCATION_CONFIG="$WS/src/Location/SuperLIO/config/relocation/relocation
 export REFERENCE_MAP="$WS/maps/urbannav/se3_teaser/optimized_map.pcd"
 ros2 launch super_lio_slam relocation.launch.py \
   sensor_config:="$SENSOR_CONFIG" relocation_config:="$RELOCATION_CONFIG" \
-  map_path:="$REFERENCE_MAP" coarse_registration_method:=kiss_matcher \
+  map_path:="$REFERENCE_MAP" \
   use_sim_time:=true rviz:=true
 ```
 

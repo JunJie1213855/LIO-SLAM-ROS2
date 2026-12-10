@@ -2,6 +2,7 @@
 
 #include "super_lio.h"
 #include "lio/RelocationRegistration.h"
+#include "lio/RelocationSession.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -69,13 +70,21 @@ namespace LI2Sup
     double last_scan_time_ = -1, last_task_time_ = -1;
     bool tracking_good_ = false, have_prior_ = true;
     BASIC::SE3 prior_pose_, prior_local_pose_;
-    std::uint64_t generation_ = 1;
+    std::atomic<std::uint64_t> generation_{1};
     std::size_t local_frame_count_ = 0;
     std::mutex registration_mutex_;
     std::condition_variable registration_cv_;
     
     // 前台只保留一个最新待处理快照，后台只运行一个任务，避免慢配准积累无限队列。
-    std::optional<super_lio_slam::RelocationSnapshot> pending_task_;
+    struct RegistrationTask
+    {
+      super_lio_slam::RelocationSnapshot snapshot;
+      BASIC::CloudPtr descriptor_scan;
+    };
+    std::optional<RegistrationTask> pending_task_;
+    std::unique_ptr<super_lio_slam::RelocationSession> reference_session_;
+    int session_candidates_ = 4;
+    double session_crop_radius_ = 45.0;
     std::optional<super_lio_slam::RelocationResult> pending_result_;
     std::atomic<bool> stopping_{false};
     std::thread registration_thread_;

@@ -24,6 +24,9 @@ def _relocation_node(context):
     map_path=LaunchConfiguration('map_path').perform(context)
     if map_path:
         overrides['relocation.map_path']=map_path
+    session=LaunchConfiguration('reference_session').perform(context)
+    if session:
+        overrides['relocation.reference_session']=session
     mode=LaunchConfiguration('downsample_mode').perform(context)
     if mode:
         overrides['lio.downsample.mode']=mode
@@ -55,6 +58,8 @@ def generate_launch_description():
         DeclareLaunchArgument('coarse_registration_method',default_value='',choices=['','kiss_matcher'],
                               description='Coarse alignment method; empty uses relocation YAML'),
         DeclareLaunchArgument('map_path',default_value='',description='Absolute reference PCD path; empty uses YAML'),
+        DeclareLaunchArgument('reference_session',default_value='',
+                              description='RPGO Session in the reference map frame for SOLiD retrieval; empty uses YAML'),
         DeclareLaunchArgument('use_sim_time',default_value='false',choices=['true','false']),
         DeclareLaunchArgument('rviz',default_value='true',choices=['true','false']),
         DeclareLaunchArgument('rviz_config',default_value=PathJoinSubstitution([share,'rviz','relocation.rviz'])),

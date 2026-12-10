@@ -15,7 +15,7 @@
 | [SuperLIO](src/Location/SuperLIO/README.md) | 去畸变、IMU 传播、迭代 ESKF 和局部地图更新，也支持参考 PCD 重定位 | `super_lio_slam` |
 | [SE3LIO](src/Location/SE3LIO/README.md) | 基于 SE(3) 流形的 LiDAR–IMU 前端 | `se3_lio` |
 | [KISS-ICP](src/Location/KISS-ICP/ros/README.md) | 纯 LiDAR 里程计及累积地图显示 | `kiss_icp` |
-| [RPGO](src/RPGO/README.md) | 共用关键帧选择、GICP、TF 和位姿图，在线使用 iSAM2 增量求解，可选 PCM3D 或 Huber 处理回环 | `rpgo` |
+| [RPGO](src/RPGO/README.md) | 在线回环与离线补检共用 KISS-Matcher 粗配准和 small_gicp 精配准，也可直接精配准。在线使用 iSAM2 增量求解 | `rpgo` |
 | [Scan Context](src/Descriptor/SC/README.md) | 点云地点识别、航向估计及独立描述子提取 | `scancontext_ros2` |
 | [SOLiD](src/Descriptor/SOLID/README.md) | R-SOLiD 地点检索、A-SOLiD 航向估计，以及独立录制和对齐兼容入口 | `solid_ros`、`solid_multi_session` |
 | [SessionAlign](src/Lifelong/SessionAlign/README.md) | 共用入口和输出格式，分派给 SOLiD Multi-session 或 LT-SLAM | `session_align` |
