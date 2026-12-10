@@ -197,30 +197,17 @@ ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 BA 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)，
 求解器入口分别见 [HBA](../src/BA/HBA/README.md#parameters) 和 [BALM2](../src/BA/BALM/README.md#parameters)。
 
-以下命令接上一步。若对齐时改了 `output_dir`，也同步替换命令中的合并 Session 路径。Unitree L1 示例按参考会话帧数和雷达视场生成本次 Removert 参数：
+以下命令接上一步。若对齐时改了 `output_dir`，同步替换合并 Session 路径。
+Unitree L1 的示例把算法参数写在同一个任务文件，其他参数见 [update.yaml](../src/Lifelong/SessionAlign/config/update.yaml)。
 
 ```bash
-/usr/bin/python3 - "$RUN" <<'PY'
-from pathlib import Path
-import sys
-import yaml
-
-run = Path(sys.argv[1])
-alignment = yaml.safe_load((run / "aligned/session.yaml").read_text())
-reference = alignment["source_sessions"][alignment["reference_session"]]
-template = Path("src/Lifelong/LT-Mapper/ltremovert/config/params_ltmapper.yaml")
-config = yaml.safe_load(template.read_text())
-config["/**"]["ros__parameters"].update(
-    start_idx=0, end_idx=reference["keyframes"] - 1,
-    sequence_vfov=180.0, keyframe_gap=3, num_omp_cores=4,
-)
-(run / "removert.yaml").write_text(yaml.safe_dump(config))
-PY
-
 cat > "$RUN/update.yaml" <<'YAML'
 session: aligned
-params_file: removert.yaml
 output_dir: updated
+algorithm_parameters:
+  sequence_vfov: 180.0
+  keyframe_gap: 3
+  num_omp_cores: 4
 YAML
 
 ros2 launch session_align update.launch.py config:="$RUN/update.yaml"

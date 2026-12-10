@@ -80,12 +80,16 @@ cat > "$RUN_DIR/update.yaml" <<EOF_UPDATE
 session: "$RUN_DIR/aligned"
 query: "$QUERY"
 output_dir: "$RUN_DIR/updated"
+algorithm_parameters:
+  keyframe_gap: 3
+  sequence_vfov: 50.0
+  downsample_voxel_size: 0.10
 EOF_UPDATE
 
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 ```
 
-合并与更新完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。BA 使用 RViz，追加 `rviz:=false` 可关闭。旧对齐清单仍可以通过任务里的 `alignment` 字段传入 Removert。
+合并与更新完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。BA 使用 RViz，追加 `rviz:=false` 可关闭。更新参数及注释见 [update.yaml](config/update.yaml)。旧对齐清单仍可以通过任务里的 `alignment` 字段传入 Removert。
 
 ### 查看结果
 
@@ -126,7 +130,7 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `method` | align 必填 | `solid`、`ltslam`、`lamm` 或 `uni_mapper` |
 | `sessions` | align 必填 | Session 目录列表，第一项为参考 |
 | `algorithm_config` | align 可选 | 后端配置路径，Uni-Mapper 使用 JSON 配置目录 |
-| `algorithm_parameters` | align 可选 | 在任务 YAML 中覆盖选定后端的参数 |
+| `algorithm_parameters` | align / update 可选 | 在任务 YAML 中覆盖后端参数。同名字段优先于 `algorithm_config` 或 `params_file` |
 | `session` | update 必填 | 合并 Session 目录，旧结果也可用 `alignment` 指定清单 |
 | `copy_assets` | align / update，`false` | 复制扫描和描述子 |
 | `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |

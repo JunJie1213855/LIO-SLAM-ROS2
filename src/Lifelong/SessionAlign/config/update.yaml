@@ -1,4 +1,23 @@
+# 路径相对于本文件。输入目录应包含合并结果的 session.yaml。
 session: aligned
-output_dir: updated
-# params_file: removert.yaml
-# query: session-2
+output_dir: updated                # 必须是新目录
+# query: session-2                 # 多个查询会话时选定其一，名字见合并清单
+copy_assets: false                 # false 用符号链接复用扫描和描述子
+# params_file: removert.yaml       # 可选 ROS 参数文件，下面的同名参数优先
+
+algorithm_parameters:
+  start_idx: 0                     # 参考会话首帧，零基索引，包含
+  # end_idx: 311                   # 参考会话末帧，包含。省略时处理到末帧
+  keyframe_gap: 3                   # 参考帧及重叠区域内的查询帧采样步长。1 为逐帧
+  sequence_vfov: 50.0               # 距离图投影的垂直角跨度（度），按雷达视场调整
+  sequence_hfov: 360.0              # 距离图投影的水平角跨度（度）
+  downsample_voxel_size: 0.10       # 扫描加载时的下采样体素边长（米）
+  num_nn_points_within: 2          # HD/LD 的 KNN 一致性判断使用的近邻数
+  dist_nn_points_within: 0.04       # 近邻平均平方距离阈值（m²）。0.04 对应 0.2 m RMS
+  num_omp_cores: 4                  # OpenMP 投影线程数
+
+  stable_max_distance_m: 0.20       # 导出给 BA 的稳定点时，允许的最大匹配距离（米）
+  stable_min_points: 30            # 每个导出稳定帧至少保留的点数
+
+# 当前地图更新流程使用固定的 2.5 倍投影倍率，原生配置里的
+# remove_resolution_list / revert_resolution_list 不改变这条流程的倍率。

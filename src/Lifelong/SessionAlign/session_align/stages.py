@@ -22,9 +22,13 @@ def stage_config(stage, filename):
     if stage == 'align':
         return Namespace(output=output)
     if stage == 'update':
+        parameters = data.get('algorithm_parameters', {})
+        if not isinstance(parameters, dict) or any(not isinstance(key, str) for key in parameters):
+            raise ValueError(f'{filename}: expected a mapping for algorithm_parameters')
         return Namespace(output=output, alignment=path('session' if 'session' in data else 'alignment'),
                          copy_assets=data.get('copy_assets', False), query=data.get('query'),
-                         params_file=path('params_file') if data.get('params_file') else None)
+                         params_file=path('params_file') if data.get('params_file') else None,
+                         algorithm_parameters=parameters)
     method = data['method']
     visualization = data.get('visualization', 'after')
     if method not in ('balm2', 'hba') or visualization not in ('live', 'after'):

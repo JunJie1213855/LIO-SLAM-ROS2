@@ -126,6 +126,7 @@ def update(args):
     else:
         parameters.setdefault('start_idx', 0)
         parameters.setdefault('end_idx', pair[0]['keyframes'] - 1)
+    parameters.update(args.algorithm_parameters)
     output = args.output.resolve()
     with new_result(output, [source if standard else source.parent,
                              *(Path(row['session_dir']) for row in pair)]) as stage:
@@ -177,7 +178,7 @@ def update(args):
         export_session(stage, assets, data.get('method', 'unknown'), central, phase='removert',
                        copy_assets=getattr(args, 'copy_assets', False),
                        map_source=stage / 'updated_map.pcd', layers=layers, sampling=dict(
-                           keyframe_gap=parameters['keyframe_gap'] if parameters.get('use_keyframe_gap') else 1,
+                           keyframe_gap=parameters.get('keyframe_gap', 10),
                            start_idx=parameters['start_idx'], end_idx=parameters['end_idx']))
         # Legacy BA and RViz readers still use the Removert native filenames.
         (stage / 'updated_map.pcd').symlink_to('optimized_map.pcd')
