@@ -20,6 +20,8 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 
 | 测试 | 验证内容 |
 | --- | --- |
+| `test_session_recheck.py` 的合并图用例 | 独立轨迹恢复、原始边测量/信息保留、无虚假会话拼接边，以及 PCM/iSAM2 两分支 |
+| `test_session_align_posegraph.py` | 合并图标准命名、节点与边重编号、原测量保留、真实跨会话测量和旧结果恢复、连续再次合并、分来源时间戳检查 |
 | `test_nclt_se3_publisher.py` | 原始包解码、点字段及时间、IMU 坐标轴、发送顺序、前后端标定一致性 |
 | `test_rpgo_gui_core.py` | 屏幕矩形投影与深度过滤、多选区集合操作、精确离散查询帧、配置快照、空选区及输入目录保护 |
 | `test_session_recheck.py` | 已有描述子读取、全量轨迹/地图导出、源数据不变、拒绝覆盖/写入源目录、拒绝未完成或几何不匹配的 Session；需先编译 RPGO 离线工具 |

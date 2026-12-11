@@ -8,6 +8,7 @@
 #include "rpgo/utils/RegistrationLog.hpp"
 #include "solid/extractor.hpp"
 #include <algorithm>
+#include <Eigen/Cholesky>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -58,6 +59,8 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
   B(cloud_voxel_size, "keyframe_cloud_voxel_size");
   B(cloud_max_points, "keyframe_cloud_max_points");
   B(graph_solver, "graph_solver");
+  if (b["enable_pcm"])
+    s.graph_solver = b["enable_pcm"].as<bool>() ? "kimera_pcm" : "isam2";
   B(pcm_odom_threshold, "pcm_odom_threshold");
   B(pcm_lc_threshold, "pcm_lc_threshold");
   B(prior_translation_sigma, "graph_prior_translation_sigma");
@@ -186,7 +189,8 @@ std::vector<int64_t> stamps(const fs::path &p) {
     const auto sec = std::stoll(t.substr(0, dot));
     require(sec >= 0 && sec < 9223372036LL, "Timestamp outside ns range");
     const int64_t ns = sec * 1000000000LL + std::stoll(fraction);
-    require(out.empty() || ns >= out.back(), "Times move backwards");
+    // Offline merged sessions retain independent source clocks. Timestamps are
+    // recording metadata, not ordering or candidate-selection criteria.
     out.push_back(ns);
   }
   return out;
@@ -203,67 +207,78 @@ struct Descriptor {
 struct Edge {
   size_t h, q;
   Eigen::Matrix4d transform;
+  PoseCovariance information;
+  std::string record;
+  bool odometry = false;
 };
-std::vector<Edge> loops(const fs::path &p, size_t count, const Eigen::Isometry3d &ext) {
+void sourceBoundaries(const fs::path& session, const YAML::Node& meta,
+                      size_t offset, size_t count, std::vector<bool>& starts, int depth=0) {
+  require(depth < 32, "Cyclic or excessively nested source Session metadata");
+  const auto sources=meta["source_sessions"];
+  if (!sources || !sources.size()) { starts.at(offset)=true; return; }
+  size_t cursor=0;
+  for (const auto& item:sources) {
+    const auto entry=item.second;
+    if (!entry["aligned"].as<bool>()) continue;
+    const auto begin=entry["first_keyframe"].as<size_t>(), n=entry["keyframes"].as<size_t>();
+    require(begin==cursor && n>0 && n<=count-cursor,"Invalid source Session ranges");
+    fs::path path=entry["session_dir"].as<std::string>();
+    if (path.is_relative()) path=session/path;
+    YAML::Node child;
+    if (fs::is_regular_file(path/"session.yaml")) child=YAML::LoadFile((path/"session.yaml").string());
+    sourceBoundaries(path,child,offset+begin,n,starts,depth+1);
+    cursor+=n;
+  }
+  require(cursor==count,"Source Session ranges do not cover graph");
+}
+std::vector<Edge> readGraph(const fs::path &p, size_t count, const Settings& s) {
   std::ifstream f(p);
   require(bool(f), "Missing saved pose graph");
   std::vector<Edge> out;
   std::vector<bool> seen(count);
-  std::map<std::pair<size_t, size_t>, std::vector<double>> saved_loops;
-  size_t duplicate_records = 0;
+  std::map<std::pair<size_t,size_t>,std::vector<double>> records;
+  size_t duplicate_records=0;
   std::string line;
-  while (std::getline(f, line)) {
-    if (line.empty() || line[0] == '#')
-      continue;
+  const auto ext=s.body_from_sensor;
+  const auto A=gtsam::Pose3(ext.matrix()).AdjointMap().inverse().eval();
+  while (std::getline(f,line)) {
     std::istringstream in(line);
-    std::string tag;
-    in >> tag;
-    if (tag == "VERTEX_SE3:QUAT") {
-      size_t i;
-      in >> i;
-      require(bool(in) && i < count && !seen[i], "Invalid/duplicate graph vertex");
-      seen[i] = true;
-    } else if (tag == "EDGE_SE3:QUAT") {
-      size_t h, q;
-      double x, y, z, qx, qy, qz, qw;
-      in >> h >> q >> x >> y >> z >> qx >> qy >> qz >> qw;
-      require(bool(in) && h < count && q < count && q > h, "Invalid saved edge");
-      Eigen::Quaterniond quat(qw, qx, qy, qz);
-      require(std::isfinite(quat.norm()) && std::abs(quat.norm() - 1) < 1e-3,
-              "Invalid edge quaternion");
-      auto t = Eigen::Isometry3d::Identity();
-      t.linear() = quat.normalized().toRotationMatrix();
-      t.translation() << x, y, z;
-      require(validRigidTransform(t.matrix()), "Invalid edge transform");
-      if (q > h + 1) {
-        // Compare the full saved measurement, including the information matrix,
-        // even though graph restoration applies the noise from the current YAML.
-        std::vector<double> record{x, y, z, qx, qy, qz, qw};
-        std::string information;
-        std::getline(in, information, '#');
-        std::istringstream fields(information);
-        const auto pair = std::to_string(h) + " -> " + std::to_string(q);
-        while (fields >> std::ws && !fields.eof()) {
-          double value;
-          require(bool(fields >> value) && std::isfinite(value), "Invalid saved loop information for " + pair);
-          record.push_back(value);
-        }
-        const auto [first, inserted] = saved_loops.try_emplace({h, q}, std::move(record));
-        if (!inserted) {
-          require(first->second == record, "Conflicting saved loop " + pair +
-                                             ": repeated edge has different measurement or information");
-          ++duplicate_records;
-          continue;
-        }
-        out.push_back({h, q, (ext * t * ext.inverse()).matrix()});
+    std::string tag; in>>tag;
+    if (tag.empty() || tag[0]=='#') continue;
+    if (tag=="VERTEX_SE3:QUAT") {
+      size_t i; in>>i;
+      require(bool(in) && i<count && !seen[i],"Invalid/duplicate graph vertex"); seen[i]=true;
+    } else if (tag=="EDGE_SE3:QUAT") {
+      size_t h,q; double x,y,z,qx,qy,qz,qw;
+      in>>h>>q>>x>>y>>z>>qx>>qy>>qz>>qw;
+      require(bool(in) && h<count && q<count && q>h,"Invalid saved edge");
+      Eigen::Quaterniond quat(qw,qx,qy,qz);
+      require(std::isfinite(quat.norm()) && std::abs(quat.norm()-1)<1e-3,"Invalid edge quaternion");
+      auto t=Eigen::Isometry3d::Identity(); t.linear()=quat.normalized().toRotationMatrix();t.translation()<<x,y,z;
+      require(validRigidTransform(t.matrix()),"Invalid edge transform");
+      std::vector<double> record{x,y,z,qx,qy,qz,qw};
+      std::string rest; std::getline(in,rest,'#'); std::istringstream fields(rest);
+      while (fields>>std::ws && !fields.eof()) {
+        double value;require(bool(fields>>value)&&std::isfinite(value),"Invalid saved loop information");record.push_back(value);
       }
-    } else
-      throw std::runtime_error("Unsupported graph record: " + tag);
+      require(record.size()==28,"Saved edges require 21 information matrix entries");
+      auto found=records.find({h,q});
+      if (found!=records.end()) {
+        require(found->second==record,"Conflicting saved loop "+std::to_string(h)+" -> "+std::to_string(q)+
+          ": repeated edge has different measurement or information");++duplicate_records;continue;
+      }
+      records.emplace(std::pair{h,q},record);
+      PoseCovariance sensor=PoseCovariance::Zero(); size_t k=7;
+      for(int r=0;r<6;++r)for(int c=r;c<6;++c) sensor(r,c)=sensor(c,r)=record[k++];
+      PoseCovariance reordered;
+      for(int r=0;r<6;++r)for(int c=0;c<6;++c) reordered(r,c)=sensor((r+3)%6,(c+3)%6);
+      const PoseCovariance info=A.transpose()*reordered*A;
+      require(Eigen::LLT<PoseCovariance>(info).info()==Eigen::Success,"Saved edge information is not positive definite");
+      out.push_back({h,q,(ext*t*ext.inverse()).matrix(),info,line,false});
+    } else throw std::runtime_error("Unsupported graph record: "+tag);
   }
-  require(std::all_of(seen.begin(), seen.end(), [](bool x) { return x; }),
-          "Graph/pose vertex count mismatch");
-  if (duplicate_records > 0)
-    std::cout << "Skipped " << duplicate_records << " duplicate saved loop records" << std::endl;
+  require(std::all_of(seen.begin(),seen.end(),[](bool x){return x;}),"Graph/pose vertex count mismatch");
+  if(duplicate_records)std::cout<<"Skipped "<<duplicate_records<<" duplicate saved loop records"<<std::endl;
   return out;
 }
 void writePoses(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
@@ -279,7 +294,7 @@ void writePoses(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
   }
 }
 void graphFile(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
-               const std::vector<Eigen::Isometry3d> &raw,
+               const std::vector<Edge> &saved_edges,
                const std::map<std::pair<size_t, size_t>, Eigen::Matrix4d> &measurements,
                const std::vector<std::pair<size_t, size_t>> &active, const Settings &s) {
   std::ofstream f(p);
@@ -303,11 +318,15 @@ void graphFile(const fs::path &p, const std::vector<Eigen::Isometry3d> &v,
         f << ' ' << (r == c ? 1 / std::pow(r < 3 ? ts : rs, 2) : 0);
     f << '\n';
   };
-  for (size_t i = 1; i < raw.size(); ++i)
-    edge(i - 1, i, (raw[i - 1].inverse() * raw[i]).matrix(), s.odom_translation_sigma,
-         s.odom_rotation_sigma);
-  for (auto [h, q] : active)
-    edge(h, q, measurements.at({h, q}), s.loop_translation_sigma, s.loop_rotation_sigma);
+  std::set<std::pair<size_t,size_t>> written;
+  for (const auto& e:saved_edges) {
+    if (e.odometry || std::find(active.begin(),active.end(),std::pair{e.h,e.q})!=active.end()) {
+      f<<e.record<<'\n';written.emplace(e.h,e.q);
+    }
+  }
+  for(auto [h,q]:active)
+    if(!written.count({h,q}))
+      edge(h,q,measurements.at({h,q}),s.loop_translation_sigma,s.loop_rotation_sigma);
 }
 void saveSessionData(const fs::path &session, const fs::path &output, size_t count,
                      const YAML::Node &source_manifest, const Settings &s, bool incremental) {
@@ -398,6 +417,12 @@ int main(int argc, char **argv) {
     require(!fs::exists(session / "session.incomplete"), "Session not finalized");
     YAML::Node report;
     auto s = settings(fs::canonical(args.at("--config-root")), report["configuration"]);
+    report["pcm_enabled"] = s.graph_solver == "kimera_pcm";
+    s.loop_min_time_separation_s = 0;
+    s.submap.max_duration = 0;
+    report["timestamp_policy"] = "record_only";
+    report["time_filter_enabled"] = false;
+    report["submap_time_limit_enabled"] = false;
     if (args.count("--descriptor"))
       s.descriptor = args.at("--descriptor");
     if (args.count("--coarse-registration-method"))
@@ -405,7 +430,7 @@ int main(int argc, char **argv) {
     validateRegistrationSettings(s.registration);
     require(s.descriptor == "solid" || s.descriptor == "sc", "Descriptor must be solid or sc");
     require(s.target_window == "past" || s.target_window == "auto", "Invalid target window");
-    require(s.submap.max_frames > 0 && s.submap.max_duration > 0 && s.submap.max_travel > 0 &&
+    require(s.submap.max_frames > 0 && s.submap.max_travel > 0 &&
                 s.registration_top_k > 0 && s.registration_budget_ms > 0 &&
                 s.loop_min_interval >= 0 && s.candidate_radius_m > 0,
             "Invalid query/window limits");
@@ -415,7 +440,7 @@ int main(int argc, char **argv) {
                 std::isfinite(s.solid_min_similarity) && s.solid_min_similarity >= 0 &&
                 s.solid_min_similarity <= 1 && s.sc_distance_threshold > 0 &&
                 s.sc_distance_threshold <= 2 && std::isfinite(s.candidate_radius_m) &&
-                std::isfinite(s.loop_min_time_separation_s) && s.loop_min_time_separation_s >= 0,
+                std::isfinite(s.loop_min_time_separation_s),
             "Invalid descriptor retrieval parameters");
     for (double sigma :
          {s.prior_translation_sigma, s.prior_rotation_sigma, s.odom_translation_sigma,
@@ -424,6 +449,11 @@ int main(int argc, char **argv) {
     auto raw = poses(session / "odom_poses.txt"), saved = poses(session / "optimized_poses.txt");
     const auto times = stamps(session / "times.txt");
     const auto manifest = YAML::LoadFile((session / "session.yaml").string());
+    if (manifest["source_sessions"] && fs::is_regular_file(session/"summary.yaml")) {
+      const auto previous=YAML::LoadFile((session/"summary.yaml").string());
+      require(previous["graph_restore_policy"] && previous["graph_restore_policy"].as<std::string>()=="saved_edges_multitrack",
+              "Legacy merged correction may contain synthetic boundary edges; use the original merged Session");
+    }
     size_t n = raw.size();
     require(saved.size() == n && times.size() == n && manifest["keyframes"].as<size_t>() == n,
             "Session count mismatch");
@@ -506,7 +536,28 @@ int main(int argc, char **argv) {
       raw[i] = raw[i] * s.body_from_sensor.inverse();
       saved[i] = saved[i] * s.body_from_sensor.inverse();
     }
-    const auto old = loops(session / "posegraph.g2o", n, s.body_from_sensor);
+    auto saved_edges=readGraph(session/"posegraph.g2o",n,s);
+    std::vector<bool> starts(n,false);
+    sourceBoundaries(session,manifest,0,n,starts);
+    std::set<std::pair<size_t,size_t>> adjacency;
+    for(const auto& e:saved_edges)if(e.q==e.h+1)adjacency.emplace(e.h,e.q);
+    std::vector<size_t> tracks(n),track_begin(n),track_end(n);
+    for(size_t i=1;i<n;++i)
+      tracks[i]=tracks[i-1]+(starts[i] || !adjacency.count({i-1,i}));
+    for(size_t i=0;i<n;++i)track_begin[i]=(i && tracks[i]==tracks[i-1])?track_begin[i-1]:i;
+    for(size_t i=n;i-->0;)track_end[i]=(i+1<n && tracks[i]==tracks[i+1])?track_end[i+1]:i+1;
+    std::vector<Edge> old;
+    std::vector<GraphOptimizer::SavedEdge> factors;
+    for(auto& e:saved_edges) {
+      e.odometry=e.q==e.h+1 && tracks[e.h]==tracks[e.q];
+      factors.push_back({e.h,e.q,e.transform,e.information,e.odometry});
+      if(!e.odometry)old.push_back(e);
+    }
+    report["graph_restore_policy"]="saved_edges_multitrack";
+    report["source_tracks"]=tracks.back()+1;
+    report["saved_graph_edges"]=saved_edges.size();
+    report["restored_odometry_edges"]=saved_edges.size()-old.size();
+    report["synthetic_boundary_edges"]=0;
     std::map<std::pair<size_t, size_t>, Eigen::Matrix4d> measurements;
     for (const auto &e : old)
       measurements.emplace(std::pair{e.h, e.q}, e.transform);
@@ -525,20 +576,16 @@ int main(int argc, char **argv) {
     std::cout << "Loaded " << n << " cached " << s.descriptor << " descriptors and " << old.size()
               << " existing loops; restoring graph" << std::endl;
     GraphOptimizer graph(s);
-    for (size_t i = 0; i < n; ++i) {
-      const auto update_begin = Clock::now();
-      graph.addNode(i, raw[i], i ? raw[i - 1] : raw[i], i ? saved[i - 1] : raw[i]);
-      timing.add("odometry_update", i, times[i], elapsed(update_begin));
+    const auto restore_begin=Clock::now();
+    graph.restoreSavedGraph(saved,factors,tracks);
+    const double restore_ms=elapsed(restore_begin);
+    for(size_t i=0;i<old.size();++i) {
+      const auto& e=old[i];
+      timing.add("pgo_restore",e.q,times[e.q],restore_ms/std::max<size_t>(1,old.size()),e.h,i+1,graph.activeLoops().size());
     }
-    for (size_t i = 0; i < old.size(); ++i) {
-      const auto &e = old[i];
-      const auto graph_begin = Clock::now();
-      graph.addLoop(e.h, e.q, e.transform);
-      const double graph_ms = elapsed(graph_begin);
-      timing.add("pgo_restore", e.q, times[e.q], graph_ms, e.h, i + 1, graph.activeLoops().size());
-      if (i % 10 == 0)
-        std::cout << "Restored loops " << i + 1 << '/' << old.size() << std::endl;
-    }
+    std::cout<<"Restored saved graph: tracks="<<(tracks.back()+1)<<" edges="<<saved_edges.size()
+             <<" odometry="<<(saved_edges.size()-old.size())<<" active_loops="<<graph.activeLoops().size()
+             <<" synthetic_boundary_edges=0"<<std::endl;
     auto estimate = [&]() {
       auto values = graph.estimate();
       std::vector<Eigen::Isometry3d> v;
@@ -593,17 +640,18 @@ int main(int argc, char **argv) {
     auto window = [&](size_t anchor, bool forward, size_t query) {
       SubmapWindow w(s.submap);
       const size_t max = s.submap.max_frames,
-                   first = forward ? anchor : (anchor + 1 > max ? anchor + 1 - max : 0),
-                   last = forward ? anchor + std::min(max, query - anchor) - 1 : anchor;
+                   first = forward ? anchor : std::max(track_begin[anchor],anchor + 1 > max ? anchor + 1 - max : 0),
+                   last = forward ? std::min(track_end[anchor]-1,anchor + std::min(max, query-anchor)-1) : anchor;
       double travel = 0;
       for (size_t j = first; j <= last; ++j) {
         if (forward && j > first) {
           travel += (raw[j].translation() - raw[j - 1].translation()).norm();
-          if (travel > s.submap.max_travel ||
-              (times[j] - times[first]) * 1e-9 > s.submap.max_duration)
+          if (travel > s.submap.max_travel)
             break;
         }
-        w.append({j, (times[j] - times[0]) * 1e-9, raw[j], cloud(j)});
+        // The shared online window requires an ordered stamp. Use frame order
+        // internally, with its duration limit disabled; keep times.txt unchanged.
+        w.append({j, static_cast<double>(j), raw[j], cloud(j)});
       }
       return w;
     };
@@ -641,8 +689,6 @@ int main(int argc, char **argv) {
       }
       bool has_history = false, inside_radius = false, has_unused_pair = false;
       for (size_t h = 0; h + 1 < q; ++h) {
-        if ((long double)(times[q] - times[h]) <= (long double)s.loop_min_time_separation_s * 1e9)
-          continue;
         has_history = true;
         const double distance = (saved[h].translation() - saved[q].translation()).norm();
         if (!(distance <= s.candidate_radius_m))
@@ -790,7 +836,7 @@ int main(int argc, char **argv) {
     timing.add("pose_update", n - 1, times.back(), elapsed(estimate_begin));
     const auto active = graph.activeLoops();
     writePoses(output / "optimized_poses.txt", final, s.body_from_sensor);
-    graphFile(output / "posegraph.g2o", final, raw, measurements, active, s);
+    graphFile(output / "posegraph.g2o", final, saved_edges, measurements, active, s);
     std::ofstream csv(output / "candidates.csv");
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << "historical,query,descriptor_distance,initial,coarse_stage,fine_stage,source_overlap,"

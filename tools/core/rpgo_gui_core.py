@@ -163,6 +163,10 @@ def find_previous_result(session, output_root):
         except (OSError, ValueError):
             continue
         if isinstance(job, dict) and job.get('session') == str(session):
+            metadata = yaml.safe_load((result/'session.yaml').read_text())
+            report = yaml.safe_load((result/'summary.yaml').read_text())
+            if metadata.get('source_sessions') and report.get('graph_restore_policy') != 'saved_edges_multitrack':
+                continue
             return result
     return None
 
@@ -178,6 +182,9 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
             raise ValueError('Previous correction result is not finalized.')
         if len(previous.poses) != len(info.poses):
             raise ValueError('Previous correction result has a different keyframe count.')
+        report = yaml.safe_load((previous.path/'summary.yaml').read_text())
+        if previous.manifest.get('source_sessions') and report.get('graph_restore_policy') != 'saved_edges_multitrack':
+            raise ValueError('This merged correction used legacy graph recovery. Reload the original merged Session and start a fresh correction.')
         info = previous
     ids = sorted(set(int(i) for i in selected))
     if not ids or any(i < 0 or i >= len(info.poses) for i in ids):
@@ -188,6 +195,14 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
     if not np.isfinite(map_voxel) or map_voxel < 0:
         raise ValueError('Map voxel must be finite and nonnegative.')
     config = copy.deepcopy(profiles)
+    backend = config['backend']
+    if 'enable_pcm' in backend:
+        if type(backend['enable_pcm']) is not bool:
+            raise ValueError('enable_pcm must be true or false.')
+        backend['graph_solver'] = 'kimera_pcm' if backend['enable_pcm'] else 'isam2'
+    # Offline candidate/submap construction uses frame order, not sensor clocks.
+    config['backend']['loop_min_time_separation_s'] = 0.
+    config['registration']['registration_submap_max_duration_s'] = 0.
     descriptor = config['descriptor'].get('descriptor', 'solid')
     if descriptor not in info.descriptors:
         raise ValueError('Selected descriptor cache is absent: ' + descriptor)

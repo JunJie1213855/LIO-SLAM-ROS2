@@ -32,7 +32,7 @@ from .rpgo_gui_log import LoopLog, wrap_log
 PARAMETERS = [
     ('Registration', 'registration', 'registration_algorithm', 'Algorithm', 'choice', ['gicp', 'gicp_st', 'vgicp'], None),
     ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
-    ('Registration', 'backend', 'graph_solver', 'Graph solver', 'choice', ['kimera_pcm', 'isam2'], None),
+    ('Registration', 'backend', 'enable_pcm', 'Enable PCM', 'bool', None, None),
     ('Registration', 'registration', 'coarse_registration_method', 'Coarse registration', 'choice',
      ['none', 'kiss_matcher'], None),
     ('Registration', 'registration', 'registration_target_window', 'History window', 'choice', ['auto', 'past'], None),
@@ -52,12 +52,10 @@ PARAMETERS = [
     ('Quality / GICP', 'registration', 'gicp_max_iterations', 'GICP iterations', 'int', 1, 200),
     ('Quality / GICP', 'registration', 'gicp_correspondence_randomness', 'Covariance neighbors', 'int', 4, 100),
     ('Submaps', 'registration', 'registration_submap_max_keyframes', 'Maximum frames', 'int', 1, 20),
-    ('Submaps', 'registration', 'registration_submap_max_duration_s', 'Maximum time (s)', 'float', .01, 1000),
     ('Submaps', 'registration', 'registration_submap_max_travel_distance_m', 'Maximum travel (m)', 'float', .01, 1000),
     ('Submaps', 'registration', 'registration_max_source_points', 'Source point cap', 'int', 100, 100000),
     ('Submaps', 'registration', 'registration_max_target_points', 'Target point cap', 'int', 100, 200000),
     ('Retrieval / PCM', 'backend', 'loop_candidate_radius_m', 'Optimized pose radius (m)', 'float', .1, 10000),
-    ('Retrieval / PCM', 'backend', 'loop_min_time_separation_s', 'Time separation (s)', 'float', 0, 100000),
     ('Retrieval / PCM', 'backend', 'loop_min_interval', 'Loop cooldown (frames)', 'int', 0, 10000),
     ('Retrieval / PCM', 'backend', 'pcm_lc_threshold', 'PCM loop threshold', 'float', .001, 10000),
     ('Retrieval / PCM', 'backend', 'pcm_odom_threshold', 'PCM odom (-1 off)', 'float', -1, 10000),
@@ -230,6 +228,7 @@ class OfflineRPGOWindow(MapWindow):
             value = self.profiles[group].get(key)
             if value is None:
                 defaults = {'coarse_registration_method': 'none', 'coarse_min_inlier_ratio': .05,
+                            'enable_pcm': self.profiles['backend'].get('graph_solver', 'kimera_pcm') == 'kimera_pcm',
                             'kiss_matcher_voxel_size_m': .5,
                             'kiss_matcher_max_correspondences': 1000}
                 value = defaults.get(key, low if kind in ('int', 'float') else False)
@@ -239,6 +238,7 @@ class OfflineRPGOWindow(MapWindow):
             self.run_controls.append(widget)
         self.fields[('registration', 'coarse_registration_method')][0].set_on_selection_changed(
             lambda *_: self.update_coarse_controls())
+        self.fields[('backend', 'enable_pcm')][0].set_on_checked(lambda _: self.update_pcm_controls())
         io = self.section('Input / output', False)
         io.add_child(gui.Label('Sensor-to-body adapter YAML:'))
         self.adapter_edit = gui.TextEdit()
@@ -511,6 +511,7 @@ class OfflineRPGOWindow(MapWindow):
         busy = self.running or self.loading
         for widget in self.run_controls:
             widget.enabled = not busy
+        self.update_pcm_controls()
         self.run_button.enabled = not busy and bool(self.selected) and bool(self.capabilities)
         self.cancel_button.enabled = busy
         self.open_button.enabled = self.latest_result is not None
@@ -732,6 +733,11 @@ class OfflineRPGOWindow(MapWindow):
             return handled
         return ignored
 
+    def update_pcm_controls(self):
+        enabled = self.fields[('backend', 'enable_pcm')][0].checked and not (self.running or self.loading)
+        for key in ('pcm_lc_threshold', 'pcm_odom_threshold'):
+            self.fields[('backend', key)][0].enabled = enabled
+
     def collect_profiles(self):
         profiles = copy.deepcopy(self.profiles)
         for (group, key), (widget, kind) in self.fields.items():
@@ -740,6 +746,7 @@ class OfflineRPGOWindow(MapWindow):
             elif kind == 'int': value = int(widget.int_value)
             else: value = float(widget.double_value)
             profiles[group][key] = value
+        profiles['backend']['graph_solver'] = 'kimera_pcm' if profiles['backend']['enable_pcm'] else 'isam2'
         profiles['adapter'] = yaml.safe_load(Path(self.adapter_edit.text_value).expanduser().read_text())['loop_backend_node']['ros__parameters']
         return profiles
 

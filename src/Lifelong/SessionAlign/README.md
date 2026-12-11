@@ -63,6 +63,7 @@ ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ├── SCs/
 ├── SOLiDs/
 ├── optimized_map.pcd
+├── posegraph.g2o
 ├── optimized_poses.txt
 ├── odom_poses.txt
 ├── times.txt
@@ -71,7 +72,18 @@ ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 └── changes/                      # 变化点云（更新阶段）
 ```
 
-合并后的帧从零连续编号。`session.yaml` 的 `source_sessions` 记录原 Session 路径、每段帧号范围和对齐状态。合并地图使用对齐后的位姿重建。扫描和兼容的描述子以链接复用，设置 `copy_assets: true` 可复制文件。Removert 根据清单重新读取参与更新的源会话，因此运行地图更新前需保留原 Session 路径。合并器处理的后端因子不完整时，标准结果仅导出真实位姿和诊断报告。旧目录名 `SCDs/` 和旧图文件名仍可作为输入。
+合并后的帧从零连续编号。`session.yaml` 的 `source_sessions` 记录原 Session 路径、每段帧号范围和对齐状态。合并地图使用对齐后的位姿重建。扫描和兼容的描述子以链接复用，设置 `copy_assets: true` 可复制文件。Removert 根据清单重新读取参与更新的源会话，因此运行地图更新前需保留原 Session 路径。旧目录名 `SCDs/` 和旧图文件名仍可作为输入。
+
+合并和更新 Session 均输出标准文件 `posegraph.g2o`，可作为下一次对齐的输入。
+图节点使用当前优化位姿，来源图边保留测量与信息矩阵，仅重编号，不在不同来源的拼接边界自动添加里程计边。
+SOLiD 新版诊断 CSV 保存跨会话配准变换，导出时保留被接收的实际测量。
+旧 CSV 没有测量变换时，由已对齐位姿重建对应约束；未提供跨会话因子的其他后端使用对齐位姿建立连接约束。
+这些重建项会在图文件注释和清单的 `posegraph` 统计中标明，不等同于原始配准测量。
+来源图本身缺失时，按该来源的轨迹重建内部相邻约束。
+读取时优先 `posegraph.g2o`，仍兼容 `singlesession_posegraph.g2o`；新合并输出不再使用旧文件名。
+
+合并结果保留各来源的原始时间戳，允许来源边界发生时钟回跳；再次对齐时按清单中的来源帧范围递归检查，
+每个原始会话内部仍要求时间戳不递减，不通过改写时间戳掩盖错误。
 
 ### 运行更新
 

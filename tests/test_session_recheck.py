@@ -58,9 +58,9 @@ class SessionRecheckTest(unittest.TestCase):
                                *extra], capture_output=True, text=True, timeout=30)
 
     def test_query_diagnostics_report_which_retrieval_gate_removed_history(self):
-        result = self.run_tool(self.root / 'time', query=2)
+        result = self.run_tool(self.root / 'time', query=0)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('QueryStatus query=2 reason=no_history', result.stdout)
+        self.assertIn('QueryStatus query=0 reason=no_history', result.stdout)
 
         params = {'loop_min_time_separation_s': 0., 'loop_candidate_radius_m': 1.}
         (self.config / 'backend/nclt.yaml').write_text(
@@ -72,6 +72,73 @@ class SessionRecheckTest(unittest.TestCase):
         report = yaml.safe_load((output / 'summary.yaml').read_text())
         self.assertEqual(report['query_outcomes'], {'outside_optimized_radius': 1})
         self.assertEqual(report['attempted_candidates'], 0)
+
+    def test_merged_saved_graph_keeps_edges_and_independent_odometry_tracks(self):
+        import shutil
+        meta=yaml.safe_load((self.session/'session.yaml').read_text())
+        meta['keyframes']=4
+        meta['source_sessions']={
+            'A':dict(session_dir=str(self.root/'A'),keyframes=2,aligned=True,first_keyframe=0),
+            'B':dict(session_dir=str(self.root/'B'),keyframes=2,aligned=True,first_keyframe=2)}
+        (self.session/'session.yaml').write_text(yaml.safe_dump(meta,sort_keys=False))
+        for folder,extension in [('Scans','pcd'),('SCs','scd')]:
+            shutil.copyfile(self.session/folder/f'000002.{extension}',self.session/folder/f'000003.{extension}')
+        for filename,positions in [('odom_poses.txt',[0,1,0,1]),('optimized_poses.txt',[0,1,10,11])]:
+            (self.session/filename).write_text(''.join(f'1 0 0 {x} 0 1 0 0 0 0 1 0\n' for x in positions))
+        (self.session/'times.txt').write_text('0\n1\n0\n1\n')
+        info=' '.join(str(20+i) if i==j else '0' for i in range(6) for j in range(i,6))
+        original_edges=[f'EDGE_SE3:QUAT 0 1 1 0 0 0 0 0 1 {info}',
+                        f'EDGE_SE3:QUAT 2 3 1 0 0 0 0 0 1 {info}',
+                        f'EDGE_SE3:QUAT 0 2 10 0 0 0 0 0 1 {info}']
+        vertices=[f'VERTEX_SE3:QUAT {i} {x} 0 0 0 0 0 1' for i,x in enumerate([0,1,10,11])]
+        (self.session/'posegraph.g2o').write_text('\n'.join(vertices+original_edges)+'\n')
+        for pcm in (False,True):
+            with self.subTest(pcm=pcm):
+                (self.config/'backend/nclt.yaml').write_text(yaml.safe_dump({
+                    'loop_backend_node':{'ros__parameters':{'enable_pcm':pcm}}}))
+                output=self.root/('merged_pcm' if pcm else 'merged_isam')
+                result=self.run_tool(output,query=0)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                report=yaml.safe_load((output/'summary.yaml').read_text())
+                self.assertEqual(report['source_tracks'],2)
+                self.assertEqual(report['restored_odometry_edges'],2)
+                self.assertEqual(report['synthetic_boundary_edges'],0)
+                self.assertEqual(report['graph_restore_policy'],'saved_edges_multitrack')
+                edges=[line for line in (output/'posegraph.g2o').read_text().splitlines() if line.startswith('EDGE_')]
+                self.assertEqual(set(edges),set(original_edges))
+                poses=[list(map(float,line.split())) for line in (output/'optimized_poses.txt').read_text().splitlines()]
+                self.assertAlmostEqual(poses[2][3],10,places=5)
+
+    def test_pcm_can_be_enabled_or_disabled_for_offline_only(self):
+        for enabled, configured, expected in [(False,'kimera_pcm','isam2'),(True,'isam2','kimera_pcm')]:
+            with self.subTest(enabled=enabled):
+                (self.config/'backend/nclt.yaml').write_text(yaml.safe_dump({
+                    'loop_backend_node': {'ros__parameters': {'enable_pcm':enabled,'graph_solver':configured}}}))
+                output=self.root/('pcm_on' if enabled else 'pcm_off')
+                result=self.run_tool(output,query=0)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                self.assertEqual(yaml.safe_load((output/'summary.yaml').read_text())['pcm_enabled'],enabled)
+                self.assertEqual(yaml.safe_load((output/'session.yaml').read_text())['graph_solver'],expected)
+
+    def test_offline_accepts_backwards_and_equal_times_without_time_filters(self):
+        (self.config/'backend/nclt.yaml').write_text(yaml.safe_dump({
+            'loop_backend_node': {'ros__parameters': {'loop_min_time_separation_s': 1000000.}}}))
+        (self.config/'registration/nclt.yaml').write_text(yaml.safe_dump({
+            'loop_backend_node': {'ros__parameters': {'coarse_registration_method': 'none',
+                'registration_submap_max_duration_s': .000001, 'registration_submap_max_keyframes': 2,
+                'registration_min_points': 100}}}))
+        for label, stamps in [('backwards','2.0\n1.0\n0.0\n'),('equal','5.0\n5.0\n5.0\n')]:
+            with self.subTest(label=label):
+                path=self.session/'times.txt';path.write_text(stamps)
+                output=self.root/label
+                result=self.run_tool(output,query=2)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                report=yaml.safe_load((output/'summary.yaml').read_text())
+                self.assertEqual(report['attempted_candidates'],1)
+                self.assertFalse(report['time_filter_enabled'])
+                self.assertFalse(report['submap_time_limit_enabled'])
+                self.assertEqual(report['timestamp_policy'],'record_only')
+                self.assertEqual((output/'times.txt').read_text(),stamps)
 
     def test_optimized_poses_find_candidates_while_odom_defines_adjacent_edges(self):
         saved = self.session / 'optimized_poses.txt'

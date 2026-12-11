@@ -617,8 +617,31 @@ python3 tools/rpgo_offline_gui.py \
 对指定查询区间重新检索、配准并交给 PCM/PGO。配准与在线后端共用 `registerLoopCandidate`。
 无需重新运行 LIO、播放原始数据或启动 ROS 节点。
 
+离线补检不要求整段时间戳递增，允许合并来源间回跳或相同时间戳。
+`times.txt` 仅作为记录保存，仍校验格式及帧数，不按时间间隔筛选回环候选，
+也不按时间跨度截断子图；`loop_min_time_separation_s` 和
+`registration_submap_max_duration_s` 在离线入口中不生效，GUI 已移除对应控件。
+子图按帧序、最大帧数和行驶距离构建；回环冷却仍按帧计，配准计算预算仍生效。
+`summary.yaml` 中记录 `timestamp_policy: record_only` 和关闭的时间筛选标志。
+在线后端的时间规则不变。
+
+离线 GUI 的“启用 PCM 筛选 / Enable PCM”可以开关 PCM：勾选使用 `kimera_pcm`，
+取消勾选使用 `isam2` + Huber，不做 PCM 一致性筛选；配准质量门限仍生效。
+关闭后 PCM 阈值控件置灰。初始状态沿用所加载配置，NCLT 默认开启。
+离线配置快照的 `backend/nclt.yaml` 可设置 `enable_pcm: true/false`，该项优先于
+`graph_solver`；缺省时继续按 `graph_solver` 选择，兼容旧任务。
+`summary.yaml` 的 `pcm_enabled` 和结果 Session 的 `graph_solver` 记录实际运行模式。
+
 离线补检按输入 Session 的 `optimized_poses.txt` 应用 `loop_candidate_radius_m`。
-相邻帧约束根据 `odom_poses.txt` 构造，新回环约束由点云配准测得。
+图恢复直接读取 `posegraph.g2o` 的原始约束及信息矩阵，不再根据拼接的 `odom_poses.txt` 重建相邻边。
+合并 Session 按来源清单（含嵌套来源）和原图的连续链划分独立轨迹，PCM 使用独立的轨迹编号。
+不在来源拼接处生成里程计边，子图不跨越来源轨迹边界。
+恢复使用一个固定全局基准及各来源首帧的弱基准先验，避免某组 PCM 假设暂时不连通时数值奇异；
+这些基准先验不是跨来源里程计测量，不写成虚假的 `EDGE_SE3:QUAT`。
+已有回环仍参与 PCM 筛选；最终保留的原始边原样导出，新回环由点云配准测得。
+输出的 `summary.yaml` 记录 `graph_restore_policy: saved_edges_multitrack`、来源轨迹数和恢复边数。
+旧恢复逻辑生成的合并补检结果可能包含虚假拼接边，不应继续累积使用；GUI 自动发现旧结果时会跳过它们，
+显式加载此类结果运行时会提示改用原始合并 Session。原始结果保留，不自动覆盖或删除。
 GUI 连续运行时复用最近一轮成功输出的 `result/`，也可直接打开已完成的结果继续更新。
 扫描、描述子、原始里程计和时间戳跨轮复用，成功后再替换位姿图和优化位姿。全局 PCD 默认按需导出。
 命令行补检下一轮时，将 `--session` 指向上一轮的 `result/`，并为 `--output` 指定新的目录。

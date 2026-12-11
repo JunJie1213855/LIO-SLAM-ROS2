@@ -7,6 +7,7 @@
 #include <gtsam/nonlinear/ISAM2.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/PriorFactor.h>
+#include <gtsam/inference/Symbol.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -41,7 +42,7 @@ std::vector<LoopFactor::shared_ptr> loopFactors(const gtsam::NonlinearFactorGrap
 
 class GraphOptimizer::Impl {
  public:
-  Impl(const Settings& s, UpdateMode mode) : incremental(mode == UpdateMode::Incremental) {
+  Impl(const Settings& s, UpdateMode mode) : incremental(mode == UpdateMode::Incremental), huber_k(s.loop_huber_k) {
     if (s.graph_solver != "kimera_pcm" && s.graph_solver != "isam2")
       throw std::invalid_argument("graph_solver must be kimera_pcm or isam2");
     if (s.odom_covariance_mode != "fixed" && s.odom_covariance_mode != "pose_marginals")
@@ -120,6 +121,7 @@ class GraphOptimizer::Impl {
   }
 
   const bool incremental;
+  const double huber_k;
   std::unique_ptr<rpgo::detail::RobustSolver> kimera;
   std::unique_ptr<gtsam::ISAM2> isam;
   gtsam::SharedNoiseModel prior, odometry, loop;
@@ -127,11 +129,57 @@ class GraphOptimizer::Impl {
   std::optional<PoseCovariance> previous_covariance;
   std::vector<std::pair<std::size_t, std::size_t>> isam_loops;
   std::unordered_map<LoopFactor::shared_ptr, gtsam::FactorIndex> pcm_loop_slots;
+  std::vector<gtsam::Key> saved_keys;
+  std::unordered_map<gtsam::Key, std::size_t> saved_indices;
+  gtsam::Key key(std::size_t i) const { return saved_keys.empty() ? i : saved_keys.at(i); }
+  std::size_t index(gtsam::Key k) const { return saved_keys.empty() ? k : saved_indices.at(k); }
 };
 
 GraphOptimizer::GraphOptimizer(const Settings& settings, UpdateMode mode)
     : impl_(std::make_unique<Impl>(settings, mode)) {}
 GraphOptimizer::~GraphOptimizer() = default;
+
+void GraphOptimizer::restoreSavedGraph(const std::vector<Eigen::Isometry3d>& initial,
+                                       const std::vector<SavedEdge>& edges,
+                                       const std::vector<std::size_t>& tracks) {
+  auto& m = *impl_;
+  if (m.incremental || initial.empty() || initial.size() != tracks.size() || !m.saved_keys.empty())
+    throw std::invalid_argument("Saved graph restoration requires a fresh batch optimizer");
+  gtsam::Values values;
+  gtsam::NonlinearFactorGraph factors;
+  std::unordered_map<std::size_t, std::size_t> local_counts;
+  for (std::size_t i = 0; i < initial.size(); ++i) {
+    if (tracks[i] >= 255) throw std::invalid_argument("Too many independent Session tracks");
+    const auto local = local_counts[tracks[i]]++;
+    const gtsam::Key key = gtsam::Symbol(static_cast<char>(tracks[i]+1), local);
+    m.saved_keys.push_back(key); m.saved_indices.emplace(key,i);
+    values.insert(key, gtsam::Pose3(initial[i].matrix()));
+    if (!local) {
+      // One tight global gauge; weak source gauges keep disconnected PCM
+      // hypotheses numerically valid without inventing inter-session edges.
+      factors.add(gtsam::PriorFactor<gtsam::Pose3>(key, gtsam::Pose3(initial[i].matrix()),
+                    i == 0 ? m.prior : diagonal(1e3,1e3)));
+    }
+  }
+  // PCM builds one odometry trajectory per Symbol prefix before checking loops.
+  for (bool odometry : {true,false}) {
+    for (const auto& edge : edges) {
+      if (edge.odometry != odometry) continue;
+      auto noise = gtsam::noiseModel::Gaussian::Information(edge.information);
+      gtsam::SharedNoiseModel model = noise;
+      if (!odometry && !m.kimera)
+        model = gtsam::noiseModel::Robust::Create(gtsam::noiseModel::mEstimator::Huber::Create(m.huber_k),noise);
+      factors.add(gtsam::BetweenFactor<gtsam::Pose3>(m.key(edge.from),m.key(edge.to),
+                    gtsam::Pose3(edge.transform),model));
+      if (!odometry && !m.kimera) m.isam_loops.emplace_back(edge.from,edge.to);
+    }
+  }
+  if (m.kimera) m.kimera->update(factors,values,true);
+  else {
+    m.isam->update(factors,values);
+    for (int pass=0;pass<3;++pass) m.isam->update();
+  }
+}
 
 std::optional<PoseCovariance> GraphOptimizer::addNode(
     std::size_t i, const Eigen::Isometry3d& raw,
@@ -176,11 +224,11 @@ std::optional<PoseCovariance> GraphOptimizer::addNode(
 
 void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
                              const Eigen::Matrix4d& transform) {
-  if (i <= h + 1)
+  if (i <= h || (impl_->saved_keys.empty() && i == h+1))
     throw std::invalid_argument("Loop must connect nonconsecutive, increasing graph indices");
   auto& m = *impl_;
   gtsam::NonlinearFactorGraph factors;
-  factors.add(gtsam::BetweenFactor<gtsam::Pose3>(h, i, gtsam::Pose3(transform), m.loop));
+  factors.add(gtsam::BetweenFactor<gtsam::Pose3>(m.key(h), m.key(i), gtsam::Pose3(transform), m.loop));
 
   if (m.kimera) {
     m.kimera->update(factors, {}, !m.incremental);
@@ -203,21 +251,27 @@ void GraphOptimizer::addLoop(std::size_t h, std::size_t i,
 
 Eigen::Isometry3d GraphOptimizer::pose(std::size_t index) const {
   const auto& m = *impl_;
-  const auto value = m.isam ? m.isam->calculateEstimate<gtsam::Pose3>(index)
-                           : m.kimera->calculateEstimate().at<gtsam::Pose3>(index);
+  const auto value = m.isam ? m.isam->calculateEstimate<gtsam::Pose3>(m.key(index))
+                           : m.kimera->calculateEstimate().at<gtsam::Pose3>(m.key(index));
   return Eigen::Isometry3d(value.matrix());
 }
 
 gtsam::Values GraphOptimizer::estimate() const {
   const auto& m = *impl_;
-  return m.isam ? m.isam->calculateEstimate() : m.kimera->calculateEstimate();
+  const auto values = m.isam ? m.isam->calculateEstimate() : m.kimera->calculateEstimate();
+  if (m.saved_keys.empty()) return values;
+  gtsam::Values result;
+  for (std::size_t i=0;i<m.saved_keys.size();++i)
+    result.insert(i,values.at<gtsam::Pose3>(m.key(i)));
+  return result;
 }
 std::vector<std::pair<std::size_t, std::size_t>> GraphOptimizer::activeLoops() const {
   const auto& m = *impl_;
   if (!m.kimera) return m.isam_loops;
   std::vector<std::pair<std::size_t, std::size_t>> loops;
   auto append = [&](const LoopFactor& edge) {
-    loops.emplace_back(std::min(edge.key1(), edge.key2()), std::max(edge.key1(), edge.key2()));
+    const auto a=m.index(edge.key1()), b=m.index(edge.key2());
+    loops.emplace_back(std::min(a,b),std::max(a,b));
   };
   if (m.incremental) {
     for (const auto& entry : m.pcm_loop_slots)

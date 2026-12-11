@@ -4,6 +4,7 @@ import re
 
 
 ZH = {
+    'Enable PCM': '启用 PCM 筛选',
     'Interaction LOD (full when idle)': '交互 LOD（静止恢复全量）',
     'Hide log [-]': '收起日志 [-]', 'Show log [+]': '展开日志 [+]',
     'Optimization log (newest first)': '优化日志（最新记录在上）',

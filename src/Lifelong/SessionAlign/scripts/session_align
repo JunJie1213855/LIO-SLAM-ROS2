@@ -12,7 +12,7 @@ import numpy as np
 import yaml
 
 from session_align import backends
-from session_align.layout import export_session, graph_file, sc_directory
+from session_align.layout import export_session, graph_file, sc_directory, timestamp_ranges
 from session_align.workflow import load_poses
 
 
@@ -61,8 +61,11 @@ def session_size(session, method):
             raise ValueError(f'{session}: session.yaml is required by {method}')
         load_poses(session / 'optimized_poses.txt', len(scans))
     stamps = np.loadtxt(session / 'times.txt', ndmin=1)
-    if stamps.shape != (len(scans),) or not np.isfinite(stamps).all() or np.any(np.diff(stamps) < 0):
+    if stamps.shape != (len(scans),) or not np.isfinite(stamps).all():
         raise ValueError(f'{session}: invalid or mismatched timestamps')
+    for start, end in timestamp_ranges(session, len(scans)):
+        if np.any(np.diff(stamps[start:end]) < 0):
+            raise ValueError(f'{session}: timestamps decrease within source frame range {start}:{end}')
     return len(scans)
 
 
@@ -153,11 +156,13 @@ def align(config_path):
             entries[session.name] = entry
         export_session(stage, entries, method, sessions[0].name,
                        copy_assets=config.get('copy_assets', False),
-                       map_voxel=float(config.get('map_voxel_size', .2)))
+                       map_voxel=float(config.get('map_voxel_size', .2)),
+                       diagnostics=diagnostics,
+                       graph_parameters=algorithm_parameters.get('graph', {}))
         reports = stage / 'diagnostics'
         reports.mkdir()
         for report in diagnostics.iterdir():
-            if report.is_file() and report.suffix in ('.csv', '.json', '.txt'):
+            if report.is_file() and report.suffix in ('.csv', '.json', '.txt', '.g2o'):
                 shutil.copyfile(report, reports / report.name)
         if output.exists():
             raise ValueError(f'Output created by another run: {output}')

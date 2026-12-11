@@ -23,8 +23,40 @@ def sc_directory(session):
 
 
 def graph_file(session):
-    standard = session / 'posegraph.g2o'
-    return standard if standard.is_file() else session / 'singlesession_posegraph.g2o'
+    for name in ('posegraph.g2o', 'singlesession_posegraph.g2o'):
+        candidate = session / name
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f'Missing posegraph.g2o in {session} (legacy singlesession_posegraph.g2o also absent)')
+
+
+def timestamp_ranges(session, count, seen=None):
+    """Merged sessions keep original clocks; require monotonicity within each source."""
+    session = Path(session).resolve()
+    seen = set() if seen is None else set(seen)
+    if session in seen:
+        raise ValueError(f'Cyclic source Session metadata: {session}')
+    seen.add(session)
+    metadata = read_metadata(session) if (session/'session.yaml').is_file() else {}
+    sources = metadata.get('source_sessions')
+    if not sources:
+        return [(0, count)]
+    result, cursor = [], 0
+    for source in sources.values():
+        if not source['aligned']:
+            continue
+        start, size = source['first_keyframe'], source['keyframes']
+        if start != cursor or size < 1 or start+size > count:
+            raise ValueError(f'Invalid source frame ranges in {session}')
+        path = Path(source['session_dir'])
+        if not path.is_absolute():
+            path = session/path
+        for a,b in timestamp_ranges(path, size, seen):
+            result.append((start+a,start+b))
+        cursor += size
+    if cursor != count:
+        raise ValueError(f'Source ranges do not cover {count} frames in {session}')
+    return result
 
 
 def make_map(destination, scans, poses, voxel):
@@ -67,7 +99,8 @@ def combine_clouds(clouds):
 
 
 def export_session(output, entries, method, reference, *, phase='merge', copy_assets=False,
-                   map_voxel=.2, map_source=None, layers=None, sampling=None):
+                   map_voxel=.2, map_source=None, layers=None, sampling=None,
+                   diagnostics=None, graph_parameters=None):
     """Export aligned frames, keeping failed sources and frame ranges in the manifest."""
     aligned = [(name, entry) for name, entry in entries.items() if entry['aligned']]
     if not aligned or reference not in dict(aligned):
@@ -128,6 +161,9 @@ def export_session(output, entries, method, reference, *, phase='merge', copy_as
     if all(track is not None for track in odometry):
         np.savetxt(output / 'odom_poses.txt', np.concatenate(odometry), fmt='%.17g')
     (output / 'times.txt').write_text('\n'.join(stamps) + '\n')
+    from .posegraph import write_session_graph
+    graph = write_session_graph(output, entries, reference, diagnostics=diagnostics,
+                                parameters=graph_parameters)
     map_path = output / 'optimized_map.pcd'
     if map_source is None:
         make_map(map_path, assets, poses.reshape(-1, 3, 4), map_voxel)
@@ -137,7 +173,7 @@ def export_session(output, entries, method, reference, *, phase='merge', copy_as
                     scan_frame='sensor', descriptor_frame='sensor', scan_kind='single',
                     pose_convention='parent_from_sensor', frame='map',
                     reference_session=reference, source_sessions=sources,
-                    map='optimized_map.pcd')
+                    map='optimized_map.pcd', posegraph=graph)
     metadata.update((key, geometry) for key, geometry, _ in copy_descriptors.values())
     if map_source is None:
         metadata['map_voxel_size'] = map_voxel

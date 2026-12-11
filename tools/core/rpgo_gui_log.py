@@ -24,7 +24,7 @@ QUERY_STATUS = re.compile(r'^QueryStatus query=(\d+) reason=(\w+)$')
 QUERY_REASONS = {
     'cooldown': ('回环冷却间隔内', 'Within loop cooldown'),
     'empty_query_descriptor': ('查询帧描述子为空', 'Empty query descriptor'),
-    'no_history': ('无满足时间间隔的历史帧', 'No history satisfies the time gap'),
+    'no_history': ('无可检索的历史帧', 'No eligible historical frames'),
     'outside_optimized_radius': ('优化轨迹检索半径内无候选', 'No history within the optimized pose radius'),
     'existing_loops_only': ('范围内候选均已有回环约束', 'All nearby pairs already have loop constraints'),
     'empty_history_descriptors': ('候选历史帧描述子均为空', 'All matching history descriptors are empty'),

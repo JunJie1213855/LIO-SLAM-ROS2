@@ -34,6 +34,23 @@ class ProjectedSelectionTest(unittest.TestCase):
 
 @unittest.skipUnless(BINARY.is_file(), 'Build current offline backend first')
 class GUIJobTest(unittest.TestCase):
+    def test_legacy_merged_correction_is_not_reused(self):
+        import shutil
+        output_root=self.fixture.root/'history'
+        run=output_root/'run_legacy';previous=run/'result'
+        shutil.copytree(self.info.path,previous)
+        manifest=yaml.safe_load((previous/'session.yaml').read_text())
+        manifest['source_sessions']={'source':{'aligned':True}}
+        (previous/'session.yaml').write_text(yaml.safe_dump(manifest))
+        (previous/'summary.yaml').write_text('new_final_selected_loops: 0\n')
+        (run/'job.json').write_text(json.dumps({'session':str(self.info.path)}))
+        self.assertIsNone(find_previous_result(self.info.path,output_root))
+        with self.assertRaisesRegex(ValueError,'legacy graph recovery'):
+            prepare_job(self.info,[0],self.profiles,self.fixture.root/'jobs',BINARY,False,
+                        previous_result=previous)
+        (previous/'summary.yaml').write_text('graph_restore_policy: saved_edges_multitrack\n')
+        self.assertEqual(find_previous_result(self.info.path,output_root),previous)
+
     def setUp(self):
         self.fixture = fixture_module.SessionRecheckTest('test_refuse_existing_output_or_writing_inside_source')
         self.fixture.setUp(); self.addCleanup(self.fixture.doCleanups)

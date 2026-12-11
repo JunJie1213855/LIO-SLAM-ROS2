@@ -256,10 +256,16 @@ bool Aligner::save(const std::string& dir, const std::vector<std::shared_ptr<Ses
     }
   }
   std::ofstream csv(dir + "/inter_session_loops.csv");
-  csv << "query_session,central_kf,query_kf,score,fitness,verified,inlier\n";
-  for (const InterLoop& l : r.loops)
+  csv << std::setprecision(17);
+  csv << "query_session,central_kf,query_kf,score,fitness,verified,inlier,tx,ty,tz,qx,qy,qz,qw\n";
+  for (const InterLoop& l : r.loops) {
+    const Eigen::Quaterniond q(l.T_cq.rotation());
     csv << sessions[l.session]->name() << ',' << l.central_kf << ',' << l.query_kf << ','
-        << l.score << ',' << l.fitness << ',' << l.verified << ',' << l.inlier << '\n';
+        << l.score << ',' << l.fitness << ',' << l.verified << ',' << l.inlier << ','
+        << l.T_cq.translation().x() << ',' << l.T_cq.translation().y() << ','
+        << l.T_cq.translation().z() << ',' << q.x() << ',' << q.y() << ',' << q.z()
+        << ',' << q.w() << '\n';
+  }
   return true;
 }
 

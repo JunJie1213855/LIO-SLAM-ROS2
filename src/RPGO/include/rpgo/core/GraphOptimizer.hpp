@@ -11,6 +11,17 @@ class GraphOptimizer {
   enum class UpdateMode { Batch, Incremental };
   explicit GraphOptimizer(const Settings& settings, UpdateMode mode = UpdateMode::Batch);
   ~GraphOptimizer();
+  struct SavedEdge {
+    std::size_t from, to;
+    Eigen::Matrix4d transform;
+    PoseCovariance information;
+    bool odometry;
+  };
+  // Offline initialization: measurements are read from the saved graph, never
+  // inferred across independent source-session coordinate systems.
+  void restoreSavedGraph(const std::vector<Eigen::Isometry3d>& initial,
+                         const std::vector<SavedEdge>& edges,
+                         const std::vector<std::size_t>& tracks);
 
   // 添加里程计前后节点和对应的里程计边
   // Returns the covariance of the newly added edge when using pose marginals.
