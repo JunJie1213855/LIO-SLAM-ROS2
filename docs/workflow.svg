@@ -1,55 +1,179 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 484" role="img" aria-labelledby="title desc">
-  <title id="title">LIO-SLAM-ROS2 四阶段流程</title>
-  <desc id="desc">从左上的前端 LIO 向右进入 RPGO，再向下进行多会话对齐，最后向左进行地图更新和 BA。左侧没有连接线。</desc>
-  <defs>
-    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M 1 1 L 11 6 L 1 11 Z" fill="#2563a6"/>
-    </marker>
-  </defs>
-
-  <rect x="1" y="1" width="998" height="482" rx="20" fill="#f8fafc" stroke="#cbd5e1"/>
-  <g stroke-width="1.5">
-    <rect x="24" y="24" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
-    <rect x="616" y="24" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
-    <rect x="616" y="280" width="360" height="180" rx="14" fill="#edf5ff" stroke="#adc9ea"/>
-    <rect x="24" y="280" width="360" height="180" rx="14" fill="#eaf7f3" stroke="#97cabb"/>
-  </g>
-
-  <g fill="none" stroke="#2563a6" stroke-width="3" marker-end="url(#arrow)">
-    <path d="M 396 114 H 604"/>
-    <path d="M 796 213 V 270"/>
-    <path d="M 604 370 H 396"/>
-  </g>
-
-  <g font-family="system-ui, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
-    <g font-size="16" fill="#334155">
-      <text x="500" y="98" text-anchor="middle">位姿 + 去畸变扫描</text>
-      <text x="818" y="247">多个 Session</text>
-      <text x="500" y="354" text-anchor="middle">对齐位姿 + 原始扫描</text>
-    </g>
-    <g font-size="23" font-weight="700" fill="#142b46">
-      <text x="48" y="69">1. 前端 LIO</text>
-      <text x="640" y="69">2. RPGO 回环与录制</text>
-      <text x="640" y="325">3. SessionAlign 多会话对齐</text>
-      <text x="48" y="325" fill="#16463b">4. 地图更新与 BA</text>
-    </g>
-    <g font-size="17" fill="#334155">
-      <text x="48" y="111">SuperLIO 或 SE(3)-LIO</text>
-      <text x="48" y="142">输入 LiDAR + IMU</text>
-      <text x="48" y="173">发布连续位姿、扫描与局部地图</text>
-
-      <text x="640" y="111">Scan Context 或 SOLiD</text>
-      <text x="640" y="142">输出校正轨迹与地图，按会话录制</text>
-      <text x="640" y="173">局部扫描、两种描述子、时间戳、位姿图</text>
-
-      <text x="640" y="367">SOLiD Multi-session 或 LT-SLAM</text>
-      <text x="640" y="398">输出 alignment.yaml 和逐帧位姿</text>
-      <text x="640" y="429">位姿统一到同一地图坐标系</text>
-
-      <text x="48" y="360">LT-Removert 输出更新地图与稳定观测</text>
-      <text x="48" y="386">HBA 或 BALM2 优化关键帧位姿</text>
-      <text x="48" y="412">按优化位姿重跑 LT-Removert</text>
-      <text x="48" y="438" font-weight="700" fill="#16463b">输出 final_map.pcd 与优化后轨迹</text>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1216" viewBox="0 0 1440 1216" role="img" aria-labelledby="title desc">
+<title id="title">LIO-SLAM-ROS2 分层系统架构</title>
+<desc id="desc">自下而上的分层系统架构：运行底座与数据输入，数据接入和工具，四阶段算法处理，标准 Session 数据资产，应用能力。左侧配置任务与时间坐标系支撑核心模块，右侧标注应用、算法与数据和运行底座。</desc>
+<defs><marker id="up-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="24" markerHeight="24" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 2L10 6L2 10Z" fill="#8a8d94"/></marker><marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 2L8 5L2 8" fill="none" stroke="#9a8ab0" stroke-width="1.6"/></marker></defs>
+<rect x="0" y="0" width="1440" height="1216" rx="0" fill="#fff" stroke="none"/>
+<text x="48" y="40" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#7a6b91" text-anchor="start" >LIO-SLAM-ROS2</text>
+<text x="48" y="79" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="30" font-weight="700" fill="#202632" text-anchor="start" >从传感器数据，到持续更新的地图</text>
+<text x="1328" y="76" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#667085" text-anchor="end" >ROS 2 / Humble</text>
+<rect x="48" y="116" width="1280" height="72" rx="3" fill="#f4f4f5" stroke="none"/>
+<rect x="72.0" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="189.6" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >实时建图</text>
+<rect x="321.2" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="438.79999999999995" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >回环优化</text>
+<rect x="570.4" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="688.0" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >多会话地图合并</text>
+<rect x="819.5999999999999" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="937.1999999999999" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >长期地图更新</text>
+<rect x="1068.8" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="1186.3999999999999" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >参考地图重定位</text>
+<path d="M1340 116q12 0 12 14v6.0q0 16 12 16q-12 0-12 16v6.0q0 14-12 14" fill="none" stroke="#a9a9ad" stroke-width="1.6"/>
+<text x="1380" y="138.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >应</text>
+<text x="1380" y="166.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >用</text>
+<path d="M400 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M760 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M1120 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<rect x="48" y="244" width="60" height="672" rx="3" fill="#ededee" stroke="none"/>
+<text x="78" y="396" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >配</text>
+<text x="78" y="424" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >置</text>
+<text x="78" y="452" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >与</text>
+<text x="78" y="480" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >任</text>
+<text x="78" y="508" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >务</text>
+<text x="78" y="536" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >管</text>
+<text x="78" y="564" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >理</text>
+<text x="78" y="851" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(-90 78 851)">YAML / Launch</text>
+<rect x="124" y="244" width="60" height="672" rx="3" fill="#ededee" stroke="none"/>
+<text x="154" y="368" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >时</text>
+<text x="154" y="396" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >间</text>
+<text x="154" y="424" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >与</text>
+<text x="154" y="452" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >坐</text>
+<text x="154" y="480" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >标</text>
+<text x="154" y="508" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >系</text>
+<text x="154" y="536" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >一</text>
+<text x="154" y="564" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >致</text>
+<text x="154" y="592" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#3b3e47" text-anchor="middle" >性</text>
+<text x="154" y="851" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(-90 154 851)">/clock / TF</text>
+<rect x="200" y="244" width="1128" height="68" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="220" y="284" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >统一任务入口</text>
+<rect x="408.0" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="515.25" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >align.launch.py</text>
+<rect x="636.5" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="743.75" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >update.launch.py</text>
+<rect x="865.0" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="972.25" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >ba.launch.py</text>
+<rect x="1093.5" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1200.75" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >RPGO GUI</text>
+<rect x="200" y="326" width="1128" height="330" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="764" y="359" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >算法处理层</text>
+<rect x="216" y="380" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="412" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >01</text>
+<text x="277" y="412" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >在线建图与录制</text>
+<rect x="468.0" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="545.2" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >SuperLIO</text>
+<rect x="636.4" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="713.6" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >SE(3)-LIO</text>
+<rect x="804.8" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="882.0" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >RPGO</text>
+<rect x="973.2" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1050.4" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >SC / SOLiD</text>
+<rect x="1141.6" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1218.8" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >PCM / iSAM2</text>
+<rect x="216" y="444" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="476" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >02</text>
+<text x="277" y="476" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >多会话对齐</text>
+<rect x="468.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >SOLiD</text>
+<rect x="678.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >LT-SLAM</text>
+<rect x="889.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >LAMM</text>
+<rect x="1099.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >Uni-Mapper</text>
+<rect x="216" y="508" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >03</text>
+<text x="277" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >变化检测与更新</text>
+<rect x="468.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >LT-Removert</text>
+<rect x="678.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >动态点清理</text>
+<rect x="889.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >跨会话变化检测</text>
+<rect x="1099.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >稳定观测导出</text>
+<rect x="216" y="572" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="604" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >04</text>
+<text x="277" y="604" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >几何优化与重建</text>
+<rect x="468.0" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >HBA</text>
+<rect x="678.5" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >BALM2</text>
+<rect x="889.0" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >位姿修正传播</text>
+<rect x="1099.5" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >Removert 重建</text>
+<rect x="200" y="670" width="1128" height="108" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="764" y="700" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >标准化 Session 数据资产</text>
+<rect x="216.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="347.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Session</text>
+<text x="347.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >Scans · SCs · SOLiDs · g2o</text>
+<path d="M479 739H491" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="494.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="625.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Aligned Session</text>
+<text x="625.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >optimized_map.pcd · session.yaml</text>
+<path d="M757 739H769" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="772.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="903.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Updated Session</text>
+<text x="903.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >stable_frames/ · update.yaml</text>
+<path d="M1035 739H1047" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="1050.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="1181.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >final_map.pcd</text>
+<text x="1181.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >优化后地图与轨迹</text>
+<rect x="200" y="792" width="556" height="124" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="478" y="822" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >数据接入</text>
+<rect x="216.0" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="298.6666666666667" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 话题</text>
+<rect x="395.33333333333337" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="478.00000000000006" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >数据包回放</text>
+<rect x="574.6666666666667" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="657.3333333333334" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >NCLT 发布器</text>
+<text x="478" y="901" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="14" font-weight="400" fill="#667085" text-anchor="middle" >消息类型 · 逐点时间 · 传感器外参</text>
+<rect x="772" y="792" width="556" height="124" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="1050" y="822" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >可视化与离线工具</text>
+<rect x="788.0" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="848.25" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >RViz</text>
+<rect x="922.5" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="982.75" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >Open3D</text>
+<rect x="1057.0" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1117.25" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >Iridescence</text>
+<rect x="1191.5" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1251.75" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >Rerun</text>
+<text x="1050" y="901" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="14" font-weight="400" fill="#667085" text-anchor="middle" >离线 RPGO 交互式回环补检</text>
+<path d="M1340 244q12 0 12 14v306.0q0 16 12 16q-12 0-12 16v306.0q0 14-12 14" fill="none" stroke="#c6a7e8" stroke-width="1.6"/>
+<text x="1380" y="524.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >算</text>
+<text x="1380" y="552.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >法</text>
+<text x="1380" y="580.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >与</text>
+<text x="1380" y="608.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >数</text>
+<text x="1380" y="636.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >据</text>
+<rect x="48" y="952" width="1280" height="66" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="72" y="992" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >数据来源</text>
+<rect x="252.0" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="351.6" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >LiDAR 点云</text>
+<rect x="465.2" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="564.8" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >IMU 测量</text>
+<rect x="678.4" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="778.0" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 数据包</text>
+<rect x="891.5999999999999" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="991.1999999999999" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >NCLT 原始数据</text>
+<rect x="1104.8" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="1204.3999999999999" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >参考 PCD / Session</text>
+<path d="M400 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M760 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M1120 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<rect x="48" y="1064" width="1280" height="66" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="72" y="1104" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >基础依赖</text>
+<rect x="252.0" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="378.25" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 Humble</text>
+<rect x="518.5" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="644.75" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >PCL / Eigen</text>
+<rect x="785.0" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="911.25" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >GTSAM / Ceres</text>
+<rect x="1051.5" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="1177.75" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >KISS-Matcher / small_gicp</text>
+<rect x="48" y="1146" width="1280" height="42" rx="3" fill="#d6d8dc" stroke="none"/>
+<text x="688" y="1173" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="middle" >Ubuntu 22.04  ·  C++  ·  Python 3  ·  colcon</text>
+<path d="M1340 952q12 0 12 14v88.0q0 16 12 16q-12 0-12 16v88.0q0 14-12 14" fill="none" stroke="#a9a9ad" stroke-width="1.6"/>
+<text x="1380" y="1028.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >运</text>
+<text x="1380" y="1056.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >行</text>
+<text x="1380" y="1084.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >底</text>
+<text x="1380" y="1112.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#475467" text-anchor="middle" >座</text>
 </svg>

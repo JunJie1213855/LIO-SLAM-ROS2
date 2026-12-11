@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1216" viewBox="0 0 1440 1216" role="img" aria-labelledby="title desc">
+<title id="title">LIO-SLAM-ROS2 layered system architecture</title>
+<desc id="desc">Layered architecture from runtime foundation and data inputs to online and offline algorithms, reusable Session assets, and mapping applications. YAML task configuration and time/coordinate consistency support all core modules. The numbered rows show the four processing stages, and the Session band shows their handoff order.</desc>
+<defs><marker id="up-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="24" markerHeight="24" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 2L10 6L2 10Z" fill="#8a8d94"/></marker><marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 2L8 5L2 8" fill="none" stroke="#9a8ab0" stroke-width="1.6"/></marker></defs>
+<rect x="0" y="0" width="1440" height="1216" rx="0" fill="#fff" stroke="none"/>
+<text x="48" y="40" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#7a6b91" text-anchor="start" >LIO-SLAM-ROS2</text>
+<text x="48" y="79" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="30" font-weight="700" fill="#202632" text-anchor="start" >From sensor streams to a persistent map</text>
+<text x="1328" y="76" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#667085" text-anchor="end" >ROS 2 / Humble</text>
+<rect x="48" y="116" width="1280" height="72" rx="3" fill="#f4f4f5" stroke="none"/>
+<rect x="72.0" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="189.6" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Online mapping</text>
+<rect x="321.2" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="438.79999999999995" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Loop optimization</text>
+<rect x="570.4" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="688.0" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Map merging</text>
+<rect x="819.5999999999999" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="937.1999999999999" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Lifelong updates</text>
+<rect x="1068.8" y="131" width="235.2" height="42" rx="3" fill="#ffe2d9" stroke="none"/>
+<text x="1186.3999999999999" y="158.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Relocalization</text>
+<path d="M1340 116q12 0 12 14v6.0q0 16 12 16q-12 0-12 16v6.0q0 14-12 14" fill="none" stroke="#a9a9ad" stroke-width="1.6"/>
+<text x="1395" y="152.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(90 1395 152.0)">Applications</text>
+<path d="M400 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M760 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M1120 228V198" stroke="#8a8d94" stroke-width="5" fill="none" marker-end="url(#up-arrow)"/>
+<rect x="48" y="244" width="60" height="672" rx="3" fill="#ededee" stroke="none"/>
+<text x="78" y="580" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#3b3e47" text-anchor="middle" transform="rotate(-90 78 580)">Configuration &amp; tasks</text>
+<text x="78" y="851" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(-90 78 851)">YAML / Launch</text>
+<rect x="124" y="244" width="60" height="672" rx="3" fill="#ededee" stroke="none"/>
+<text x="154" y="580" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#3b3e47" text-anchor="middle" transform="rotate(-90 154 580)">Time &amp; frame consistency</text>
+<text x="154" y="851" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(-90 154 851)">/clock / TF</text>
+<rect x="200" y="244" width="1128" height="68" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="220" y="284" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >Task entry points</text>
+<rect x="408.0" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="515.25" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >align.launch.py</text>
+<rect x="636.5" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="743.75" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >update.launch.py</text>
+<rect x="865.0" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="972.25" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >ba.launch.py</text>
+<rect x="1093.5" y="260" width="214.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1200.75" y="284.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#344054" text-anchor="middle" >RPGO GUI</text>
+<rect x="200" y="326" width="1128" height="330" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="764" y="359" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >ALGORITHM PROCESSING</text>
+<rect x="216" y="380" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="412" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >01</text>
+<text x="277" y="412" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >Online mapping</text>
+<rect x="468.0" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="545.2" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >SuperLIO</text>
+<rect x="636.4" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="713.6" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >SE(3)-LIO</text>
+<rect x="804.8" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="882.0" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >RPGO</text>
+<rect x="973.2" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1050.4" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >SC / SOLiD</text>
+<rect x="1141.6" y="388" width="154.4" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1218.8" y="412.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >PCM / iSAM2</text>
+<rect x="216" y="444" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="476" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >02</text>
+<text x="277" y="476" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >Session alignment</text>
+<rect x="468.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >SOLiD</text>
+<rect x="678.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LT-SLAM</text>
+<rect x="889.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LAMM</text>
+<rect x="1099.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Uni-Mapper</text>
+<rect x="216" y="508" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >03</text>
+<text x="277" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >Map updates</text>
+<rect x="468.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LT-Removert</text>
+<rect x="678.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Dynamic cleaning</text>
+<rect x="889.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Change detection</text>
+<rect x="1099.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Stable observations</text>
+<rect x="216" y="572" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
+<text x="235" y="604" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >04</text>
+<text x="277" y="604" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >Refine &amp; rebuild</text>
+<rect x="468.0" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="566.25" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >HBA</text>
+<rect x="678.5" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="776.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >BALM2</text>
+<rect x="889.0" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="987.25" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Pose corrections</text>
+<rect x="1099.5" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1197.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Removert rebuild</text>
+<rect x="200" y="670" width="1128" height="108" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="764" y="700" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >STANDARD SESSION ASSETS</text>
+<rect x="216.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="347.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Session</text>
+<text x="347.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >Scans · SCs · SOLiDs · g2o</text>
+<path d="M479 739H491" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="494.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="625.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Aligned Session</text>
+<text x="625.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >optimized_map.pcd · session.yaml</text>
+<path d="M757 739H769" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="772.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="903.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >Updated Session</text>
+<text x="903.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >stable_frames/ · update.yaml</text>
+<path d="M1035 739H1047" fill="none" stroke="#9a8ab0" stroke-width="1.4" marker-end="url(#flow-arrow)"/>
+<rect x="1050.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>
+<text x="1181.0" y="736.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="500" fill="#344054" text-anchor="middle" >final_map.pcd</text>
+<text x="1181.0" y="758.5" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#667085" text-anchor="middle" >Refined trajectories</text>
+<rect x="200" y="792" width="556" height="124" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="478" y="822" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >Data ingestion</text>
+<rect x="216.0" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="298.6666666666667" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 topics</text>
+<rect x="395.33333333333337" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="478.00000000000006" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Bag replay</text>
+<rect x="574.6666666666667" y="837" width="165.33333333333334" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="657.3333333333334" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >NCLT publisher</text>
+<text x="478" y="901" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="14" font-weight="400" fill="#667085" text-anchor="middle" >Topics · Point timing · Extrinsics</text>
+<rect x="772" y="792" width="556" height="124" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="1050" y="822" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >Visualization &amp; offline tools</text>
+<rect x="788.0" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="848.25" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >RViz</text>
+<rect x="922.5" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="982.75" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Open3D</text>
+<rect x="1057.0" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1117.25" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Iridescence</text>
+<rect x="1191.5" y="837" width="120.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
+<text x="1251.75" y="861.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Rerun</text>
+<text x="1050" y="901" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="14" font-weight="400" fill="#667085" text-anchor="middle" >Offline RPGO loop rechecks</text>
+<path d="M1340 244q12 0 12 14v306.0q0 16 12 16q-12 0-12 16v306.0q0 14-12 14" fill="none" stroke="#c6a7e8" stroke-width="1.6"/>
+<text x="1395" y="580.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(90 1395 580.0)">Algorithms &amp; data</text>
+<rect x="48" y="952" width="1280" height="66" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="72" y="992" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >Data sources</text>
+<rect x="252.0" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="351.6" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LiDAR</text>
+<rect x="465.2" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="564.8" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >IMU</text>
+<rect x="678.4" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="778.0" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 bags</text>
+<rect x="891.5999999999999" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="991.1999999999999" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >NCLT raw data</text>
+<rect x="1104.8" y="967" width="199.2" height="36" rx="3" fill="#c9eafa" stroke="none"/>
+<text x="1204.3999999999999" y="991.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Reference PCD / Session</text>
+<path d="M400 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M760 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<path d="M1120 1053V1028" stroke="#8a8d94" stroke-width="4" fill="none" marker-end="url(#up-arrow)"/>
+<rect x="48" y="1064" width="1280" height="66" rx="3" fill="#f4f4f5" stroke="none"/>
+<text x="72" y="1104" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="600" fill="#252a34" text-anchor="start" >Core libraries</text>
+<rect x="252.0" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="378.25" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >ROS 2 Humble</text>
+<rect x="518.5" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="644.75" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >PCL / Eigen</text>
+<rect x="785.0" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="911.25" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >GTSAM / Ceres</text>
+<rect x="1051.5" y="1079" width="252.5" height="36" rx="3" fill="#e0e2e5" stroke="none"/>
+<text x="1177.75" y="1103.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >KISS-Matcher / small_gicp</text>
+<rect x="48" y="1146" width="1280" height="42" rx="3" fill="#d6d8dc" stroke="none"/>
+<text x="688" y="1173" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="middle" >Ubuntu 22.04  ·  C++  ·  Python 3  ·  colcon</text>
+<path d="M1340 952q12 0 12 14v88.0q0 16 12 16q-12 0-12 16v88.0q0 14-12 14" fill="none" stroke="#a9a9ad" stroke-width="1.6"/>
+<text x="1395" y="1070.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="500" fill="#667085" text-anchor="middle" transform="rotate(90 1395 1070.0)">Runtime foundation</text>
+</svg>

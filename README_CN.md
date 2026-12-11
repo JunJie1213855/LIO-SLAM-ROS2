@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 3. **长期地图更新**：Removert 比较跨会话观测，检测变化并筛选稳定扫描。
 4. **地图几何优化**：HBA 或 BALM2 优化稳定观测对应的位姿并重建地图。
 
-![在线录制、多会话对齐、地图更新与 BA 四阶段流程](docs/workflow.svg)
+![LIO-SLAM-ROS2 分层系统架构：运行底座、数据接入、算法处理、Session 与应用能力](docs/workflow.svg)
 
 参考地图重定位可独立使用：SuperLIO 先局部跟踪，再通过 SOLiD 候选检索、KISS-Matcher 粗配准和 GICP 精配准接入参考地图。
 

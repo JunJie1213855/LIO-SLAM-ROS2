@@ -62,7 +62,7 @@ A mapping system must track the sensor, close loops, align repeated surveys, and
 3. **Lifelong map updates**: Removert compares observations across sessions to detect changes and select stable scans.
 4. **Geometric refinement**: HBA or BALM2 optimizes poses associated with stable observations and reconstructs the map.
 
-![Four stages: online recording, session alignment, map updates, and BA](docs/workflow.svg)
+![Layered architecture: runtime, data inputs, algorithms, Sessions, and applications](docs/workflow_en.svg)
 
 Reference-map relocalization is also available independently: SuperLIO tracks locally, then uses SOLiD retrieval, KISS-Matcher coarse registration, and GICP refinement to enter the reference-map frame.
 
