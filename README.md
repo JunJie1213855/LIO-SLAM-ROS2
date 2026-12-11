@@ -13,13 +13,43 @@ LIO-SLAM-ROS2 is a **Ubuntu 22.04 / ROS 2 Humble** workspace for LiDAR–inertia
 
 ## Video demos
 
-Click a cover or link to open the **full video**. All recordings are H.264 MP4 at 720p and 15 fps, with their original duration and playback speed. Audio is retained where present in the source. The six videos total about 157 MB; lightweight covers keep the README quick to load. If the GitHub file page does not offer playback controls, download the MP4 to watch it.
+Play, seek, and view fullscreen directly in this GitHub README. Every video retains its full duration and original playback speed. Embedded versions use 480p / 12 fps and are under 10 MB each; the full 720p / 15 fps versions remain available in the repository.
 
-| | |
-| --- | --- |
-| **SE3LIO adaptive voxelization**<br>[![SE3LIO adaptive voxelization](docs/media/se3lio-adaptive-voxelization.jpg)](docs/media/se3lio-adaptive-voxelization.mp4)<br>[▶ Watch full video · 4:43 · 57.0 MB](docs/media/se3lio-adaptive-voxelization.mp4) | **UrbanNav loop closure**<br>[![UrbanNav loop closure](docs/media/urbannav-loop-closure.jpg)](docs/media/urbannav-loop-closure.mp4)<br>[▶ Watch full video · 6:23 · 27.7 MB](docs/media/urbannav-loop-closure.mp4) |
-| **NCLT offline RPGO**<br>[![NCLT offline RPGO](docs/media/nclt-offline-rpgo.jpg)](docs/media/nclt-offline-rpgo.mp4)<br>[▶ Watch full video · 1:45 · 22.8 MB](docs/media/nclt-offline-rpgo.mp4) | **LiLOC map merging**<br>[![LiLOC map merging](docs/media/liloc-mapmerge.jpg)](docs/media/liloc-mapmerge.mp4)<br>[▶ Watch full video · 3:28 · 18.9 MB](docs/media/liloc-mapmerge.mp4) |
-| **NCLT relocalization**<br>[![NCLT relocalization](docs/media/nclt-relocalization.jpg)](docs/media/nclt-relocalization.mp4)<br>[▶ Watch full video · 4:07 · 12.7 MB](docs/media/nclt-relocalization.mp4) | **UrbanNav relocalization**<br>[![UrbanNav relocalization](docs/media/urbannav-relocalization.jpg)](docs/media/urbannav-relocalization.mp4)<br>[▶ Watch full video · 1:51 · 17.6 MB](docs/media/urbannav-relocalization.mp4) |
+### SE3LIO adaptive voxelization · 4:43
+
+https://github.com/user-attachments/assets/91fbcbc5-4fd2-4413-8c6c-0e71af5a9443
+
+### UrbanNav loop closure · 6:23
+
+https://github.com/user-attachments/assets/38b2e71c-f5e3-4bcf-946d-02c7d282386f
+
+### NCLT offline RPGO · 1:45
+
+https://github.com/user-attachments/assets/c1d279e6-79c3-4e17-95dc-77076ff15b9d
+
+### LiLOC map merging · 3:28
+
+https://github.com/user-attachments/assets/7e253631-c96e-486e-a165-000c68ca8863
+
+### NCLT relocalization · 4:07
+
+https://github.com/user-attachments/assets/2cce048e-b062-4e96-b5cc-91e304483bb7
+
+### UrbanNav relocalization · 1:51
+
+https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
+
+<details>
+<summary>Full 720p videos (optional download)</summary>
+
+- [SE3LIO adaptive voxelization · 4:43](docs/media/se3lio-adaptive-voxelization.mp4)
+- [UrbanNav loop closure · 6:23](docs/media/urbannav-loop-closure.mp4)
+- [NCLT offline RPGO · 1:45](docs/media/nclt-offline-rpgo.mp4)
+- [LiLOC map merging · 3:28](docs/media/liloc-mapmerge.mp4)
+- [NCLT relocalization · 4:07](docs/media/nclt-relocalization.mp4)
+- [UrbanNav relocalization · 1:51](docs/media/urbannav-relocalization.mp4)
+
+</details>
 
 ---
 
