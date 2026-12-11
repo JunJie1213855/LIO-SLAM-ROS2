@@ -186,7 +186,7 @@ EOF_ALIGN
 ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 ```
 
-`method` 可选 `solid`、`ltslam`、`lamm` 或 `uni_mapper`。LAMM 直接读取 Session，Uni-Mapper 自动启动合并。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受同一父目录的一对会话，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
+`method` 可选 `solid`、`ltslam`、`lamm` 或 `uni_mapper`。LAMM 直接读取 Session，Uni-Mapper 自动启动合并。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受一对会话，目录可以分开存放，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
 
 输出 `aligned/` 是标准 Session，含 `optimized_map.pcd`、`optimized_poses.txt` 和 `session.yaml`。Iridescence 打开结果地图，按源会话分色显示轨迹。
 

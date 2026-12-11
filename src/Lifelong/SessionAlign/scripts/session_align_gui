@@ -152,7 +152,7 @@ class AlignmentWindow:
 
     def refresh_sessions(self, select=None):
         ltslam = self.method.get() == "ltslam"
-        self.hint.configure(text="两段会话必须位于同一父目录" if ltslam else "支持一个或多个查询会话")
+        self.hint.configure(text="请选择一段参考会话和一段查询会话" if ltslam else "支持一个或多个查询会话")
         self.session_list.delete(0, "end")
         for index, path in enumerate(self.sessions):
             role = "参考" if index == 0 else "查询"

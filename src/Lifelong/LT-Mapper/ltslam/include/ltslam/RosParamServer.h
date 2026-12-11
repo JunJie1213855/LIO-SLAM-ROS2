@@ -7,9 +7,7 @@ class RosParamServer
 public:
     rclcpp::Node::SharedPtr nh;
 
-    std::string sessions_dir_;
-    std::string central_sess_name_;
-    std::string query_sess_name_;
+    std::vector<fs::path> session_paths_;
 
     std::string save_directory_;
     

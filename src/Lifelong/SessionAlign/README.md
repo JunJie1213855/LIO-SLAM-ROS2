@@ -34,7 +34,7 @@ EOF_ALIGN
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-配置首个 Session 为参考会话。LT-SLAM 接受同一父目录下的一对会话，Uni-Mapper 的会话也须位于同一父目录。可添加 `algorithm_config` 指定后端参数，Uni-Mapper 传入包含 `config.json` 的目录。LAMM 直接读取原 Session，Uni-Mapper 由合并入口自动启动任务。所有阶段的相对路径以各自传给 `config:=...` 的 YAML 所在目录为准，`output_dir` 应指向尚未存在的目录。 [对齐配置模板](config/align.yaml)
+配置首个 Session 为参考会话。LT-SLAM 接受任意父目录下的一对会话。Uni-Mapper 的会话须位于同一父目录。可添加 `algorithm_config` 指定后端参数，Uni-Mapper 传入包含 `config.json` 的目录。LAMM 直接读取原 Session，Uni-Mapper 由合并入口自动启动任务。所有阶段的相对路径以各自传给 `config:=...` 的 YAML 所在目录为准，`output_dir` 应指向尚未存在的目录。 [对齐配置模板](config/align.yaml)
 
 ### UrbanNav 参数示例
 

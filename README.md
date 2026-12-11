@@ -2,6 +2,16 @@
 
 面向 Ubuntu 22.04 / ROS 2 Humble 的 LiDAR–IMU 工作区，覆盖里程计、回环、多会话对齐、长期地图更新和离线几何优化。构建和数据集串联示例见 [Quickstart](docs/quickstart.md)；各包的执行方法与参数表见其中的[功能包索引](docs/quickstart.md#功能包执行与参数索引)。
 
+## 视频演示
+
+点击封面或下方链接查看演示短片（每段 20 秒，无音频）。
+
+| | |
+| --- | --- |
+| **SE3LIO 自适应体素化**<br>[![SE3LIO 自适应体素化](docs/media/se3lio-adaptive-voxelization.jpg)](docs/media/se3lio-adaptive-voxelization.mp4)<br>[▶ 查看 20 秒演示](docs/media/se3lio-adaptive-voxelization.mp4) | **UrbanNav 回环检测**<br>[![UrbanNav 回环检测](docs/media/urbannav-loop-closure.jpg)](docs/media/urbannav-loop-closure.mp4)<br>[▶ 查看 20 秒演示](docs/media/urbannav-loop-closure.mp4) |
+| **NCLT 离线 RPGO**<br>[![NCLT 离线 RPGO](docs/media/nclt-offline-rpgo.jpg)](docs/media/nclt-offline-rpgo.mp4)<br>[▶ 查看 20 秒演示](docs/media/nclt-offline-rpgo.mp4) | **LiLOC 地图合并**<br>[![LiLOC 地图合并](docs/media/liloc-mapmerge.jpg)](docs/media/liloc-mapmerge.mp4)<br>[▶ 查看 20 秒演示](docs/media/liloc-mapmerge.mp4) |
+| **NCLT 重定位**<br>[![NCLT 重定位](docs/media/nclt-relocalization.jpg)](docs/media/nclt-relocalization.mp4)<br>[▶ 查看 20 秒演示](docs/media/nclt-relocalization.mp4) | **UrbanNav 重定位**<br>[![UrbanNav 重定位](docs/media/urbannav-relocalization.jpg)](docs/media/urbannav-relocalization.mp4)<br>[▶ 查看 20 秒演示](docs/media/urbannav-relocalization.mp4) |
+
 ## 四阶段流程
 
 ![四阶段流程从左上向右，再向下和向左，左侧开口](docs/workflow.svg)

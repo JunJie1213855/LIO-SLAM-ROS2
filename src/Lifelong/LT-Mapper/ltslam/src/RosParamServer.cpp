@@ -5,9 +5,21 @@
 RosParamServer::RosParamServer(const rclcpp::Node::SharedPtr & node)
 : nh(node)
 {
-    sessions_dir_ = parameter<std::string>("sessions_dir", "/");
-    central_sess_name_ = parameter<std::string>("central_sess_name", "01");
-    query_sess_name_ = parameter<std::string>("query_sess_name", "02");
+    auto paths = parameter<std::vector<std::string>>("session_paths", {});
+    if (paths.empty()) {
+        const auto parent = fs::path(parameter<std::string>("sessions_dir", "/"));
+        paths = {(parent / parameter<std::string>("central_sess_name", "01")).string(),
+                 (parent / parameter<std::string>("query_sess_name", "02")).string()};
+    }
+    if (paths.size() != 2)
+        throw std::invalid_argument("session_paths requires exactly two directories, reference first");
+    for (const auto &path : paths) {
+        if (path.empty() || !fs::is_directory(path))
+            throw std::invalid_argument("Session directory does not exist: " + path);
+        session_paths_.push_back(fs::canonical(path));
+    }
+    if (session_paths_[0].filename() == session_paths_[1].filename())
+        throw std::invalid_argument("Reference and query Session directory names must be distinct");
 
     save_directory_ = parameter<std::string>("save_directory", "/LTslam/"); // it means /.../home/LTslam/
     
@@ -31,7 +43,5 @@ RosParamServer::RosParamServer(const rclcpp::Node::SharedPtr & node)
         throw std::invalid_argument("Thread count must be positive and loop limits nonnegative");
     if (scSubmapKeyframes < 0 || !std::isfinite(scIcpMaxCorrespondenceDistance) || scIcpMaxCorrespondenceDistance <= 0.0)
         throw std::invalid_argument("SC submap window must be nonnegative and ICP correspondence distance positive and finite");
-    if (central_sess_name_ == query_sess_name_)
-        throw std::invalid_argument("Central and query sessions must be different");
 } // ctor RosParamServer
 

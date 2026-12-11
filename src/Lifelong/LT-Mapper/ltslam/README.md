@@ -21,7 +21,7 @@ LTSLAM_CONFIG="/path/to/ltslam.yaml"
 ros2 launch ltslam run.launch.py params_file:="$LTSLAM_CONFIG"
 ```
 
-从 `$(ros2 pkg prefix --share ltslam)/config/params.yaml` 复制参数模板。设置 `sessions_dir`、`central_sess_name`、`query_sess_name` 和新的 `save_directory`。输入会话需要局部 PCD、SC 描述子和 g2o 位姿图。运行完成后保存 KITTI 轨迹。要直接生成下游清单，可用 [SessionAlign](../../SessionAlign/README.md)。
+从 `$(ros2 pkg prefix --share ltslam)/config/params.yaml` 复制参数模板。在 `session_paths` 中依次填参考与查询目录，再填写新的 `save_directory`。两条路径可以位于不同父目录。原生节点的相对路径以运行时工作目录为准。输入会话需要局部 PCD、SC 描述子和 g2o 位姿图。运行完成后保存 KITTI 轨迹。要直接生成下游清单，可用 [SessionAlign](../../SessionAlign/README.md)。
 
 <a id="parameters"></a>
 ## 参数说明
@@ -32,8 +32,7 @@ ros2 launch ltslam run.launch.py params_file:="$LTSLAM_CONFIG"
 
 | YAML 参数 | 模板值 | 含义 |
 | --- | --- | --- |
-| `sessions_dir` | 示例路径 | 两个 Session 的共同父目录 |
-| `central_sess_name` / `query_sess_name` | 示例名称 | 参考、查询子目录名，必须与真实名称一致 |
+| `session_paths` | 两条示例路径 | 参考目录在前，查询目录在后。支持绝对路径与相对路径 |
 | `save_directory` | 示例路径 | 对齐结果输出目录，重跑使用新路径 |
 | `loopFitnessScoreThreshold` | `0.7` | ICP 平均平方距离上限，平方米，越小越严格 |
 | `scSubmapKeyframes` | `5` | SC 候选参考关键帧两侧累积的扫描数 |

@@ -86,13 +86,11 @@ def run_aligner(method, sessions, config_path, native, algorithm_parameters):
         package, executable = 'ltslam', 'ltslam_ltslam'
         config_path = config_path or Path(get_package_share_directory(package)) / 'config/params.yaml'
         defaults = read_yaml(config_path)['/**']['ros__parameters']
-        reserved = {'sessions_dir', 'central_sess_name', 'query_sess_name', 'save_directory', 'exit_after_save'}
+        reserved = {'session_paths', 'sessions_dir', 'central_sess_name', 'query_sess_name', 'save_directory', 'exit_after_save'}
         if reserved & algorithm_parameters.keys():
             raise ValueError('LT-SLAM session and output paths come from the task YAML')
         parameters = backends.override_parameters(defaults, algorithm_parameters, 'ltslam')
-        parameters.update(sessions_dir=str(sessions[0].parent),
-                          central_sess_name=sessions[0].name, query_sess_name=sessions[1].name,
-                          save_directory=str(native))
+        parameters.update(session_paths=[str(path) for path in sessions], save_directory=str(native))
     if not config_path.is_file():
         raise ValueError(f'Algorithm config does not exist: {config_path}')
     parameters['exit_after_save'] = True
@@ -113,8 +111,8 @@ def align(config_path):
     sessions = [resolve(path, base) for path in config['sessions']]
     if len(sessions) < 2 or len({s.name for s in sessions}) != len(sessions):
         raise ValueError('Need at least two sessions with distinct directory names')
-    if method == 'ltslam' and (len(sessions) != 2 or sessions[0].parent != sessions[1].parent):
-        raise ValueError('LT-SLAM takes one reference/query pair under the same parent directory')
+    if method == 'ltslam' and len(sessions) != 2:
+        raise ValueError('LT-SLAM takes exactly two Sessions, reference first and query second')
     output = resolve(config['output_dir'], base)
     if output.exists() or any(output == s or s in output.parents for s in sessions):
         raise ValueError(f'Choose a new alignment output outside input sessions: {output}')

@@ -627,41 +627,15 @@ void LTslam::addSessionToCentralGraph(const Session& _sess)
 }
 
 
-void LTslam::loadAllSessions() 
+void LTslam::loadAllSessions()
 {
-    // pose 
-    RCLCPP_INFO_STREAM(rclcpp::get_logger("ltslam"), "\033[1;32m Load sessions' pose dasa from: " << sessions_dir_ << "\033[0m");
-    for(auto& _session_entry : fs::directory_iterator(sessions_dir_)) 
-    {
-        std::string session_name = _session_entry.path().filename();        
-        if( !isTwoStringSame(session_name, central_sess_name_) & !isTwoStringSame(session_name, query_sess_name_) ) {
-            continue; // jan. 2021. currently designed for two-session ver. (TODO: be generalized for N-session co-optimization)
-        }
-
-        // save a session (read graph txt flie and load nodes and edges internally)
-        int session_idx;
-        if(isTwoStringSame(session_name, central_sess_name_))
-            session_idx = target_sess_idx;
-        else
-            session_idx = source_sess_idx;
-
-        std::string session_dir_path = _session_entry.path();
-
-        // sessions_.emplace_back(Session(session_idx, session_name, session_dir_path, isTwoStringSame(session_name, central_sess_name_)));
-        sessions_.insert( std::make_pair(session_idx, 
-                                         Session(session_idx, session_name, session_dir_path, isTwoStringSame(session_name, central_sess_name_))) );
-
-        // LTslam::num_sessions++; // incr the global index // TODO: make this private and provide incrSessionIdx
+    for (std::size_t i = 0; i < session_paths_.size(); ++i) {
+        const auto &path = session_paths_[i];
+        const bool is_reference = i == 0;
+        const int index = is_reference ? target_sess_idx : source_sess_idx;
+        RCLCPP_INFO_STREAM(rclcpp::get_logger("ltslam"),
+                           "Loading " << (is_reference ? "reference" : "query") << " Session: " << path);
+        sessions_.try_emplace(index, index, path.filename().string(), path.string(), is_reference);
     }
-
-    if (sessions_.size() != 2)
-        throw std::runtime_error("Both configured central and query session directories are required");
-
-    std::cout << std::boolalpha;   
-    RCLCPP_INFO_STREAM(rclcpp::get_logger("ltslam"), "\033[1;32m Total : " << sessions_.size() << " sessions are loaded.\033[0m");
-    std::for_each( sessions_.begin(), sessions_.end(), [](auto& _sess_pair) { 
-                cout << " — " << _sess_pair.second.name_ << " (is central: " << _sess_pair.second.is_base_session_ << ")" << endl; 
-                } );
-
-} // loadSession
+}
 

@@ -690,7 +690,7 @@ ros2 run rpgo rpgo_session_recheck \
 - `optimized_map.pcd`：仅 `--save-map` 时生成，保留强度。
 
 单段优化后，可把 `--output` 或 `result/` 直接传给 HBA 或 BALM2 的 `session_dir`。
-多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字，LT-SLAM 还要求两段位于同一个父目录。可把不同运行的 `result/` 放到同一个 `sessions/` 下并命名为 `session-1`、`session-2`。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
+多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字。LT-SLAM 可以直接读取位于不同父目录的参考和查询会话。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
 
 输出中的 `recheck.incomplete` 或 `session.incomplete` 表示任务未完成。源 Session 按只读方式使用。
 配准初值来自原始里程计和描述子。已有优化位姿用于候选检索、图初始化和基线对照。
