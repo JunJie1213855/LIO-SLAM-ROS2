@@ -13,8 +13,6 @@ LIO-SLAM-ROS2 is a **Ubuntu 22.04 / ROS 2 Humble** workspace for LiDAR–inertia
 
 ## Video demos
 
-Play, seek, and view fullscreen directly in this GitHub README. Every video retains its full duration and original playback speed. Embedded versions use 480p / 12 fps and are under 10 MB each; the full 720p / 15 fps versions remain available in the repository.
-
 ### SE3LIO adaptive voxelization · 4:43
 
 https://github.com/user-attachments/assets/91fbcbc5-4fd2-4413-8c6c-0e71af5a9443
@@ -38,18 +36,6 @@ https://github.com/user-attachments/assets/2cce048e-b062-4e96-b5cc-91e304483bb7
 ### UrbanNav relocalization · 1:51
 
 https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
-
-<details>
-<summary>Full 720p videos (optional download)</summary>
-
-- [SE3LIO adaptive voxelization · 4:43](docs/media/se3lio-adaptive-voxelization.mp4)
-- [UrbanNav loop closure · 6:23](docs/media/urbannav-loop-closure.mp4)
-- [NCLT offline RPGO · 1:45](docs/media/nclt-offline-rpgo.mp4)
-- [LiLOC map merging · 3:28](docs/media/liloc-mapmerge.mp4)
-- [NCLT relocalization · 4:07](docs/media/nclt-relocalization.mp4)
-- [UrbanNav relocalization · 1:51](docs/media/urbannav-relocalization.mp4)
-
-</details>
 
 ---
 

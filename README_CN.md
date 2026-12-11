@@ -13,8 +13,6 @@ LIO-SLAM-ROS2 是面向 **Ubuntu 22.04 / ROS 2 Humble** 的 LiDAR–IMU 工作�
 
 ## 视频演示
 
-以下视频可直接在 GitHub README 中播放、拖动进度和全屏观看，均保留完整时长与原播放速度。内嵌版为 480p / 12 fps，每段小于 10 MB；原 720p / 15 fps 完整版保留在仓库中。
-
 ### SE3LIO 自适应体素化 · 4:43
 
 https://github.com/user-attachments/assets/91fbcbc5-4fd2-4413-8c6c-0e71af5a9443
@@ -38,18 +36,6 @@ https://github.com/user-attachments/assets/2cce048e-b062-4e96-b5cc-91e304483bb7
 ### UrbanNav 重定位 · 1:51
 
 https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
-
-<details>
-<summary>720p 完整视频（备用下载）</summary>
-
-- [SE3LIO 自适应体素化 · 4:43](docs/media/se3lio-adaptive-voxelization.mp4)
-- [UrbanNav 回环检测 · 6:23](docs/media/urbannav-loop-closure.mp4)
-- [NCLT 离线 RPGO · 1:45](docs/media/nclt-offline-rpgo.mp4)
-- [LiLOC 地图合并 · 3:28](docs/media/liloc-mapmerge.mp4)
-- [NCLT 重定位 · 4:07](docs/media/nclt-relocalization.mp4)
-- [UrbanNav 重定位 · 1:51](docs/media/urbannav-relocalization.mp4)
-
-</details>
 
 ---
 
