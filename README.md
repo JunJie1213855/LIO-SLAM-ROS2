@@ -131,39 +131,52 @@ Some tests require compiled RPGO offline tools, PCL, or Open3D. See [test requir
 
 ## Quick start
 
-### 1. Online odometry: Unitree L1 example
+### 1. Download and replay LiLOC data
 
-Enter the workspace root and source the environment in each terminal. This example runs SE(3)-LIO alone; replace the bag path before replaying it in the second terminal:
+Download the original ROS 1 School dataset from [LiLOC on Google Drive](https://drive.google.com/drive/folders/14u6axUkISU5j9CxxUYEoU7Le1qneiOvA?usp=sharing). Convert the downloaded `.bag` to ROS 2 format using [rosbags](https://ternaris.gitlab.io/rosbags/topics/convert.html):
+
+```bash
+python3 -m pip install --user rosbags
+
+rosbags-convert \
+  --src /path/to/LiLOC/session-A.bag \
+  --dst /path/to/LiLOC/session-A \
+  --dst-storage sqlite3 --dst-version 8
+```
+
+Replace the paths and source filename with your own; `session-A.bag` is an example name. Convert session-B and session-C in the same way, using a new output directory for each bag. If you already have ROS 2 bags, skip conversion.
+
+From the workspace root, run SE(3)-LIO with the Mid-360 configuration, then replay the converted bag in another terminal:
 
 ```bash
 # Terminal 1
 source install/setup.bash
 ros2 launch se3_lio run.launch.py \
-  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/unitree_l1.yaml" \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mid360.yaml" \
   use_sim_time:=true rviz:=true
 
 # Terminal 2
 source install/setup.bash
-ros2 bag play /path/to/unitree/session-1 \
-  --clock --rate 0.5 --topics /unilidar/cloud /unilidar/imu
+ros2 bag play /path/to/LiLOC/session-A \
+  --clock --rate 0.5 --topics /livox/lidar /livox/imu
 ```
 
-For loop closure and Session recording, start the frontend, start RPGO separately, then play the bag. Both nodes use `use_sim_time:=true` and follow the bag's `/clock`. See the [Unitree workflow](docs/quickstart.md#二unitree-四阶段流程) for frontend selection, RPGO adapters, and saving commands, or the [UrbanNav example](docs/quickstart.md#三urbannav-在线回环与地图保存) for online loops and map export.
+The LiDAR topic must use `livox_ros_driver2/msg/CustomMsg`. If conversion retains the ROS 1 package name `livox_ros_driver`, adapt the message type before replay; renaming the topic alone is insufficient.
 
-When recording ends, stop RPGO normally and wait for `Saved complete session` before stopping the frontend.
+For loop closure and Session recording, start RPGO after the frontend and before bag playback; see the [RPGO guide](src/RPGO/README.md). Use the same LiLOC sensor extrinsics for the frontend and RPGO adapter. Both nodes should use `use_sim_time:=true`. Stop RPGO normally and wait for `Saved complete session` before stopping the frontend.
 
 ### 2. Align existing Sessions
 
-In a terminal with the workspace sourced, replace the input path with the parent directory of your Sessions:
+After recording session-A and session-B, point `SESSIONS_DIR` to their RPGO output directory (containing `Scans/`), rather than the converted bag directories:
 
 ```bash
-SESSIONS_DIR="/absolute/path/to/sessions"
+SESSIONS_DIR="/path/to/LiLOC/sessions"
 RUN_DIR="$(mktemp -d)"
 cat > "$RUN_DIR/align.yaml" <<EOF
 method: ltslam
 sessions:
-  - "$SESSIONS_DIR/session-1"
-  - "$SESSIONS_DIR/session-2"
+  - "$SESSIONS_DIR/session-A"
+  - "$SESSIONS_DIR/session-B"
 output_dir: "$RUN_DIR/aligned"
 EOF
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"

@@ -131,39 +131,52 @@ python3 -m unittest discover -s tests -v
 
 ## 快速启动
 
-### 1. 在线里程计：Unitree L1 示例
+### 1. 下载与回放 LiLOC 数据集
 
-每个终端先进入工作区根目录并加载环境。以下命令仅启动 SE(3)-LIO；替换 bag 路径后，在第二个终端回放：
+从 [LiLOC Google Drive](https://drive.google.com/drive/folders/14u6axUkISU5j9CxxUYEoU7Le1qneiOvA?usp=sharing) 下载原始 ROS 1 School 数据集，使用 [rosbags](https://ternaris.gitlab.io/rosbags/topics/convert.html) 将 `.bag` 转换为 ROS 2 格式：
+
+```bash
+python3 -m pip install --user rosbags
+
+rosbags-convert \
+  --src /path/to/LiLOC/session-A.bag \
+  --dst /path/to/LiLOC/session-A \
+  --dst-storage sqlite3 --dst-version 8
+```
+
+路径和原始文件名替换为实际值，`session-A.bag` 仅为示例名称。session-B、session-C 按同样方式转换，每个数据包使用新的输出目录。已有 ROS 2 数据包时可跳过转换。
+
+每个终端先进入工作区根目录。启动 SE(3)-LIO 的 Mid-360 配置，再在另一终端回放转换后的数据：
 
 ```bash
 # 终端 1
 source install/setup.bash
 ros2 launch se3_lio run.launch.py \
-  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/unitree_l1.yaml" \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mid360.yaml" \
   use_sim_time:=true rviz:=true
 
 # 终端 2
 source install/setup.bash
-ros2 bag play /path/to/unitree/session-1 \
-  --clock --rate 0.5 --topics /unilidar/cloud /unilidar/imu
+ros2 bag play /path/to/LiLOC/session-A \
+  --clock --rate 0.5 --topics /livox/lidar /livox/imu
 ```
 
-需要在线回环与 Session 录制时，先启动前端，再独立启动 RPGO，最后播放 bag。前后端均使用 `use_sim_time:=true`，由 bag 提供 `/clock`。完整的前端选择、RPGO 适配器与保存命令见 [Unitree 四阶段流程](docs/quickstart.md#二unitree-四阶段流程)；UrbanNav 示例见 [在线回环与地图保存](docs/quickstart.md#三urbannav-在线回环与地图保存)。
+点云消息类型须为 `livox_ros_driver2/msg/CustomMsg`。若转换后仍保留 ROS 1 的 `livox_ros_driver` 包名，需先适配消息类型再回放，仅重命名话题不够。
 
-录制结束时先正常停止 RPGO，确认 `Saved complete session`，再停止前端。
+需要在线回环与 Session 录制时，在前端启动后、bag 回放前启动 RPGO，命令见 [RPGO 说明](src/RPGO/README.md)。前端与 RPGO 适配器使用一致的 LiLOC 传感器外参，前后端均设置 `use_sim_time:=true`。录制结束时先正常停止 RPGO，确认 `Saved complete session`，再停止前端。
 
 ### 2. 对齐已有 Session
 
-在已加载工作区的终端执行，将输入路径替换为实际 Session 父目录：
+录制 session-A 和 session-B 后，将 `SESSIONS_DIR` 指向 RPGO 输出的 Session 父目录（会话内含 `Scans/`），不是转换后的 bag 目录：
 
 ```bash
-SESSIONS_DIR="/absolute/path/to/sessions"
+SESSIONS_DIR="/path/to/LiLOC/sessions"
 RUN_DIR="$(mktemp -d)"
 cat > "$RUN_DIR/align.yaml" <<EOF
 method: ltslam
 sessions:
-  - "$SESSIONS_DIR/session-1"
-  - "$SESSIONS_DIR/session-2"
+  - "$SESSIONS_DIR/session-A"
+  - "$SESSIONS_DIR/session-B"
 output_dir: "$RUN_DIR/aligned"
 EOF
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
