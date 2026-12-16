@@ -3,6 +3,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <pcl/point_cloud.h>
@@ -118,10 +119,22 @@ inline LiDAR convertLivoxMessage(livox_ros_driver2::msg::CustomMsg::SharedPtr _l
 };
 
 inline LiDAR convertOusterMessage(const sensor_msgs::msg::PointCloud2::SharedPtr &_lidar_msg,
-                                  double _min_range, int _point_filter_num = 1) {
+                                  double _min_range, int _point_filter_num = 1,
+                                  double scan_period = 0.1, bool stamp_at_end = false,
+                                  double max_range = std::numeric_limits<double>::infinity()) {
+    if (_point_filter_num < 1 || !std::isfinite(scan_period) || scan_period <= 0 ||
+        !(max_range > _min_range))
+        throw std::invalid_argument("Invalid Ouster point stride, scan period or range limits");
+    auto time_field = std::find_if(_lidar_msg->fields.begin(), _lidar_msg->fields.end(),
+        [](const auto &field) { return field.name == "t" &&
+            field.datatype == sensor_msgs::msg::PointField::UINT32; });
+    if (time_field == _lidar_msg->fields.end())
+        throw std::invalid_argument("Ouster PointCloud2 requires uint32 t in nanoseconds");
     LiDAR lidar;
     rclcpp::Time stamp(_lidar_msg->header.stamp);
-    lidar.header.timestamp = stamp.seconds();
+    // MCD headers mark sweep end, while each t is relative to sweep start.
+    // Apply this before IMU synchronization and deskewing, not to output poses.
+    lidar.header.timestamp = stamp.seconds() - (stamp_at_end ? scan_period : 0.0);
     lidar.header.frame_id = _lidar_msg->header.frame_id;
 
     pcl::PointCloud<OusterPointType>::Ptr points_ouster(new pcl::PointCloud<OusterPointType>);
@@ -134,7 +147,9 @@ inline LiDAR convertOusterMessage(const sensor_msgs::msg::PointCloud2::SharedPtr
         point.y = points_ouster->points[i].y;
         point.z = points_ouster->points[i].z;
 
-        if (point.x * point.x + point.y * point.y + point.z * point.z <= (_min_range * _min_range))
+        const double range2 = point.x * point.x + point.y * point.y + point.z * point.z;
+        if (!std::isfinite(range2) || range2 <= _min_range * _min_range ||
+            range2 >= max_range * max_range)
             continue;
 
         point.intensity = points_ouster->points[i].intensity;
@@ -142,6 +157,10 @@ inline LiDAR convertOusterMessage(const sensor_msgs::msg::PointCloud2::SharedPtr
         lidar.points.push_back(point);
     }
 
+    // Organized clouds repeat firing times per ring. The synchronizer uses
+    // points.back() as scan end, so it must see the latest retained return.
+    std::sort(lidar.points.begin(), lidar.points.end(),
+        [](const auto &a, const auto &b) { return a.timestamp < b.timestamp; });
     return lidar;
 };
 

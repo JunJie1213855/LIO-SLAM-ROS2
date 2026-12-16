@@ -274,6 +274,11 @@ namespace LI2Sup
       : rclcpp::Node("super_lio", options)
   {
     LoadParamFromRos(*this);
+    // Ouster datasets differ in whether the header denotes sweep start or end.
+    declare_parameter<bool>("lio.sensor.ouster_stamp_at_end", false);
+    const double scan_period = declare_parameter<double>("lio.sensor.scan_period", 0.1);
+    if (!std::isfinite(scan_period) || scan_period <= 0.0)
+      throw std::invalid_argument("lio.sensor.scan_period must be positive and finite");
     // Accept old YAMLs without deriving a sensor epoch from callback arrival time.
     if (declare_parameter<bool>("lio.ros.align_sensor_time_to_ros_clock", false))
     {
@@ -594,7 +599,10 @@ namespace LI2Sup
       pcl::PointCloud<ouster_ros::Point> pl_orig;
       pcl::fromROSMsg(*msg, pl_orig);
       lidar_data.pc->reserve(pl_orig.size() / g_filter_rate + 1);
-      lidar_data.start_time = stampToSec(msg->header.stamp);
+      const double header_offset = get_parameter("lio.sensor.ouster_stamp_at_end").as_bool()
+                                       ? get_parameter("lio.sensor.scan_period").as_double()
+                                       : 0.0;
+      lidar_data.start_time = stampToSec(msg->header.stamp) - header_offset;
 
       for (std::size_t i = 0; i < pl_orig.size(); i += g_filter_rate)
       {
@@ -605,7 +613,12 @@ namespace LI2Sup
         lidar_data.pc->emplace_back(
             pt.x, pt.y, pt.z, pt.intensity, offset_time);
       }
-      lidar_data.end_time = lidar_data.start_time + offset_time;
+      // Organized Ouster clouds repeat the firing-time sequence for each ring.
+      // Filtering/range rejection can remove the last return, so use the maximum.
+      double max_offset = 0.0;
+      for (const auto &pt : lidar_data.pc->points)
+        max_offset = std::max(max_offset, static_cast<double>(pt.offset_time));
+      lidar_data.end_time = lidar_data.start_time + max_offset;
       break;
     }
     case LID_TYPE::UNITREE:

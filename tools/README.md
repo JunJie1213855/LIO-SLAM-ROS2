@@ -225,3 +225,15 @@ HBA 和 BALM2 已支持通过 `session_dir` 原生读取 `Scans/` 与 `optimized
 多会话对齐、Removert 更新与 BA 串联流程使用 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。
 
 四个可运行入口均支持 `python3 tools/<脚本名>.py --help`；内部模块由入口自动加载。
+
+### R3LIVE 兼容回放
+
+`play_r3live.py` 读取转换后的 ROS2 sqlite3 bag，将旧 `livox_ros_driver/msg/CustomMsg` 按相同 CDR 字段布局发布成 `livox_ros_driver2/msg/CustomMsg`，同时回放 `/livox/imu` 和 `/clock`。原始 bag 保持在读取模式。仅发布 LIO 使用的两路传感器数据。
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ros/ros_ws/livox_ros/install/setup.bash
+python3 tools/play_r3live.py --bag /home/ros/dataset/R3Live/degenerate_seq_00 --rate 1.0
+```
+
+`--rate` 控制回放倍率，`--duration` 可限制回放的数据时间长度。节点应开启 `use_sim_time`。本机这份 R3LIVE 转换数据的 IMU 加速度已为 m/s²，Super-LIO 使用 `lio.sensor.imu_type: 0`。SE(3)-LIO 对应配置为 `src/Location/SE3LIO/ros/ros2/config/r3live.yaml`，其外参沿用项目 Super-LIO R3LIVE 配置。

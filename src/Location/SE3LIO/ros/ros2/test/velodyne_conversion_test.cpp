@@ -108,4 +108,65 @@ TEST(VelodyneConversion, UntimedRingsReconstructBothDirectionsAcrossWrap) {
     }
 }
 
+// MCD uses the packed Ouster layout: 48 bytes, intensity at 16 and uint32 t at 20.
+auto ousterCloud(const std::vector<uint32_t> &times) {
+    auto msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
+    msg->header.stamp.sec = 100;
+    msg->header.frame_id = "os_sensor";
+    msg->height = 1; msg->width = times.size();
+    msg->point_step = 48; msg->row_step = msg->point_step * msg->width;
+    msg->data.resize(msg->row_step);
+    const char *names[] = {"x", "y", "z", "intensity", "t"};
+    const uint32_t offsets[] = {0, 4, 8, 16, 20};
+    for (int i = 0; i < 5; ++i) {
+        sensor_msgs::msg::PointField f;
+        f.name = names[i]; f.offset = offsets[i]; f.count = 1;
+        f.datatype = i == 4 ? sensor_msgs::msg::PointField::UINT32
+                           : sensor_msgs::msg::PointField::FLOAT32;
+        msg->fields.push_back(f);
+    }
+    for (size_t i = 0; i < times.size(); ++i) {
+        float x = float(i + 5), intensity = 7.f;
+        std::memcpy(msg->data.data() + i*48, &x, 4);
+        std::memcpy(msg->data.data() + i*48 + 16, &intensity, 4);
+        std::memcpy(msg->data.data() + i*48 + 20, &times[i], 4);
+    }
+    return msg;
+}
+
+TEST(OusterConversion, McdEndStampAndRingOrderReachSynchronizerCorrectly) {
+    auto msg = ousterCloud({0, 99000000, 20000000});
+    auto lidar = se3_lio::ros2_node::convertOusterMessage(msg, 2, 1, .1, true, 150);
+    ASSERT_EQ(lidar.points.size(), 3u);
+    EXPECT_EQ(lidar.header.frame_id, "os_sensor");
+    EXPECT_DOUBLE_EQ(lidar.header.timestamp, 99.9);
+    EXPECT_DOUBLE_EQ(lidar.points.front().timestamp, 0.0);
+    EXPECT_NEAR(lidar.points.back().timestamp, .099, 1e-12);
+    EXPECT_NEAR(lidar.header.timestamp + lidar.points.back().timestamp, 99.999, 1e-12);
+    EXPECT_FLOAT_EQ(lidar.points.back().x, 6.f);
+    auto start_stamped = se3_lio::ros2_node::convertOusterMessage(msg, 2);
+    EXPECT_DOUBLE_EQ(start_stamped.header.timestamp, 100.0);
+}
+
+TEST(OusterConversion, FilteringDoesNotShiftSweepStartOrRetainedPointTimes) {
+    auto msg = ousterCloud({0, 99000000, 20000000, 40000000});
+    float far = 151.f, nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(msg->data.data(), &far, 4);
+    std::memcpy(msg->data.data()+48, &nan, 4);
+    auto lidar = se3_lio::ros2_node::convertOusterMessage(msg, 2, 1, .1, true, 150);
+    ASSERT_EQ(lidar.points.size(), 2u);
+    EXPECT_DOUBLE_EQ(lidar.header.timestamp, 99.9);
+    EXPECT_NEAR(lidar.points.front().timestamp, .02, 1e-12);
+    EXPECT_NEAR(lidar.header.timestamp + lidar.points.front().timestamp, 99.92, 1e-12);
+    EXPECT_TRUE(se3_lio::ros2_node::convertOusterMessage(msg, 200).points.empty());
+    EXPECT_TRUE(se3_lio::ros2_node::convertOusterMessage(ousterCloud({}), 2).points.empty());
+    auto sampled = se3_lio::ros2_node::convertOusterMessage(msg, 2, 3, .1, true);
+    ASSERT_EQ(sampled.points.size(), 2u);
+    EXPECT_NEAR(sampled.points.back().timestamp, .04, 1e-12);
+    EXPECT_THROW(se3_lio::ros2_node::convertOusterMessage(msg, 2, 0), std::invalid_argument);
+    EXPECT_THROW(se3_lio::ros2_node::convertOusterMessage(msg, 2, 1, 0, true), std::invalid_argument);
+    msg->fields.back().name = "time";
+    EXPECT_THROW(se3_lio::ros2_node::convertOusterMessage(msg, 2), std::invalid_argument);
+}
+
 }

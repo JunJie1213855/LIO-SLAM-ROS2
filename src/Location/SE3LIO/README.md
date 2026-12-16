@@ -108,6 +108,59 @@ ros2 launch se3_lio run.launch.py \
 ros2 bag play /home/ros/dataset/LTAOM/Multilevel --clock --rate 0.5
 ```
 
+### MCD NTU OS1-128（白天 / 夜间）
+
+使用 [mcd.yaml](ros/ros2/config/mcd.yaml)。已检查的输入为
+`ntu_day_10_os1_128` 和 `ntu_night_04_os1_128`：点云话题
+`/os_cloud_node/points`，IMU 话题 `/os_cloud_node/imu`。
+点云 `t` 字段为从扫描起点计算的 uint32 纳秒时间，直接使用 `lidar_type: ouster`。
+MCD 消息头时间戳表示扫描终点。配置设置 `sensors.lidar.scan_period: 0.1`、
+`sensors.lidar.stamp_at_end: true`，在 IMU 同步和去畸变前按
+`header - 0.1 + t/1e9` 计算点时间；不能只在输出轨迹上减去 0.1 秒。
+读取后按逐点时间排序，保证同步器使用保留点的最大时间作为扫描末端。
+
+NTU 外参来自数据目录中的官方 `atv_calib.yaml`：
+`T_imu_lidar = inverse(T_body_os_imu) * T_body_os_sensor`，旋转为单位阵，
+平移为 `[-0.006253, 0.011775, -0.007645]` 米。
+这是 Ouster IMU 与 `os_sensor` 点云之间的变换，不可直接填入机体到雷达的标定矩阵。
+本配置不适用于更换 IMU 话题或使用另一套标定的 MCD 序列。
+
+两个终端均先进入工作区并加载 `install/setup.bash`。终端 1：
+
+```bash
+ros2 launch se3_lio run.launch.py \
+  config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mcd.yaml" \
+  use_sim_time:=true rviz:=true
+```
+
+终端 2（等 ROS 1 转换完成、目录中出现 `metadata.yaml` 后播放）：
+
+```bash
+ros2 bag play /home/ros/dataset/MCD/ntu_day_10_os1_128 \
+  --clock --rate 0.75 --read-ahead-queue-size 300
+```
+
+若新版 rosbags 转换结果在 Humble 中报 `Exception on parsing info file ... bad conversion`，
+检查 `metadata.yaml` 的 `topic_metadata.offered_qos_profiles`：Humble 要求 YAML 字符串，
+空列表应写为 `offered_qos_profiles: '[]'`，不能是未加引号的 `[]`。
+本机这两段转换结果已备份为 `metadata.rosbags.yaml.bak` 并修正该字段，数据库未修改。
+
+夜间序列将播放目录替换成 `/home/ros/dataset/MCD/ntu_night_04_os1_128`，
+切换序列前重启 LIO，避免两次采集之间的时钟回退与地图状态混用。
+`point_filter_num: 3` 降低 128 线输入量；Ouster 读取器的 `max_range: 150.0`
+限制最远有效距离；`downsample.resolution: 0.5` 是固定采样尺度，
+自适应采样默认关闭；滑动地图限制局部地图范围。`--rate` 是回放倍率，
+`--read-ahead-queue-size` 限制预读消息数，避免大点云默认预读队列占用过多内存。
+RViz 显示去畸变扫描、近期扫描累计、轨迹和 TF；前端内部使用局部滑动地图，
+这里不是保存整段全局地图的流程。
+
+自适应采样使用 [mcd_adaptive.yaml](ros/ros2/config/mcd_adaptive.yaml) 替换上述 `config`。
+该配置启用 PD 控制，初始尺度 0.5 米，范围 0.02–1.0 米，目标点数 1000–4000，
+其余传感器和地图设置保持相同。日志每约 5 秒显示采样点数、体素尺度和目标点数。
+目标点数是软约束；控制器到达尺度上下限时，点数可能仍达不到目标。
+
+### Avia 联用 RPGO
+
 Avia 联用 RPGO 时，前端配置使用 `world → base_link`，后端发布 `map → world`。
 在播放 bag 前，另一个终端启动室内回环；此时前端的 `rviz` 设为 `false`，使用后端的联合视图：
 
@@ -359,6 +412,7 @@ ros2 launch se3_lio run.launch.py \
 | `sensors.lidar.point_filter_num` | 点采样间隔 |
 | `sensors.lidar.scan_period` | 扫描周期，秒 |
 | `sensors.lidar.stamp_at_end` | 消息时间戳是否表示扫描末端，须匹配输入点时间 |
+| `sensors.lidar.max_range` | Ouster 最远有效距离，米；MCD 为 150，默认 1e6 |
 | `sensors.lidar.range_cov` / `sensors.lidar.angle_cov` | 点测量的距离、角度噪声参数 |
 | `downsample.resolution` | 固定采样体素尺寸，米 |
 | `max_iter` | 每帧更新的最大迭代次数 |

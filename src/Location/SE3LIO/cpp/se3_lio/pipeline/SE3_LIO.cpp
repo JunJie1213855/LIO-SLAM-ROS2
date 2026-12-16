@@ -40,7 +40,16 @@ void SE3_LIO::estimatePose(MeasurementPtr &_measurement_ptr) {
     if (!state_predictor_.isValid()) return;
 
     _measurement_ptr->raw_lidar = _measurement_ptr->lidar;
-    voxelizer_.process(_measurement_ptr->lidar, state_.stamp);
+    const auto sampling = voxelizer_.process(_measurement_ptr->lidar, state_.stamp);
+    // Sample diagnostics in a short sensor-time window every five seconds.
+    if (config_.adaptive_voxelization.enable && std::fmod(state_.stamp, 5.0) < 0.1) {
+        std::clog << "Adaptive voxel: input=" << sampling.raw_points
+                  << " probe=" << sampling.probe_points
+                  << " sampled=" << sampling.sampled_points
+                  << " leaf_m=" << sampling.leaf_size
+                  << " target=" << sampling.setpoint
+                  << " scale=" << sampling.scale_indicator << '\n';
+    }
 
     state_predictor_.calculateUndistCloudCov(_measurement_ptr->lidar);
 

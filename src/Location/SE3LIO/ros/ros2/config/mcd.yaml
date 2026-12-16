@@ -1,0 +1,48 @@
+# MCD NTU OS1-128: ntu_day_10_os1_128 / ntu_night_04_os1_128.
+# Calibration: /home/ros/dataset/MCD/atv_calib.yaml (NTU), body.os_sensor / body.os_imu.
+# Both PointCloud2 (os_sensor) and IMU (os_imu) use Ouster sensor axes.
+# T_imu_lidar = inverse(T_body_os_imu) * T_body_os_sensor.
+# Do NOT use T_body_os_sensor directly with the Ouster IMU topic.
+# Header is sweep END; t is uint32 ns from sweep START: header - 0.1 + t/1e9.
+/**:
+  ros__parameters:
+    imu_topic: /os_cloud_node/imu
+    lidar_topic: /os_cloud_node/points
+    lidar_type: ouster
+    odom_frame_id: world
+    body_frame_id: base_link
+    sensors:
+      imu:
+        acc_cov: 0.1
+        gyr_cov: 0.01
+        b_acc_cov: 0.0001
+        b_gyr_cov: 0.0001
+      lidar:
+        min_range: 2.0
+        max_range: 150.0
+        range_cov: 0.02
+        angle_cov: 0.15
+        point_filter_num: 3
+        scan_period: 0.1
+        stamp_at_end: true
+      # p_imu = R_exts * p_os_sensor + t_exts, meters, row-major rotation.
+      t_exts: [-0.006253, 0.011775, -0.007645]
+      R_exts: [1.0, 0.0, 0.0,
+               0.0, 1.0, 0.0,
+               0.0, 0.0, 1.0]
+    downsample:
+      resolution: 0.5
+    max_iter: 4
+    verbose: false
+    voxel_map:
+      resolution: 1.0
+      max_layer: 2
+      layer_size: [5, 5, 5, 5, 5]
+      max_point_size: 200
+      plane_threshold: 0.01
+      map_sliding_en: true
+      sliding_thresh: 8.0
+      half_map_size: 50
+    # Start with fixed sampling for this 128-channel outdoor sequence.
+    adaptive_voxelization:
+      enable: false

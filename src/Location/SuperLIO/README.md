@@ -48,6 +48,37 @@ Unitree L1 使用 `config/common/unitree_l1.yaml`，UrbanNav 使用 `config/comm
 
 ## 输入输出
 
+### MCD NTU OS1-128
+
+`config/common/mcd_ouster.yaml` 用于 `/os_cloud_node/points` 和 Ouster 自带的
+`/os_cloud_node/imu`，与原有 Livox/VN100 的 `MCD_ATH.yaml` 不同。
+NTU 使用官方 ATV 标定。雷达到 Ouster IMU 的平移为
+`[-0.006253, 0.011775, -0.007645]` 米，旋转为单位阵。
+
+MCD Ouster 的头时间戳为扫描终点，逐点 `t` 是相对起点的纳秒时间。
+设置 `lio.sensor.ouster_stamp_at_end: true` 与 `lio.sensor.scan_period: 0.1` 后，
+读取器按 `header - 0.1 + t/1e9` 计算点时间。该开关默认关闭，其他 Ouster 配置沿用起点语义。
+
+```bash
+# 工作区根目录，两个终端先 source install/setup.bash
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/mcd_ouster.yaml" \
+  use_sim_time:=true rviz:=false
+
+# 另一终端
+ros2 bag play /home/ros/dataset/MCD/ntu_day_10_os1_128 \
+  --clock --rate 0.75 --read-ahead-queue-size 300
+```
+
+该配置关闭地图显示和保存，用于纯前端轨迹测试；里程计输出仍为 `/lio/odom`，
+其位姿对应 Ouster IMU。评估 `pose_inW.csv` 前，须用 `atv_calib.yaml` 把官方
+VN100 body 真值变换到同一个 Ouster IMU 坐标系；`spline.csv` 的控制点不能直接作为逐帧真值。
+
+开启 PD 自适应采样时，改用 [mcd_ouster_adaptive.yaml](config/common/mcd_ouster_adaptive.yaml)。
+该配置初始尺度 0.5 米，范围 0.02–1.0 米，目标点数 1000–4000；
+其余设置与固定 MCD 配置一致。自适应模式使用尺度 `d` 估计、`d/2` 入图，
+日志会显示实际估计点数、入图点数及尺度变化；点数目标为软约束。
+
 传感器配置支持 Livox、Velodyne、Robosense、Unitree 等。点云逐点时间、IMU 同步和 LiDAR/IMU 外参应正确。启动需短暂静止或低动态初始化。
 
 - `/lio/odom`：扫描更新后的连续位姿。

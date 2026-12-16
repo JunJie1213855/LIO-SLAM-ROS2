@@ -58,6 +58,9 @@ LioNode::LioNode() : Node("se3_lio_node") {
     if (!std::isfinite(lidar_scan_period_) || lidar_scan_period_ <= 0)
         throw std::invalid_argument("sensors.lidar.scan_period must be positive");
     this->get_parameter("sensors.lidar.min_range", lidar_min_range_);
+    lidar_max_range_ = this->declare_parameter<double>("sensors.lidar.max_range", 1.0e6);
+    if (!std::isfinite(lidar_max_range_) || lidar_max_range_ <= lidar_min_range_)
+        throw std::invalid_argument("sensors.lidar.max_range must be finite and exceed min_range");
     this->get_parameter("sensors.lidar.range_cov", se3_lio_config_.lidar_range_noise);
     this->get_parameter("sensors.lidar.angle_cov", se3_lio_config_.lidar_angle_noise);
     this->get_parameter("sensors.lidar.point_filter_num", lidar_point_filter_num_);
@@ -274,7 +277,8 @@ void LioNode::pushAllROSMessages() {
                 return convertLivoxMessage(msg, lidar_min_range_, lidar_point_filter_num_);
             } else {
                 if (lidar_type_ == "ouster")
-                    return convertOusterMessage(msg, lidar_min_range_, lidar_point_filter_num_);
+                    return convertOusterMessage(msg, lidar_min_range_, lidar_point_filter_num_,
+                                               lidar_scan_period_, lidar_stamp_at_end_, lidar_max_range_);
                 return convertVelodyneMessage(msg, lidar_min_range_, lidar_point_filter_num_,
                                                lidar_scan_period_, lidar_stamp_at_end_);
             }

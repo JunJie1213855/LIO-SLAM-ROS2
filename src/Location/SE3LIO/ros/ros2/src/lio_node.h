@@ -83,6 +83,7 @@ private:
     std::string lidar_type_;
 
     double lidar_min_range_ = 0.1;
+    double lidar_max_range_ = 1.0e6;
     double lidar_scan_period_ = 0.1;
     bool lidar_stamp_at_end_ = false;
     int lidar_point_filter_num_ = 1;
