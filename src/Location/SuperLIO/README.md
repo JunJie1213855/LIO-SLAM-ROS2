@@ -50,6 +50,16 @@ Unitree L1 使用 `config/common/unitree_l1.yaml`，UrbanNav 使用 `config/comm
 
 ### MCD NTU OS1-128
 
+MCD 重定位可使用 `imu_initialization_mode:=dynamic`，并加载
+`config/relocation/mcd_dynamic.yaml`。该模式用连续扫描 GICP 估计短时运动，
+结合原始 IMU 的旋转、位置和速度约束估计初速度、重力与零偏。
+默认至少积累 3 秒和 12 帧，使用 0.5 m 初始化体素。
+加速度零偏带 0.3 m/s² 标准差的显式先验，运动不足以完全区分重力和零偏时估计会受该先验影响。
+IMU 时间缺口、扫描配准失败或联合残差超限时继续收集窗口。
+日志依次为 `DYNAMIC_INITIALIZING`、`LOCAL_TRACKING`、`WORLD_MAP_TRACKING`。
+真实 MCD 的完整全局重定位效果尚待完整验证。
+
+
 `config/common/mcd_ouster.yaml` 用于 `/os_cloud_node/points` 和 Ouster 自带的
 `/os_cloud_node/imu`，与原有 Livox/VN100 的 `MCD_ATH.yaml` 不同。
 NTU 使用官方 ATV 标定。雷达到 Ouster IMU 的平移为
@@ -163,6 +173,8 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `use_sim_time` | `false` | 使用 `/clock`；回放 bag 时配合 `--clock` |
 | `rviz` | LIO `false`，重定位 `true` | 是否打开 RViz |
 | `log_level` | `info` | 节点日志级别 |
+| `imu_initialization_mode` | 空值，沿用 YAML | `dynamic` 点云/原始 IMU 联合初始化、`stationary` 静止初始化、`imu_orientation` 姿态输入初始化 |
+| `window_size` | 空值，YAML 默认 20 | 最近成功跟踪的入图点云帧数，整数 1–1000；如 `window_size:=5` |
 | `relocation_config` | `config/relocation/relocation.yaml` | 重定位入口的配准参数文件 |
 | `coarse_registration_method` | 空值，使用重定位 YAML | 粗配准方法为 `kiss_matcher` |
 | `reference_session` | YAML 路径或 PCD 同目录的 `session/` | 用于全局地点检索的 RPGO Session，与参考 PCD 使用同一坐标系 |
@@ -184,6 +196,26 @@ ros2 launch super_lio_slam relocation.launch.py \
 | `lio.hash_map.vox_resolution` | 局部地图体素尺寸，米 |
 | `lio.kf.kf_max_iterations` / `lio.kf.kf_quit_eps` | ESKF 最大迭代数及停止阈值 |
 | `lio.output.dense` | 是否发布完整去畸变扫描 |
+
+重定位的 `window_size` 默认 20，表示局部地图保留最近 20 个成功跟踪的去畸变点云帧。
+每帧保存对应的 `T_S_I`，窗口移出旧帧后按保留帧重建局部匹配地图。
+配准快照和黄色预览也使用这一窗口，局部坐标系 S 的原点和位姿连续。
+启动可追加 `window_size:=10`，或在重定位 YAML 的 `ros__parameters` 下填写 `window_size: 10`。
+配准日志的 `frames` 为本次窗口帧数，最多为 `window_size`。
+该参数按帧数限制地图，时间跨度取决于成功跟踪帧率。
+
+动态初始化参数放在重定位 YAML 的 `ros__parameters` 下。MCD 示例见
+[配置](config/relocation/mcd_dynamic.yaml) 和 [Quickstart](../../../docs/quickstart.md#mcd-运动片段动态初始化与窗口重定位)。
+
+| YAML 参数 | 默认值 | 含义 |
+|---|---|---|
+| `relocation.dynamic_init_duration_s` | 3.0 | 联合初始化最短观测时长，秒，须大于 0 且不超过 8 |
+| `relocation.dynamic_init_min_frames` | 12 | 联合初始化最少扫描数，整数 6–80 |
+| `relocation.dynamic_init_voxel_m` | 0.5 | 初始化扫描间 GICP 的点云体素尺寸，米 |
+| `relocation.initial_accel_bias_m_s2` | `[0,0,0]` | dynamic 模式的加速度零偏先验均值；先验标准差为 0.3 m/s² |
+
+初始化的短时观测窗口和局部建图的 `window_size` 分别控制两个阶段。
+整体状态、检索与配准流程见 [重定位指南](../../../docs/5.relocation.md)。
 
 [重定位 YAML](config/relocation/relocation.yaml) 中，`relocation.session_candidates` 控制每轮最多验证的候选数，默认 4。粗配准通过后按 `relocation.session_crop_radius_m` 裁剪参考图，默认 45 m。`relocation.reference_map_voxel_size_m` 控制地图加载时的采样尺寸，`0` 关闭。
 配准算法、线程和设备参数见 [RPGO 参数说明](../../RPGO/README.md#parameters)。

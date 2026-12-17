@@ -18,12 +18,15 @@ void require(bool ok,const std::string& why) { if(!ok) throw std::runtime_error(
 builtin_interfaces::msg::Time stamp(double seconds) {
   return rclcpp::Time(static_cast<int64_t>(std::llround(seconds*1e9)));
 }
+bool dynamic_start = false;
 struct Motion { double x,acc,yaw,rate; };
 Motion motion(double time) {
-  const double u=std::max(0.0,time-1.0);
+  const double u=std::max(0.0,time-(dynamic_start ? 0.0 : 1.0));
   return {u<2?.1*u*u:.4+.4*(u-2),(u>0 && u<2)?.2:0,.08*u,u>0?.08:0};
 }
 int main(int argc,char** argv) {
+  const bool window_mode = argc > 1 && std::string(argv[1]) == "window";
+  dynamic_start = argc > 1 && std::string(argv[1]) == "dynamic";
   const bool adaptive = argc > 1 && std::string(argv[1]) == "adaptive";
   const bool orientation_mode = argc > 1 && std::string(argv[1]) == "imu_orientation";
   rclcpp::init(argc,argv);
@@ -89,9 +92,13 @@ int main(int argc,char** argv) {
     };
     if (adaptive)
       params.emplace_back("relocation.reference_session", session.string());
+    if (window_mode) {
+      params.emplace_back("window_size", 3);
+      params.emplace_back("relocation.debug_snapshot_dir", (folder / "snapshots").string());
+    }
     // Exercise the production default for orientation startup, with explicit stationary coverage.
     if (!orientation_mode)
-      params.emplace_back("relocation.imu_initialization_mode", "stationary");
+      params.emplace_back("relocation.imu_initialization_mode", dynamic_start ? "dynamic" : "stationary");
     rclcpp::NodeOptions options; options.use_intra_process_comms(true); options.parameter_overrides(params);
     auto wrapper=std::make_shared<ROSWrapper>(options);
     auto lio=std::make_shared<SuperLIOReLoc>();lio->setROSWrapper(wrapper);lio->init();
@@ -172,6 +179,12 @@ int main(int argc,char** argv) {
     for(const auto& path:paths) {
       require(path.header.frame_id=="world","path is not in world");
       if(path.poses.empty())handoff=rclcpp::Time(path.header.stamp).seconds();
+    }
+    if (window_mode) {
+      std::ifstream snapshot(folder / "snapshots/snapshot.json");
+      const std::string content((std::istreambuf_iterator<char>(snapshot)), std::istreambuf_iterator<char>());
+      require(content.find("\"frames\":3,") != std::string::npos,
+              "registration snapshot did not retain exactly the last three frames");
     }
     require(handoff>0,"handoff did not explicitly clear the provisional path");
     require(saw_local_map && saw_local_clear && saw_success_marker,

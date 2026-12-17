@@ -11,7 +11,7 @@ namespace super_lio_slam
   RegistrationCloud::Ptr prepareRelocationReference(const RegistrationCloud::ConstPtr &input,
                                                      double voxel_size);
 
-  // Immutable cumulative LIO map in the fixed session frame S. The scan and
+  // Immutable frame-window LIO map in the fixed session frame S. The scan and
   // S<-I_M pose are captured at the same sensor time, independently of map size.
   struct RelocationSnapshot
   {

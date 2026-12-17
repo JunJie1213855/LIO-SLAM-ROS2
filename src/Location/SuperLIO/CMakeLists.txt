@@ -95,6 +95,7 @@ add_library(lio
   src/lio/params.cpp
   src/lio/super_lio.cpp
   src/lio/super_lio_reloc.cpp
+  src/lio/DynamicInitialization.cpp
   src/ros/ROSWrapper.cpp
 )
 target_include_directories(lio PUBLIC
@@ -172,9 +173,17 @@ if(BUILD_TESTING)
   add_executable(relocation_state_test test/relocation_state_test.cpp)
   target_link_libraries(relocation_state_test PRIVATE lio)
   add_test(NAME relocation_state_test COMMAND relocation_state_test)
+  add_executable(dynamic_initialization_test test/dynamic_initialization_test.cpp)
+  target_link_libraries(dynamic_initialization_test PRIVATE lio)
+  add_test(NAME dynamic_initialization_test COMMAND dynamic_initialization_test)
   add_executable(relocation_motion_test test/relocation_motion_test.cpp)
   target_link_libraries(relocation_motion_test PRIVATE lio)
   add_test(NAME relocation_motion_test COMMAND relocation_motion_test)
+  add_test(NAME relocation_window_test COMMAND relocation_motion_test window)
+  set_tests_properties(relocation_window_test PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE
+    ENVIRONMENT "ROS_DOMAIN_ID=49;ROS_LOCALHOST_ONLY=1;OMP_NUM_THREADS=2;OMP_WAIT_POLICY=PASSIVE")
+  add_test(NAME relocation_dynamic_test COMMAND relocation_motion_test dynamic)
+  set_tests_properties(relocation_dynamic_test PROPERTIES TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=PASSIVE")
   add_test(NAME relocation_motion_adaptive_test COMMAND relocation_motion_test adaptive)
   add_test(NAME relocation_orientation_test COMMAND relocation_motion_test imu_orientation)
   set_tests_properties(relocation_motion_test relocation_motion_adaptive_test relocation_orientation_test PROPERTIES TIMEOUT 45

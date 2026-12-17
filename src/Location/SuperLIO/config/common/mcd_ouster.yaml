@@ -38,7 +38,7 @@
     lio.output.plan_env_body: false
     lio.output.ml_map: false
     lio.output.planner: false
-    lio.output.map: false
+    lio.output.map: true  # Publish current world-frame scans required by RPGO.
     lio.output.dense: false
     lio.output.pub_step: 1
     lio.map.save_map: false

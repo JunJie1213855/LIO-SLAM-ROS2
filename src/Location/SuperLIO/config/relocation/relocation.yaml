@@ -1,5 +1,6 @@
 relocation_node:
   ros__parameters:
+    window_size: 20  # Recent tracked point-cloud frames, fixed local coordinates.
     registration_algorithm: gicp
     registration_device: cpu
     registration_num_threads: 4
@@ -21,7 +22,7 @@ relocation_node:
     relocation.visualize_reference_before_alignment: true
     relocation.local_map_visualization_interval_s: 0.5
     relocation.local_map_visualization_max_points: 200000
-    # Register the cumulative local LIO voxel map, never a recent-frame window.
+    # Register the recent-frame local map in the fixed local coordinate system.
     relocation.registration_min_frames: 5
     relocation.registration_interval_s: 1.0
     relocation.local_min_plane_points: 30

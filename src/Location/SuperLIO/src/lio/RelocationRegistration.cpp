@@ -66,7 +66,7 @@ namespace super_lio_slam
                                       const RegistrationSettings &settings,
                                       double crop_radius, double max_gravity_angle_deg)
   {
-    // 输入源为固定 S 系累积地图，输出必须是 T_W_S；这里不修改前端滤波器或地图。
+    // 输入源为固定 S 系滑动窗口地图，输出必须是 T_W_S；这里不修改前端滤波器或地图。
     RelocationResult output;
     output.generation = task.generation;
     output.stamp = task.stamp;

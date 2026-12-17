@@ -36,6 +36,15 @@ def _relocation_node(context):
     init_mode=LaunchConfiguration('imu_initialization_mode').perform(context)
     if init_mode:
         overrides['relocation.imu_initialization_mode']=init_mode
+    window_size=LaunchConfiguration('window_size').perform(context)
+    if window_size:
+        try:
+            frames=int(window_size)
+        except ValueError as error:
+            raise ValueError('window_size must be an integer frame count, for example window_size:=5') from error
+        if not 1 <= frames <= 1000:
+            raise ValueError('window_size must be between 1 and 1000 frames')
+        overrides['window_size']=frames
     return [Node(package='super_lio_slam',executable='relocation_node',name='relocation_node',namespace='',
                  output='screen',parameters=[LaunchConfiguration('sensor_config'),
                  LaunchConfiguration('relocation_config'),overrides],additional_env={
@@ -53,7 +62,9 @@ def generate_launch_description():
         DeclareLaunchArgument('downsample_mode',default_value='',choices=['','fixed','adaptive'],
                               description='LIO sampling; empty uses sensor YAML (default fixed)'),
         DeclareLaunchArgument('relocation_config',default_value=config('relocation/relocation.yaml')),
-        DeclareLaunchArgument('imu_initialization_mode',default_value='',choices=['','stationary','imu_orientation'],
+        DeclareLaunchArgument('window_size',default_value='',
+                              description='Recent tracked scan count in the fixed local frame; empty uses YAML'),
+        DeclareLaunchArgument('imu_initialization_mode',default_value='',choices=['','stationary','imu_orientation','dynamic'],
                               description='Empty uses YAML; default startup uses sensor_msgs/Imu orientation'),
         DeclareLaunchArgument('coarse_registration_method',default_value='',choices=['','kiss_matcher'],
                               description='Coarse alignment method; empty uses relocation YAML'),

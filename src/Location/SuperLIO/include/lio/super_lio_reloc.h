@@ -1,6 +1,7 @@
 #pragma once
 
 #include "super_lio.h"
+#include "lio/DynamicInitialization.h"
 #include "lio/RelocationRegistration.h"
 #include "lio/RelocationSession.h"
 #include <atomic>
@@ -33,6 +34,7 @@ namespace LI2Sup
       Failed
     };
     bool initializeLocal();
+    void appendLocalFrame();
     void enqueueRegistration();
     void registrationWorker();
     bool commitRegistration();
@@ -50,6 +52,7 @@ namespace LI2Sup
     super_lio_slam::RegistrationSettings settings_;
     std::deque<IMUData> initialization_imu_;
     std::string imu_initialization_mode_ = "imu_orientation";
+    DynamicInitialization dynamic_initialization_;
     BASIC::V3 initial_gyro_bias_ = BASIC::V3::Zero();
     BASIC::V3 initial_accel_bias_ = BASIC::V3::Zero();
     BASIC::V3 initial_velocity_ = BASIC::V3::Zero();
@@ -62,6 +65,8 @@ namespace LI2Sup
     bool tracking_good_ = false;
     std::atomic<std::uint64_t> generation_{1};
     std::size_t local_frame_count_ = 0;
+    std::optional<rpgo::SubmapWindow> local_window_;
+    int window_size_ = 20;
     std::mutex registration_mutex_;
     std::condition_variable registration_cv_;
     

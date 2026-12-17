@@ -68,9 +68,16 @@ namespace LI2Sup
       return result;
     };
     registration_min_frames_ = integer("relocation.registration_min_frames", 5, 1, 100000);
+    window_size_ = integer("window_size", 20, 1, 1000);
+    local_window_.emplace(rpgo::SubmapLimits{window_size_, 0.0, 0.0});
     imu_initialization_mode_ = node.declare_parameter<std::string>("relocation.imu_initialization_mode", "imu_orientation");
-    if (imu_initialization_mode_ != "stationary" && imu_initialization_mode_ != "imu_orientation")
-      throw std::invalid_argument("relocation.imu_initialization_mode must be stationary or imu_orientation");
+    if (imu_initialization_mode_ != "stationary" && imu_initialization_mode_ != "imu_orientation" && imu_initialization_mode_ != "dynamic")
+      throw std::invalid_argument("relocation.imu_initialization_mode must be stationary, imu_orientation or dynamic");
+    dynamic_initialization_.min_duration = positive("relocation.dynamic_init_duration_s", 3.0);
+    dynamic_initialization_.min_frames = integer("relocation.dynamic_init_min_frames", 12, 6, 80);
+    dynamic_initialization_.voxel = positive("relocation.dynamic_init_voxel_m", .5);
+    if (dynamic_initialization_.min_duration > 8.0)
+      throw std::invalid_argument("dynamic_init_duration_s must be <= 8 seconds");
     auto vector_parameter = [&](const char *name) {
       const auto values = node.declare_parameter<std::vector<double>>(name, {0.0, 0.0, 0.0});
       if (values.size() != 3 || !std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); }))
@@ -82,7 +89,7 @@ namespace LI2Sup
     initial_velocity_ = vector_parameter("relocation.initial_velocity_local_m_s");
     for (const auto &[name, value] : node.get_node_parameters_interface()->get_parameter_overrides())
       if (name.rfind("relocation.window_", 0) == 0 || name.rfind("relocation.keyframe_", 0) == 0)
-        RCLCPP_WARN(node.get_logger(), "%s is obsolete and ignored: relocation registers the cumulative S-frame LIO map", name.c_str());
+        RCLCPP_WARN(node.get_logger(), "%s is obsolete; use window_size to bound the fixed-local-frame map", name.c_str());
     imu_samples_ = integer("relocation.imu_init_samples", 50, 20, 10000);
     init_duration_ = positive("relocation.imu_init_duration_s", .3);
     max_gyro_ = positive("relocation.imu_max_gyro_rad_s", .15);
@@ -184,7 +191,8 @@ namespace LI2Sup
     if (visualize_reference_before_alignment_)
       data_wrapper_->set_global_map(reference_cloud_);
 
-    setStatus(imu_initialization_mode_ == "imu_orientation" ? "WAITING_FOR_IMU_ORIENTATION" : "WAITING_FOR_STATIONARY_IMU");
+    setStatus(imu_initialization_mode_ == "dynamic" ? "DYNAMIC_INITIALIZING" :
+              (imu_initialization_mode_ == "imu_orientation" ? "WAITING_FOR_IMU_ORIENTATION" : "WAITING_FOR_STATIONARY_IMU"));
     registration_thread_ = std::thread(&SuperLIOReLoc::registrationWorker, this);
     RCLCPP_INFO(node.get_logger(), "Relocation reference loaded: %zu -> %zu points, voxel=%.3f m, %s",
                 loaded_points, points.size(), reference_voxel, map_path.c_str());
@@ -199,7 +207,26 @@ namespace LI2Sup
     V3 velocity = initial_velocity_;
     float imu_scale = 1.0f;
     IMUData seed;
-    if (imu_initialization_mode_ == "imu_orientation")
+    if (imu_initialization_mode_ == "dynamic")
+    {
+      const auto result = dynamic_initialization_.add(measures_,
+          Eigen::Isometry3d(g_lidar_imu.matrix().cast<double>()),
+          g_gravity_norm, initial_accel_bias_.cast<double>());
+      RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(), *data_wrapper_->get_clock(), 2000,
+          "Dynamic initialization: frames=%zu stage=%s position_rms=%.4f velocity_rms=%.4f rotation_rms=%.4f",
+          dynamic_initialization_.frames(), result.reason.c_str(),
+          result.position_rms, result.velocity_rms, result.rotation_rms);
+      if (!result.ready) return false;
+      rotation = result.rotation.cast<float>();
+      gyro_bias = result.gyro_bias.cast<float>();
+      accel_bias = result.accel_bias.cast<float>();
+      velocity = result.velocity.cast<float>();
+      seed = measures_.imu.back();
+      RCLCPP_INFO(data_wrapper_->get_logger(),
+          "Dynamic initialization accepted: speed=%.3f gyro_bias=%.5f accel_bias=%.4f (0.3 m/s2 accel-bias prior)",
+          velocity.norm(), gyro_bias.norm(), accel_bias.norm());
+    }
+    else if (imu_initialization_mode_ == "imu_orientation")
     {
       const auto found = std::find_if(measures_.imu.rbegin(), measures_.imu.rend(), [&](const IMUData &imu) {
         return imu.orientation && imu.acc.allFinite() && imu.gyr.allFinite() &&
@@ -282,7 +309,9 @@ namespace LI2Sup
     scan_undistort_full_->clear();
 
     // The first scan seeds the local map. Subsequent scans use propagation and deskew.
-    for (const auto &p : *measures_.lidar.pc)
+    if (imu_initialization_mode_ == "dynamic")
+      *scan_undistort_full_ = *dynamic_initialization_.bodyCloud();
+    else for (const auto &p : *measures_.lidar.pc)
     {
       const V3 body = g_lidar_imu * V3(p.x, p.y, p.z);
       PointType out;
@@ -303,10 +332,7 @@ namespace LI2Sup
       kf_->init_ = false;
       return false;
     }
-    VV3 points;
-    for (const auto &p : *map_undistort_)
-      points.push_back(rotation * p.getVector3fMap());
-    local_ivox_->insert(points);
+    appendLocalFrame();
     // 系统初始位姿
     sys_init_pose_ = kf_->GetSE3();
     // 状态变化
@@ -331,9 +357,35 @@ namespace LI2Sup
     map_undistort_ = ds_undistort_;
   }
 
+  void SuperLIOReLoc::appendLocalFrame()
+  {
+    // Each cloud is frozen in its own IMU frame with the matching T_S_I.
+    // Eviction changes map contents, while S and the filter state stay continuous.
+    const bool evicted = local_window_->entries().size() == static_cast<std::size_t>(window_size_);
+    const auto pose = Eigen::Isometry3d(kf_->GetSE3().matrix().cast<double>());
+    CloudPtr frozen(new PointCloudType(*map_undistort_));
+    local_window_->append({local_frame_count_, measures_.lidar.end_time, pose, frozen, 0.0});
+    if (evicted)
+      local_ivox_->clear();
+    const auto &entries = local_window_->entries();
+    const std::size_t first = evicted ? 0 : entries.size() - 1;
+    for (std::size_t i = first; i < entries.size(); ++i)
+    {
+      const auto &entry = entries[i];
+      const M3 rotation = entry.odom_pose.rotation().cast<float>();
+      const V3 translation = entry.odom_pose.translation().cast<float>();
+      VV3 points;
+      points.reserve(entry.cloud->size());
+      for (const auto &point : *entry.cloud)
+        points.push_back(rotation * point.getVector3fMap() + translation);
+      local_ivox_->insert(points);
+    }
+    last_pose_ = kf_->GetSE3();
+  }
+
   void SuperLIOReLoc::enqueueRegistration()
   {
-    // 按成功跟踪帧数和传感器时间节流；地图包含体素容器中全部保留点，不是最近 N 帧窗口。
+    // 按成功跟踪总帧数和传感器时间节流，快照只包含最近 window_size 帧。
     if (local_frame_count_ < static_cast<std::size_t>(registration_min_frames_) ||
         (last_task_time_ >= 0 && measures_.lidar.end_time - last_task_time_ < registration_interval_))
       return;
@@ -341,12 +393,12 @@ namespace LI2Sup
     auto &task = pending.snapshot;
     task.generation = generation_;
     task.stamp = measures_.lidar.end_time;
-    task.frame_count = local_frame_count_;
+    task.frame_count = local_window_->entries().size();
 
     // 冻结同一时刻的地图、扫描和 T_S_IM，防止后台把新位姿误配给旧扫描。
     task.local_from_current = Eigen::Isometry3d(kf_->GetSE3().matrix().cast<double>()); // 当前时刻的位姿
     task.current_cloud.reset(new PointCloudType(*ds_undistort_));                       // 当前时刻的点云地图
-    // The sensor callback owns local_ivox_. Freeze the whole retained S-frame
+    // The sensor callback owns local_ivox_. Freeze the window's retained S-frame
     // map here; the registration worker never reads a map being updated by LIO.
 
     // 从当前局部坐标系下 voxelmap 中，提取对应的局部坐标系点云地图 local_map
@@ -554,6 +606,7 @@ namespace LI2Sup
     // 已经运行的后台任务仍持有自己的不可变点云快照，结束后自然释放。
     ivox_ = reference_ivox_;
     local_ivox_.reset();
+    local_window_.reset();
 
     // 设置相关信号
     // ROS 前后均使用 world 标签：此处清空局部 Path 和黄色预览，随后 Output 发布真实 W 系结果。
@@ -615,7 +668,7 @@ namespace LI2Sup
     {
       if (tracking_good_)
       {
-        SuperLIO::UpdateMap(); // 先地图更新
+        appendLocalFrame();
         ++local_frame_count_;
         // 没有可提交结果也会返回 false；不等同于“后台刚刚配准失败”。先尝试接管，再投递快照。
         if (!commitRegistration())

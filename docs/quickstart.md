@@ -24,7 +24,7 @@
 | `balm2` | [真实数据 BA 与算法实验入口](../src/BA/BALM/README.md#parameters) |
 | `btc_loop` | [LAMM 多会话合并与结果导出](../src/Lifelong/LAMM/btc_test-master/README.md#parameters) |
 | `m_detector` | [LAMM 动态点双向清理](../src/Lifelong/LAMM/M-detector/README.md#parameters) |
-| `elite` | [首会话、后续会话及长期地图更新](../src/Lifelong/ELite/README.md#parameters) |
+| `elite` | [首会话、后续会话及长期地图更新](../src/Lifelong/ELitePP/README.md#parameters) |
 | `open_lmm`、`open_lmm_ros` | [JSON 算法配置](../src/Lifelong/uni-mapper/README.md#多会话合并配置与参数说明) · [ROS 启动与 action 参数](../src/Lifelong/uni-mapper/ros/README.md#parameters) |
 
 大地图默认全量 Open3D 显示，命令见 [可视化指南](6.visualization.md)。
@@ -470,6 +470,52 @@ python3 tools/nclt_se3_publisher.py --dataset-root "$DATASET" \
 
 `--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 Super-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。候选配准失败时，继续用后续扫描检索并重试。
 
+### MCD 运动片段动态初始化与窗口重定位
+
+MCD NTU 原始 Ouster IMU 使用 `dynamic` 启动。下面加载已有合并结果，先在固定局部系中维护最近 5 个成功跟踪帧，再后台检索与配准。参数含义见 [Super-LIO README](../src/Location/SuperLIO/README.md#执行入口与参数说明)，状态与配准流程见 [重定位指南](5.relocation.md)。
+
+终端一启动重定位。`RUN` 指向已经完成合并的实验目录。
+
+```bash
+cd /home/ros/ros_ws/LIO-SLAM-ROS2
+source /opt/ros/humble/setup.bash
+source /home/ros/ros_ws/livox_ros/install/setup.bash
+source install/setup.bash
+export OMP_NUM_THREADS=2
+export OMP_WAIT_POLICY=PASSIVE
+export RUN="$PWD/maps/MCD_full_20261216_retry"
+
+ros2 launch super_lio_slam relocation.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/mcd_ouster_adaptive.yaml" \
+  relocation_config:="$PWD/src/Location/SuperLIO/config/relocation/mcd_dynamic.yaml" \
+  map_path:="$RUN/aligned/optimized_map.pcd" \
+  reference_session:="$RUN/aligned" \
+  imu_initialization_mode:=dynamic \
+  window_size:=5 \
+  use_sim_time:=true \
+  rviz:=true
+```
+
+终端二从白天序列第 120 秒以 1 倍速回放。
+
+```bash
+source /opt/ros/humble/setup.bash
+ros2 bag play /home/ros/dataset/MCD/ntu_day_10_os1_128 \
+  --start-offset 120 \
+  --rate 1.0 \
+  --clock \
+  --read-ahead-queue-size 100 \
+  --topics /os_cloud_node/points /os_cloud_node/imu
+```
+
+`window_size:=5` 是整数帧数。初始化默认至少积累约 3 秒，通过检查后出现 `LOCAL_TRACKING`。
+随后窗口随成功跟踪帧推进，配准日志中的 `frames` 最多为 5。
+进入 `WORLD_MAP_TRACKING` 表示全局重定位完成。初始化通过后，候选或几何配准仍可能失败并继续重试。
+
+使用更新地图时，将上述 `map_path` 和 `reference_session` 同时指向 `updated/` 中的对应文件和 Session。
+夜间回放可改用 `ntu_night_04_os1_128`，从第 30 秒启动时设置 `--start-offset 30`。
+目前动态初始化和窗口行为已有合成测试与短时局部跟踪验证，真实 MCD 的完整全局定位效果仍需实测。
+
 ## 五、独立查看 Scan Context
 
 先按[一、环境与构建](#一环境与构建)显式构建 `scancontext_ros2`。话题、输出目录及 RViz 配置参数见 [Scan Context README](../src/Descriptor/SC/README.md#parameters)。
@@ -573,7 +619,7 @@ ros2 bag play /absolute/path/to/rosbag2 --clock --topics /velodyne_points
 
 ### ELite：首会话与后续会话
 
-先按 [ELite 执行与参数](../src/Lifelong/ELite/README.md#parameters) 准备两份配置，
+先按 [ELite 执行与参数](../src/Lifelong/ELitePP/README.md#parameters) 准备两份配置，
 首会话不填 `settings.prev_output_dir`，后续会话指向首轮结果并提供初始变换。
 
 ```bash
