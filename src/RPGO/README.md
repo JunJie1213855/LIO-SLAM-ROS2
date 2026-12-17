@@ -55,6 +55,8 @@ source "$WS_DIR/install/setup.bash"
 独立构建仅需直接 GICP 时可设置 `RPGO_WITH_KISS_MATCHER=OFF`。
 粗配准由 `coarse_registration_method` 选择，默认 `none`。NCLT 配准配置使用 `kiss_matcher`。
 离线补检工具默认一并构建，需要 yaml-cpp；仅构建核心库时可设置 `RPGO_BUILD_SESSION_RECHECK=OFF`。
+离线 GUI 的 pybind11 模块默认随离线 CLI 一起构建，需要 `pybind11-dev` 与 `python3-dev`。
+只构建 CLI 时可设置 `-DRPGO_BUILD_OFFLINE_PYTHON=OFF`。
 
 PCM、求解器和最大团源码已整合到 RPGO，统一编译进 `librpgo.so`。上游来源和许可证见 [licenses](licenses/README.md)。
 

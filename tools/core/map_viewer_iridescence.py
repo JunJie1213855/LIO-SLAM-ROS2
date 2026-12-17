@@ -173,7 +173,7 @@ def render_rpgo_view(requests, frames, closing):
     try:
         while not closing.is_set():
             try:
-                scene, style, size, view, projection = requests.get(timeout=.1)
+                scene, style, size, view, projection, preview = requests.get(timeout=.1)
             except Empty:
                 continue
             color, point_size, radius, alpha, show_map, show_poses, show_path, selected = style
@@ -181,17 +181,20 @@ def render_rpgo_view(requests, frames, closing):
                            poses=show_poses, selected=show_poses, loops=show_poses)
             scene_changed = scene != previous_scene
             if scene_changed:
-                _, session, pose_path, map_path, with_cloud = scene
+                _, session, pose_path, map_path, with_cloud, with_preview = scene
                 poses = read_pose_matrices(pose_path)
                 positions = np.ascontiguousarray(poses[:, :3, 3], dtype=np.float32)
                 edges = read_loop_edges(pose_path.parent / 'posegraph.g2o', len(positions))
-                cloud_data = load_session_cloud(session, poses, map_path, closing.is_set) if with_cloud else None
+                cloud_data = load_session_cloud(session, poses, map_path, closing.is_set) if with_cloud and not with_preview else None
                 if closing.is_set():
                     break
                 viewer.clear_drawables()
                 drawables.clear()
                 buffer, channels = None, {}
-                if cloud_data is not None:
+                if preview is not None:
+                    buffer = glk.PointCloudBuffer(np.ascontiguousarray(preview[:, :3]))
+                    channels = {'height': preview[:, 2].copy(), 'intensity': preview[:, 3].copy()}
+                elif cloud_data is not None:
                     cloud, channels = cloud_data
                     if not cloud.is_empty():
                         buffer = glk.PointCloudBuffer(np.asarray(cloud.points, dtype=np.float32))

@@ -48,6 +48,7 @@ ZH = {
     'Choose adapter YAML': '选择适配 YAML', 'Choose adapter': '选择适配配置',
     'Output root (per-round logs):': '输出根目录（每轮日志）：',
     'Choose output root': '选择输出根目录', 'Load full cloud (no display sampling)': '加载全量点云（显示不降采样）',
+    'Load full corrected map': '显示全量校正地图',
     'Export full corrected map': '导出校正地图', 'Show corrected result when complete': '完成后自动显示校正结果',
     'Export voxel (m; 0 = all)': '导出体素 (m；0 为全量)', 'View / comparison': '显示 / 对比',
     'Original': '校正前', 'Corrected': '校正后', 'Progress log': '运行日志', 'No job yet.': '尚未运行任务。',

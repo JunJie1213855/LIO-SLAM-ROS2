@@ -161,7 +161,7 @@ python3 tools/rpgo_offline_gui.py \
   --session "$PWD/maps/nclt/2012-02-02_solid_bGRCTo/session" --lod
 ```
 
-需要已构建的 `rpgo_session_recheck` 和 Open3D、NumPy、SciPy、PyYAML。
+GUI 默认加载 RPGO 的 pybind11 模块。编译依赖 `pybind11-dev`、`python3-dev`，运行依赖 Open3D、NumPy、SciPy、PyYAML。使用与 RPGO 构建时一致的 Python 运行 GUI。
 后端构建与 KISS-Matcher 配置见 [RPGO README](../src/RPGO/README.md)。
 
 1. 点击“浏览 / Browse”直接选择含 `session.yaml` 的 Session 目录。
@@ -182,12 +182,14 @@ python3 tools/rpgo_offline_gui.py \
 | `--viewer` | `open3d` | 主窗口初始渲染后端，可在界面切换到 `iridescence`（需要 `pyridescence`） |
 | `--language` | `zh` | 初始语言 `zh` / `en`，运行中也可切换 |
 | `--config-root` | `src/RPGO/config` | 配置根目录 |
-| `--binary` | 自动查找 | 指定原生 `rpgo_session_recheck` 二进制 |
+| `--binary` | 空 | 指定 `rpgo_session_recheck`，改用每轮启动 CLI 的兼容模式 |
 | `--output-root` | `test_results/rpgo_gui_runs` | 运行输出根目录，每次新建独立运行子目录 |
 | `--lod` | 关闭 | 开启交互 LOD，静止恢复全量 |
 | `--lod-max-points` / `--lod-idle-ms` | `500000` / `300` | 交互点数预算和静止恢复延时 |
 
-每次运行保存配置、`query_ids.txt`、`job.json` 和完整 `backend.log`。
+同一个 Session 的连续补检复用 C++ 优化器、描述子和已缓存的扫描。修改 PCM 或图噪声参数后，从上次保存的图恢复求解器。取消或发布失败会保留上一份结果。每次运行保存配置、`query_ids.txt`、`job.json` 和 `backend.log`，可在 `summary.yaml` 查看 `reused_optimizer`、`reused_descriptors` 和 `scan_cache_hits`。
+
+校正视图默认复用最多 100 万个局部扫描采样点，按新位姿重投影。勾选“显示全量校正地图”可查看全量，勾选“导出校正地图”可保存 PCD。
 `result/` 是可直接用于对齐和 BA 的 Session，包含 `Scans/`、源数据已有的 `SCs/` 或 `SOLiDs/`、校正位姿、原始里程计、时间戳和 `posegraph.g2o`。
 同目录保存 `summary.yaml`、`candidates.csv`、`registration.log`，选择导出地图时额外生成 `optimized_map.pcd`。输出位于源 Session 外。
 中文字体使用系统 Noto CJK，缺失时可安装 `sudo apt install fonts-noto-cjk`。

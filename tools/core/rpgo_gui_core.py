@@ -6,6 +6,8 @@ from pathlib import Path
 import copy
 import ctypes
 import fcntl
+from importlib.util import module_from_spec, spec_from_file_location
+import sys
 import json
 import os
 import shutil
@@ -124,6 +126,72 @@ def apply_selection(previous, picked, mode, count):
     if mode == 'Replace':
         return picked
     raise ValueError('Unknown selection mode: ' + mode)
+
+
+def load_offline_binding():
+    """Load the extension built for this interpreter from the workspace."""
+    from importlib.machinery import EXTENSION_SUFFIXES
+
+    name = '_rpgo_offline'
+    if name in sys.modules:
+        return sys.modules[name]
+    for directory in (ROOT / 'install/rpgo/lib/rpgo', ROOT / 'build/rpgo'):
+        for suffix in EXTENSION_SUFFIXES:
+            path = directory / (name + suffix)
+            if path.is_file():
+                spec = spec_from_file_location(name, path)
+                module = module_from_spec(spec)
+                spec.loader.exec_module(module)
+                sys.modules[name] = module
+                return module
+    raise ImportError('Build RPGO with RPGO_BUILD_OFFLINE_PYTHON=ON for this Python interpreter.')
+
+
+class SessionPreview:
+    """Cache a bounded set of sensor-local samples for corrected map display."""
+
+    def __init__(self, session, point_budget=1_000_000):
+        self.session = session
+        self.point_budget = point_budget
+        self.samples = None
+
+    def build(self, poses, cancelled, progress):
+        import open3d as o3d
+
+        if self.samples is None:
+            samples = []
+            frame_count = min(len(poses), self.point_budget)
+            points_per_frame = max(1, self.point_budget // frame_count)
+            for index in range(frame_count):
+                if cancelled():
+                    return None
+                frame = index * len(poses) // frame_count
+                path = self.session / 'Scans' / f'{frame:06d}.pcd'
+                scan = o3d.t.io.read_point_cloud(str(path))
+                if scan.is_empty():
+                    raise ValueError(f'Empty or unreadable scan {frame}')
+                xyz = scan.point.positions.numpy()
+                ids = np.flatnonzero(np.isfinite(xyz).all(axis=1))
+                if len(ids) > points_per_frame:
+                    ids = ids[np.arange(points_per_frame) * len(ids) // points_per_frame]
+                intensity = (scan.point.intensity.numpy().reshape(-1)[ids]
+                             if 'intensity' in scan.point else np.zeros(len(ids), dtype=np.float32))
+                samples.append((frame, xyz[ids], intensity))
+                if index % 100 == 0:
+                    progress(index + 1, frame_count)
+            self.samples = samples
+
+        data = np.empty((sum(len(xyz) for _, xyz, _ in self.samples), 4), dtype=np.float32)
+        offset = 0
+        for index, xyz, intensity in self.samples:
+            if cancelled():
+                return None
+            pose = poses[index]
+            rows = data[offset:offset + len(xyz)]
+            rows[:, :3] = xyz @ pose[:3, :3].T + pose[:3, 3]
+            rows[:, 3] = intensity
+            offset += len(xyz)
+        return data
 
 
 def find_binary(explicit=None):

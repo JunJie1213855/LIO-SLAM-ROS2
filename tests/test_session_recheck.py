@@ -57,6 +57,119 @@ class SessionRecheckTest(unittest.TestCase):
                                '--query-end', str(query),
                                *extra], capture_output=True, text=True, timeout=30)
 
+    def test_pybind_reuses_graph_descriptors_and_scans_across_published_runs(self):
+        import numpy as np
+        from tools.core.rpgo_gui_core import load_offline_binding, publish_result
+
+        try:
+            binding = load_offline_binding()
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        resident = binding.OfflineSession()
+        result = self.root / 'published'
+        query_ids = self.root / 'query_ids.txt'
+        query_ids.write_text('2\n')
+        logs = []
+
+        def run(source, output, incremental=False, cancel=lambda: False):
+            options = {'--session': str(source), '--output': str(output),
+                       '--config-root': str(self.config), '--query-ids': str(query_ids)}
+            return resident.run(options, False, incremental, logs.append, cancel)
+
+        first = run(self.session, result)
+        self.assertEqual(first.shape, (3, 3, 4))
+        resident.commit(str(result))
+        staged = self.root / 'staged'
+        second = run(result, staged, incremental=True)
+        report = yaml.safe_load((staged / 'summary.yaml').read_text())
+        self.assertTrue(report['reused_optimizer'])
+        self.assertTrue(report['reused_descriptors'])
+        self.assertGreater(report['scan_cache_hits'], 0)
+        np.testing.assert_allclose(first, second)
+        publish_result(staged, result)
+        resident.commit(str(result))
+
+        # Cancel after the result directory has been staged. A retry must
+        # restore the last published graph and can still reuse Session caches.
+        published = (result / 'posegraph.g2o').read_bytes()
+        aborted = self.root / 'aborted'
+        logs.clear()
+        with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+            run(result, aborted, incremental=True,
+                cancel=lambda: any(line.startswith('Progress ') for line in logs))
+        self.assertTrue((aborted / 'session.incomplete').exists())
+        self.assertEqual((result / 'posegraph.g2o').read_bytes(), published)
+        retry = self.root / 'retry'
+        run(result, retry, incremental=True)
+        report = yaml.safe_load((retry / 'summary.yaml').read_text())
+        self.assertFalse(report['reused_optimizer'])
+        self.assertTrue(report['reused_descriptors'])
+        publish_result(retry, result)
+        resident.commit(str(result))
+
+        # A graph setting invalidates the solver without invalidating scans
+        # or descriptors. Registration/search changes leave the solver intact.
+        backend = self.config / 'backend/nclt.yaml'
+        for index, params in enumerate(({'loop_candidate_radius_m': 99.},
+                                        {'enable_pcm': False})):
+            backend.write_text(yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
+            output = self.root / f'settings-{index}'
+            run(result, output, incremental=True)
+            report = yaml.safe_load((output / 'summary.yaml').read_text())
+            self.assertEqual(report['reused_optimizer'], index == 0)
+            self.assertTrue(report['reused_descriptors'])
+            self.assertGreater(report['scan_cache_hits'], 0)
+            publish_result(output, result)
+            resident.commit(str(result))
+
+    def test_resident_graph_keeps_a_new_loop_without_reading_saved_state_again(self):
+        import numpy as np
+        from tools.core.rpgo_gui_core import load_offline_binding
+
+        try:
+            binding = load_offline_binding()
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        rng = np.random.default_rng(47)
+        xyz = rng.uniform(-5., 5., (1500, 4))
+        xyz[:500, 0] = 2.
+        xyz[500:1000, 1] = -2.
+        xyz[1000:, 2] = 0.
+        header = (b'VERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
+                  b'WIDTH 1500\nHEIGHT 1\nPOINTS 1500\nDATA binary\n')
+        for scan in (self.session / 'Scans').glob('*.pcd'):
+            scan.write_bytes(header + xyz.astype('<f4').tobytes())
+        for name in ('optimized_poses.txt', 'odom_poses.txt'):
+            (self.session / name).write_text('1 0 0 0 0 1 0 0 0 0 1 0\n' * 3)
+        graph_path = self.session / 'posegraph.g2o'
+        graph_path.write_text('\n'.join(' '.join(line.split()[:3] + ['0'] + line.split()[4:])
+                                        if line.startswith('EDGE') else
+                                        ' '.join(line.split()[:2] + ['0'] + line.split()[3:])
+                                        for line in graph_path.read_text().splitlines()) + '\n')
+        registration = self.config / 'registration/nclt.yaml'
+        registration.write_text(yaml.safe_dump({'loop_backend_node': {'ros__parameters': {
+            'registration_submap_max_keyframes': 1, 'gicp_max_correspondence_distance_m': 1.0,
+            'registration_num_threads': 1, 'coarse_registration_method': 'none'}}}))
+        resident = binding.OfflineSession()
+        first, second = self.root / 'first', self.root / 'second'
+        args = {'--session': str(self.session), '--output': str(first), '--config-root': str(self.config),
+                '--query-begin': '2', '--query-end': '2'}
+        log = []
+        resident.run(args, False, False, log.append, lambda: False)
+        report = yaml.safe_load((first / 'summary.yaml').read_text())
+        self.assertEqual(report['new_final_selected_loops'], 1, '\n'.join(log))
+        resident.commit(str(first))
+        # After publishing, the static descriptor files must be served from
+        # memory. The selected loop must also already be present in the graph.
+        for descriptor in (first / 'SCs').glob('*'):
+            descriptor.unlink()
+        args.update({'--session': str(first), '--output': str(second)})
+        resident.run(args, False, True, log.append, lambda: False)
+        report = yaml.safe_load((second / 'summary.yaml').read_text())
+        self.assertTrue(report['reused_optimizer'])
+        self.assertEqual(report['query_outcomes'], {'existing_loops_only': 1})
+        self.assertEqual(report['final_active_loops'], 1)
+
     def test_query_diagnostics_report_which_retrieval_gate_removed_history(self):
         result = self.run_tool(self.root / 'time', query=0)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
