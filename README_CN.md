@@ -197,20 +197,28 @@ source install/setup.bash
 # SE(3)-LIO
 ros2 launch se3_lio run.launch.py \
   config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mid360.yaml" \
-  use_sim_time:=true rviz:=false
+  use_sim_time:=true \
+  rviz:=false
 
 # 终端 2 - RPGO
 source install/setup.bash
 SESSIONS=$PWD/maps/LiLOC/sessions
 SESSION=session-A
 ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$PWD/src/RPGO/config/backend/indoor.yaml" \
-  registration_config:="$PWD/src/RPGO/config/registration/indoor.yaml" \
-  adapter_config:="$PWD/src/RPGO/config/adapter/indoor.yam" \
-  descriptor_config:="$PWD/src/RPGO/config/descriptor/indoor.yaml" \
+  backend_config:="$PWD/src/RPGO/config/backend/outdoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/se3_lio_liloc.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/liloc.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  enable_loop_closing:=true \
+  coarse_registration_method:=kiss_matcher \
+  registration_num_threads:=2 \
+  graph_solver:=kimera_pcm \
+  use_sim_time:=true \
+  rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz" \
   session_dir:="$SESSIONS/$SESSION" \
-  use_sim_time:=true rviz:=true \
-  rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz"
+  save_map_path:="$SESSIONS/optimized_map_${SESSION}.pcd" \
+  save_map_on_shutdown:=true
 ```
 
 * Super-LIO
@@ -218,21 +226,30 @@ ros2 launch rpgo rpgo.launch.py \
 # 终端 1 - 前端 LIO
 source install/setup.bash
 # Super-LIO
-ros2 launch super_lio_slam Livox_mid360.launch.py \
-  use_sim_time:=true rviz:=false
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/liloc.yaml" \
+  use_sim_time:=true \
+  rviz:=false
 
 # 终端 2 - RPGO
 source install/setup.bash
 SESSIONS=$PWD/maps/LiLOC/sessions
 SESSION=session-A
 ros2 launch rpgo rpgo.launch.py \
-  backend_config:="$PWD/src/RPGO/config/backend/indoor.yaml" \
-  registration_config:="$PWD/src/RPGO/config/registration/indoor.yaml" \
-  adapter_config:="$PWD/src/RPGO/config/adapter/superlio_unitree.yam" \
-  descriptor_config:="$PWD/src/RPGO/config/descriptor/indoor.yaml" \
+  backend_config:="$PWD/src/RPGO/config/backend/outdoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/superlio_liloc.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/liloc.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  enable_loop_closing:=true \
+  coarse_registration_method:=kiss_matcher \
+  registration_num_threads:=2 \
+  graph_solver:=kimera_pcm \
+  use_sim_time:=true \
+  rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz" \
   session_dir:="$SESSIONS/$SESSION" \
-  use_sim_time:=true rviz:=true \
-  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz"
+  save_map_path:="$SESSIONS/optimized_map_${SESSION}.pcd" \
+  save_map_on_shutdown:=true
 ```
 
 再在另一终端回放转换后的数据：
@@ -254,7 +271,7 @@ ros2 bag play /path/to/LiLOC/session-A \
 
 ```bash
 SESSIONS="$PWD/maps/LiLOC/sessions"
-RUN_DIR="$SESSIONS"
+RUN_DIR="$PWD/maps/LiLOC"
 touch $RUN_DIR/align.yaml
 ```
 
@@ -268,7 +285,7 @@ sessions:
   - "$SESSIONS/session-B"
 
 # $RUN_DIR 要参考终端的路径
-output_dir: "$RUN_DIR/aligned 
+output_dir: "$RUN_DIR/aligned"
 ```
 
 相关参数参考 `src/Lifelong/SessionAlign/config/urbannav/ltslam.yaml`，之后执行合并：
@@ -276,18 +293,38 @@ output_dir: "$RUN_DIR/aligned
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-`method` 可选 `solid`、`ltslam`、`lamm`、`uni_mapper`，首个 Session 为参考。不同算法的输入限制与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)。对齐结果默认通过 Iridescence 查看，可追加 `visualize:=false` 关闭。后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`，任务 YAML 示例见 [完整运行指南](docs/quickstart.md)。
+`method` 可选 `solid`、`ltslam`、`lamm`、`uni_mapper`，首个 Session 为参考。不同算法的输入限制与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)。对齐结果默认通过 Iridescence 查看，可追加 `visualize:=false` 关闭。
+
+经过第一次优化后，在合并 session C，创建配置文件`$RUN_DIR/align2.yaml`，内容如下：
+```yaml
+method: ltslam
+
+# session 路径，全局路径和以当前yaml文件的相对路径都可以
+sessions:
+  - "$RUN_DIR/aligned"
+  - "$SESSIONS/session-C"
+
+# $RUN_DIR 要参考终端的路径
+output_dir: "$RUN_DIR/aligned2"
+```
+之后再次运行
+```bash
+ros2 launch session_align align.launch.py config:="$RUN_DIR/align2.yaml"
+```
+
+
+后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`，任务 YAML 示例见 [完整运行指南](docs/quickstart.md)。
 
 ### 3.动态点移除
 目前只用 LT-Mapper 的 Removert 可以做离线动态点移除，首先创建对应的配置文件：
 ```bash
 SESSIONS="$PWD/maps/LiLOC/sessions"
-RUN_DIR="$(mktemp -d)"
+RUN_DIR="$PWD/maps/LiLOC/"
 touch $RUN_DIR/update.yaml
 ```
 在配置文件 `update.yaml` 的内容如下
 ```yaml
-session: aligned
+session: aligned2
 output_dir: updated
 algorithm_parameters:
   sequence_vfov: 180.0
@@ -306,7 +343,7 @@ ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 
 ```bash
 SESSIONS="$PWD/maps/LiLOC/sessions"
-RUN_DIR="$(mktemp -d)"
+RUN_DIR="$PWD/maps/LiLOC"
 touch $RUN_DIR/ba.yaml
 ```
 
@@ -330,8 +367,17 @@ ros2 launch session_align ba.launch.py config:="$RUN_DIR/ba.yaml"
 ### 5. 参考地图重定位与离线工具
 
 - **重定位**：准备参考 PCD 和同坐标系 Session，按 [重定位指南](docs/5.relocation.md) 配置 SuperLIO。
-- **离线回环补检**：运行 `python3 tools/rpgo_offline_gui.py`，选择已有 Session 与补检区域。
-- **查看地图**：运行 `python3 tools/view_global_map.py /path/to/optimized_map.pcd`；默认 Open3D 全量加载，按强度着色，不默认降采样。
+- **离线回环补检**：运行下面的命令，选择已有 Session 与补检区域，点击补检即可
+
+```bash
+python3 tools/rpgo_offline_gui.py
+```
+
+- **查看地图**：运行下米纳啊的命令；默认 Open3D 全量加载，按强度着色，不默认降采样。
+```bash
+`python3 tools/view_global_map.py /path/to/optimized_map.pcd` 
+```
+
 - **NCLT 数据发布**：输入格式和参数见 [工具说明](tools/README.md)。
 
 ## 算法与数据交接

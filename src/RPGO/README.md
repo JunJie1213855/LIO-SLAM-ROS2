@@ -475,6 +475,36 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 保存文件按 [Open3D 全量显示](../../docs/6.visualization.md) 查看；
 `save_map_voxel_size:=0` 仍仅能保存后端已保留的点，并不等于原始雷达所有点。
 
+## 性能优化
+
+### 在线回环
+
+| 环节 | 提速方式 | 对应配置或观测项 |
+| --- | --- | --- |
+| 关键帧与检索 | 按里程计运动量和时间选择关键帧。先做冷却、时间间隔和优化地图系距离筛选，再对描述子键做部分排序，只对入围候选计算完整分数和偏航。 | `keyframe_*`、`loop_min_interval`、`loop_min_time_separation_s`、`loop_candidate_radius_m`、`sc_candidate_count`、`solid_candidate_count` |
+| 子图与配准 | 限制子图的帧数、时间和路程，并对输入做体素采样和限点。KISS-Matcher 粗解通过后才做一次精配准。small_gicp 并行计算近邻、协方差和配准归约，质量验收复用重复命中的目标点法向。 | `registration_submap_*`、`registration_voxel_size_m`、`registration_max_*_points`、`registration_num_threads` |
+| 异步配准 | 后台处理配准任务。队列满时淘汰最旧的待处理任务，每个查询的软预算限制后续候选尝试数量。 | `registration_queue_capacity`、`registration_top_k`、`registration_soft_budget_ms`、`queue_wait` |
+| 增量 PGO | 在线复用 iSAM2，普通关键帧追加节点和里程计边。PCM 重选回环后只增删变化的因子，复用其余因子槽。 | `odometry_update`、`pgo`、`pose_update` |
+| 在线地图 | 按关键帧步长和回环事件请求重建，限制显示地图的帧数、每帧点数和体素密度。完整 PCD 的导出参数单独设置。 | `map_publish_stride`、`map_max_keyframes`、`map_max_points_per_keyframe`、`map_voxel_size` |
+
+[在线后端](src/core/Backend.cpp) · [图优化](src/core/GraphOptimizer.cpp) · [精配准](src/core/GicpRegistration.cpp)
+
+### 离线 GUI 补检
+
+GUI 默认通过 pybind11 在同一进程内调用常驻 C++ 后端。用 `--binary` 指定 CLI 时，每轮启动独立子进程。常驻模式的主要收益来自同一 Session 的连续补检。
+
+| 环节 | 提速方式 | 对应配置或观测项 |
+| --- | --- | --- |
+| 图恢复 | 首轮从已保存的图恢复历史约束。后续轮次在 Session、外参和图参数匹配时复用内存里的优化器。更改图求解、PCM 或图噪声参数会触发恢复。 | `summary.yaml` 的 `reused_optimizer`、`pgo_restore` |
+| 描述子与扫描 | 按 SC、SOLiD 分别缓存解析后的描述子。按需读取候选扫描，缓存完成外参变换和降采样的点云，缓存上限为 400 万点。 | `reused_descriptors`、`scan_cache_hits`、`descriptor_load`、`scan_load` |
+| 候选与子图 | 按选定的查询帧补检，使用上一轮优化轨迹做距离筛选，跳过已有的回环帧对。每个查询的源子图只组装一次，多个历史候选复用它。 | `loop_candidate_radius_m`、`registration_top_k`、`registration_soft_budget_ms` |
+| 结果写盘 | 连续补检更新同一个 `result/`。本轮先写暂存结果，复用扫描和描述子等源文件，成功后再发布。全局校正 PCD 按需导出。 | `session_finalize`、`map_export` |
+| 校正前后显示 | 默认共用最多 100 万个传感器局部采样点，切换视图时用对应位姿重投影。需要完整细节时可开启全量显示。 | GUI 的 **对比时显示全量地图** |
+
+`pgo_restore` 反映离线恢复旧图的开销，`pgo` 记录通过配准验收的新回环提交图优化的耗时。比较常驻模式和子进程模式时，可固定输入 Session、查询帧、图参数和地图导出选项，分别查看首轮与后续轮次的阶段计时。
+
+[离线后端](tools/OfflineSession.cpp) · [GUI 操作说明](../../docs/6.visualization.md#交互式离线-rpgo-gui)
+
 ## 阶段耗时
 
 在线录制 Session 时会在 `$RUN/session/timing/` 写出计时文件。单独记录耗时可在 Launch 命令追加 `timing_dir:="$RUN/timing"`。离线补检将计时随结果写入 `$OUT/timing/`，GUI 更新结果时同步更新该目录。
@@ -609,7 +639,7 @@ python3 tools/rpgo_offline_gui.py \
 
 左上角选择 Session，矩形添加/移除多个查询位姿，调整 GICP/VGICP、描述子、KISS-Matcher、PCM 及质量门限，
 再点 `Run selected`。后台原生程序保留已有图，读取精确帧号文件补检；完成后可切换原始/校正视图。
-默认全量显示点云，面板支持收起。每轮单独保存 YAML 快照、查询帧和日志，同一个会话的补检结果持续更新到一个 `result/`。
+校正前后默认共用同一份采样点，面板支持收起。每轮单独保存 YAML 快照、查询帧和日志，同一个会话的补检结果持续更新到一个 `result/`。
 操作、ID 过滤及全部控件说明见 [可视化指南](../../docs/6.visualization.md#交互式离线-rpgo-gui)。
 
 ## 现有 Session 离线回环补检与校正
