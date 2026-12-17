@@ -103,19 +103,28 @@ Prepare ROS 2 Humble, GTSAM including unstable, ROBIN/PMC, and a separately buil
 Install the Python binding build tools and Chinese GUI fonts in Ubuntu, then build from a fresh Bash terminal using the system Python 3.10 environment.
 
 ```bash
+# Install base dependencies
 sudo apt update
 sudo apt install -y python3-colcon-common-extensions python3-dev pybind11-dev \
   python3-pip fonts-noto-cjk
-/usr/bin/python3 -m pip install --user numpy scipy pyyaml open3d
+
+# Python libraries
+python3 -m pip install --user numpy scipy pyyaml open3d
 fc-cache -f
 
+# Clone the repository
 git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
 cd LIO-SLAM-ROS2
 
+# Source the livox_ros_driver2 environment
 source /opt/ros/humble/setup.bash
 export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
+```
 
+Once preparation is complete, build the workspace:
+
+```bash
 MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential
 source install/setup.bash
 ```
@@ -125,8 +134,8 @@ For an existing checkout, enter the repository and rebuild. To update only RPGO 
 The offline CLI and pybind11 extension are built by default through `RPGO_BUILD_SESSION_RECHECK=ON` and `RPGO_BUILD_OFFLINE_PYTHON=ON`. Build and run with the same Python interpreter. From the workspace root, verify the extension and launch the GUI:
 
 ```bash
-/usr/bin/python3 -c 'from tools.core.rpgo_gui_core import load_offline_binding; print(load_offline_binding().capabilities())'
-/usr/bin/python3 tools/rpgo_offline_gui.py
+python3 -c 'from tools.core.rpgo_gui_core import load_offline_binding; print(load_offline_binding().capabilities())'
+python3 tools/rpgo_offline_gui.py
 ```
 
 The GUI holds a persistent C++ Session and reuses its optimizer, descriptors, and scan cache across corrections. It finds `_rpgo_offline*.so` in `install/rpgo/lib/rpgo/` or `build/rpgo/`. It needs a desktop display, such as WSLg. If `Chinese font missing` appears, install `fonts-noto-cjk` in the Ubuntu environment running the GUI and restart it. Renderer-specific dependencies are listed in the [tools guide](tools/README.md).
@@ -157,27 +166,102 @@ Download the original ROS 1 School dataset from [LiLOC on Google Drive](https://
 ```bash
 python3 -m pip install --user rosbags
 
+# Convert a ROS 1 bag to ROS 2
 rosbags-convert \
   --src /path/to/LiLOC/session-A.bag \
   --dst /path/to/LiLOC/session-A \
   --dst-storage sqlite3 --dst-version 8
+
+# Repeat for session-B and session-C
 ```
 
 Replace the paths and source filename with your own; `session-A.bag` is an example name. Convert session-B and session-C in the same way, using a new output directory for each bag. If you already have ROS 2 bags, skip conversion.
 
-From the workspace root, run SE(3)-LIO with the Mid-360 configuration, then replay the converted bag in another terminal:
+Enter the workspace root in each terminal. Create the parent directory for recorded Sessions:
 
 ```bash
-# Terminal 1
+SESSIONS="$PWD/maps/LiLOC/sessions"
+mkdir -p "$SESSIONS"
+```
+
+Process each Session separately. For session-A, set:
+
+```bash
+# Run session-A, session-B, and session-C in turn
+SESSION=session-A
+```
+
+Choose one of the following frontends for the Mid-360 data.
+
+**SE(3)-LIO**
+
+```bash
+# Terminal 1 — LIO frontend
 source install/setup.bash
 ros2 launch se3_lio run.launch.py \
   config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mid360.yaml" \
-  use_sim_time:=true rviz:=true
+  use_sim_time:=true \
+  rviz:=false
 
-# Terminal 2
+# Terminal 2 — RPGO
+source install/setup.bash
+SESSIONS="$PWD/maps/LiLOC/sessions"
+SESSION=session-A
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/outdoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/se3_lio_liloc.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/liloc.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  enable_loop_closing:=true \
+  coarse_registration_method:=kiss_matcher \
+  registration_num_threads:=2 \
+  graph_solver:=kimera_pcm \
+  use_sim_time:=true \
+  rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz" \
+  session_dir:="$SESSIONS/$SESSION" \
+  save_map_path:="$SESSIONS/optimized_map_${SESSION}.pcd" \
+  save_map_on_shutdown:=true
+```
+
+**SuperLIO**
+
+```bash
+# Terminal 1 — LIO frontend
+source install/setup.bash
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/liloc.yaml" \
+  use_sim_time:=true \
+  rviz:=false
+
+# Terminal 2 — RPGO
+source install/setup.bash
+SESSIONS="$PWD/maps/LiLOC/sessions"
+SESSION=session-A
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/outdoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/superlio_liloc.yaml" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/liloc.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/outdoor.yaml" \
+  enable_loop_closing:=true \
+  coarse_registration_method:=kiss_matcher \
+  registration_num_threads:=2 \
+  graph_solver:=kimera_pcm \
+  use_sim_time:=true \
+  rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz" \
+  session_dir:="$SESSIONS/$SESSION" \
+  save_map_path:="$SESSIONS/optimized_map_${SESSION}.pcd" \
+  save_map_on_shutdown:=true
+```
+
+Replay the converted bag in another terminal:
+
+```bash
+# Terminal 3 — dataset playback
 source install/setup.bash
 ros2 bag play /path/to/LiLOC/session-A \
-  --clock --rate 0.5 --topics /livox/lidar /livox/imu
+  --clock --rate 1.0 --topics /livox/lidar /livox/imu
 ```
 
 The LiDAR topic must use `livox_ros_driver2/msg/CustomMsg`. If conversion retains the ROS 1 package name `livox_ros_driver`, adapt the message type before replay; renaming the topic alone is insufficient.
@@ -186,28 +270,120 @@ For loop closure and Session recording, start RPGO after the frontend and before
 
 ### 2. Align existing Sessions
 
-After recording session-A and session-B, point `SESSIONS_DIR` to their RPGO output directory (containing `Scans/`), rather than the converted bag directories:
+After recording session-A and session-B, set `SESSIONS` to their RPGO output parent directory. Each Session must contain `Scans/`; these are the recorded Sessions, not the converted bags.
 
 ```bash
-SESSIONS_DIR="/path/to/LiLOC/sessions"
-RUN_DIR="$(mktemp -d)"
-cat > "$RUN_DIR/align.yaml" <<EOF
+SESSIONS="$PWD/maps/LiLOC/sessions"
+RUN_DIR="$PWD/maps/LiLOC"
+touch "$RUN_DIR/align.yaml"
+```
+
+Save the following as `$RUN_DIR/align.yaml`. YAML paths can be absolute or relative to the task YAML; these examples use relative paths. Shell variables such as `$SESSIONS` and `$RUN_DIR` are not expanded inside a YAML file.
+
+```yaml
 method: ltslam
 sessions:
-  - "$SESSIONS_DIR/session-A"
-  - "$SESSIONS_DIR/session-B"
-output_dir: "$RUN_DIR/aligned"
-EOF
+  - sessions/session-A
+  - sessions/session-B
+output_dir: aligned
+```
+
+See `src/Lifelong/SessionAlign/config/urbannav/ltslam.yaml` for algorithm parameters, then run:
+
+```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-Choose `solid`, `ltslam`, `lamm`, or `uni_mapper` as `method`; the first Session is the reference. Input restrictions and algorithm parameters are documented in [SessionAlign](src/Lifelong/SessionAlign/README.md). Results open in Iridescence by default; append `visualize:=false` to disable it. Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`; task YAML examples are in the [full run guide](docs/quickstart.md).
+Choose `solid`, `ltslam`, `lamm`, or `uni_mapper` as `method`; the first Session is the reference. Input restrictions and algorithm parameters are documented in [SessionAlign](src/Lifelong/SessionAlign/README.md). Results open in Iridescence by default; append `visualize:=false` to disable it.
 
-### 3. Relocalization and offline tools
+After the first alignment, merge session-C into the result. Create `$RUN_DIR/align2.yaml` with:
+
+```yaml
+method: ltslam
+sessions:
+  - aligned
+  - sessions/session-C
+output_dir: aligned2
+```
+
+Run alignment again:
+
+```bash
+ros2 launch session_align align.launch.py config:="$RUN_DIR/align2.yaml"
+```
+
+Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`; additional task YAML examples are in the [full run guide](docs/quickstart.md).
+
+### 3. Dynamic-point removal
+
+Use LT-Mapper's Removert for offline dynamic-point removal in this workflow. First create the task configuration:
+
+```bash
+RUN_DIR="$PWD/maps/LiLOC"
+touch "$RUN_DIR/update.yaml"
+```
+
+Save the following as `$RUN_DIR/update.yaml`:
+
+```yaml
+session: aligned2
+output_dir: updated
+algorithm_parameters:
+  sequence_vfov: 180.0
+  keyframe_gap: 3
+  num_omp_cores: 4
+```
+
+Run the map update:
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
+```
+
+### 4. LiDAR map bundle adjustment
+
+HBA and BALM2 refine map poses and point clouds. Create the task configuration:
+
+```bash
+RUN_DIR="$PWD/maps/LiLOC"
+touch "$RUN_DIR/ba.yaml"
+```
+
+Save the following as `$RUN_DIR/ba.yaml`:
+
+```yaml
+method: balm2
+update: updated/update.yaml
+output_dir: ba_balm2
+min_points: 1000
+stride: 1
+voxel: 2.0
+visualization: live
+```
+
+Set `method: hba` to use HBA, with `visualization: after`; live visualization is supported only by BALM2.
+
+Run BA:
+
+```bash
+ros2 launch session_align ba.launch.py config:="$RUN_DIR/ba.yaml"
+```
+
+### 5. Reference-map relocalization and offline tools
 
 - **Relocalization**: prepare a reference PCD and a Session in the same frame, then configure SuperLIO using the [relocalization guide](docs/5.relocation.md).
-- **Offline loop rechecks**: run `python3 tools/rpgo_offline_gui.py` and select a Session and recheck regions.
-- **Map viewing**: run `python3 tools/view_global_map.py /path/to/optimized_map.pcd`; Open3D loads all points and colors by intensity by default, without automatic downsampling.
+- **Offline loop rechecks**: run the command below, select an existing Session and recheck regions, then start the recheck in the GUI.
+
+```bash
+python3 tools/rpgo_offline_gui.py
+```
+
+- **Map viewing**: run the command below. Open3D loads all points and colors by intensity by default, without automatic downsampling.
+
+```bash
+python3 tools/view_global_map.py /path/to/optimized_map.pcd
+```
+
 - **NCLT publishing**: input formats and options are described in the [tools guide](tools/README.md).
 
 ## Algorithms and data handoff
