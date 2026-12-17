@@ -74,7 +74,31 @@ ZH = {
     'Choose Session directory': '选择 Session 目录', 'YAML files': 'YAML 文件',
 }
 
+ZH.update({
+    'Show point cloud': '显示点云', 'Load full map for comparison': '对比时显示全量地图',
+    'Loading Session and point cloud...': '正在加载 Session 和点云…',
+    'No Session': '未加载会话', 'Session loaded': '已加载会话', 'Checking Session': '正在补检',
+    'Correction complete': '补检完成', 'Top view': '俯视', 'Orbit view': '三维', 'Reset view': '重置',
+    'Result folder': '结果目录', 'Diagnostics': '补检诊断', 'New loops': '新增回环',
+    'Active loops': '有效回环', 'Rejected candidates': '拒绝候选', 'Show details [+]': '展开诊断与日志 [+]',
+    'Hide details [-]': '收起诊断与日志 [-]', 'Reproduction command': '复现命令',
+    'Select the command and copy with Ctrl+C.': '选中命令后按 Ctrl+C 复制。',
+    'Label selected poses only': '仅显示选中帧号', 'Close': '关闭',
+})
+
+PROGRESS_STAGES = {
+    'Preparing graph': '准备位姿图', '1 / 2 Registration': '阶段 1 / 2 · 配准',
+    '2 / 2 Graph optimization': '阶段 2 / 2 · 图优化',
+    'Finalizing graph result': '汇总优化结果', 'Exporting map': '导出地图',
+    'Saving result': '保存结果', 'Complete': '完成', 'Cancelled': '已取消', 'Failed': '失败',
+}
+
+KPI_FONT_ID = 0
+
 PATTERNS = [
+    (r'Session loaded · (.*) frames', r'已加载 · \g<1> 帧'),
+    (r'Checked (.*) / (.*) frames', r'已处理 \g<1> / \g<2> 帧'),
+    (r'Checking frame (.*) / (.*)', r'正在检查第 \g<1> / \g<2> 帧'),
     (r'LOD: interactive (.*) / (.*)', r'LOD：交互 \1 / \2'),
     (r'LOD: full (.*) points', r'LOD：全量 \1 个点'),
     (r'Selected: (.*) query poses', r'已选择：\1 个补检位姿'),
@@ -83,6 +107,7 @@ PATTERNS = [
     (r'Frame: (.*)', r'坐标系：\1'), (r'Point size: (.*) px', r'点尺寸：\1 px'),
     (r'Opacity \(alpha\): (.*)', r'不透明度 (alpha)：\1'),
     (r'Loaded (.*) poses, (.*) points\.', r'已加载 \1 个位姿，\2 个点。'),
+    (r'Building comparison preview: (.*)', r'正在生成对比预览：\1'),
     (r'Building full map: (.*)', r'正在构建全量地图：\1'),
     (r'Loading Original\.\.\.', r'正在加载校正前地图…'),
     (r'Loading Corrected\.\.\.', r'正在加载校正后地图…'),
@@ -103,6 +128,9 @@ class Translator:
     def text(self, source):
         if self.language == 'en':
             return source
+        stage, sep, percent = source.rpartition(' · ')
+        if sep and stage in PROGRESS_STAGES and percent.endswith('%'):
+            return f'{PROGRESS_STAGES[stage]} · {percent}'
         if source in ZH:
             return ZH[source]
         if source.startswith('Error: '):
@@ -153,3 +181,6 @@ def configure_font(app):
     description = gui.FontDescription()
     description.add_typeface_for_language(str(font), 'zh_all')
     app.set_font(gui.Application.DEFAULT_FONT_ID, description)
+    global KPI_FONT_ID
+    mono = Path('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf')
+    KPI_FONT_ID = app.add_font(gui.FontDescription(str(mono if mono.is_file() else font), point_size=23))

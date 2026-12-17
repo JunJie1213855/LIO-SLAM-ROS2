@@ -45,6 +45,16 @@ class LogEntry:
     history: int | None = None
     reason: str = ''
 
+    @property
+    def severity(self):
+        if self.kind == 'accepted':
+            return 'success'
+        if self.kind == 'rejected' or self.reason == 'cooldown':
+            return 'warning'
+        if self.raw.upper().startswith(('ERROR:', 'FATAL:', 'TRACEBACK')):
+            return 'error'
+        return 'info'
+
     def text(self, language):
         if self.query is None:
             return self.raw
@@ -104,6 +114,19 @@ class LoopLog:
         self.final_new = int(report['new_final_selected_loops'])
         self.final_total = int(report['final_active_loops'])
         self.query_outcomes = Counter(report['query_outcomes'])
+
+    def brief_summary(self, language):
+        zh = language == 'zh'
+        total = sum(self.query_outcomes.values())
+        if not total:
+            return '等待补检' if zh else 'Awaiting queries'
+        failures = Counter(entry.reason for entry in self.decisions.values() if entry.reason != 'accepted')
+        reasons = [f'{REASONS.get(reason, (reason, reason))[0 if zh else 1]} ({count})'
+                   for reason, count in failures.most_common(2)]
+        summary = f'已检查 {total:,} 帧' if zh else f'{total:,} frames checked'
+        if reasons:
+            summary += ('\n主要拒绝原因 · ' if zh else '\nTop rejections · ') + ' / '.join(reasons)
+        return summary
 
     def query_summary(self, language):
         zh = language == 'zh'

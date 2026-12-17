@@ -54,7 +54,7 @@ def show_map(cloud, channels, args, poses):
         viewer.update_drawable('poses', sphere_buffer, sphere_material)
         if len(positions) > 1:
             path_buffer = glk.ThinLines(positions, line_strip=True, line_width=1.5)
-            viewer.update_drawable('trajectory', path_buffer, guik.FlatColor(1., .65, .1, 1.))
+            viewer.update_drawable('trajectory', path_buffer, guik.FlatColor(.22, .75, .48, 1.))
     labels = guik.HoveredDrawings(viewer)
     label_draw = labels.create_callback()
     state = dict(cloud=True, poses=True, trajectory=True, numbers=True,
@@ -132,7 +132,7 @@ def render_rpgo_view(requests, frames, closing):
 
     viewer = guik.LightViewer.instance([640, 480], background=True)
     viewer.disable_vsync()
-    viewer.set_clear_color([0., 0., 0., 1.])
+    viewer.set_clear_color([.025, .028, .032, 1.])
     viewer.set_draw_xy_grid(False)
     viewer.disable_partial_rendering()
     frames.cancel_join_thread()
@@ -178,7 +178,7 @@ def render_rpgo_view(requests, frames, closing):
                 continue
             color, point_size, radius, alpha, show_map, show_poses, show_path, selected = style
             visible.update(map=show_map and alpha > 0, trajectory=show_path,
-                           poses=show_poses, selected=show_poses, loops=show_poses)
+                           poses=show_poses, selected=show_poses, loops=show_poses, selected_loops=show_poses)
             scene_changed = scene != previous_scene
             if scene_changed:
                 _, session, pose_path, map_path, with_cloud, with_preview = scene
@@ -201,7 +201,7 @@ def render_rpgo_view(requests, frames, closing):
                     del cloud, cloud_data
                 if len(positions) > 1:
                     update('trajectory', glk.ThinLines(positions, line_strip=True, line_width=1.5),
-                           guik.FlatColor(1., .65, .1, 1.))
+                           guik.FlatColor(.22, .75, .48, 1.))
                 if len(edges):
                     segments = np.ascontiguousarray(positions[edges].reshape(-1, 3))
                     update('loops', glk.ThinLines(segments, line_width=2.), guik.FlatColor(1., .12, .1, 1.))
@@ -219,6 +219,13 @@ def render_rpgo_view(requests, frames, closing):
                 spheres('poses', positions, radius, (.1, .85, .65, 1.))
             if scene_changed or radius != previous_style[2] or selected != previous_style[-1]:
                 spheres('selected', positions[list(selected)], radius * 1.17, (1., .3, .03, 1.))
+                highlighted = edges[np.isin(edges, selected).any(axis=1)] if len(edges) and selected else []
+                segments = np.ascontiguousarray(positions[highlighted].reshape(-1, 3)) if len(highlighted) else None
+                viewer.remove_drawable('selected_loops')
+                drawables.pop('selected_loops', None)
+                if segments is not None:
+                    update('selected_loops', glk.ThinLines(segments, line_width=4.),
+                           guik.FlatColor(1., .3, .08, 1.))
             camera[:] = view, projection
             if size != previous_size:
                 viewer.resize(size)

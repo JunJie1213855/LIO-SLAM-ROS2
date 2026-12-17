@@ -119,7 +119,7 @@ class MapWindow:
             if len(positions) > 1:
                 path = o3d.geometry.LineSet(o3d.utility.Vector3dVector(positions),
                     o3d.utility.Vector2iVector(np.column_stack([np.arange(len(positions)-1), np.arange(1, len(positions))])))
-                path.paint_uniform_color([1, 0.65, 0.05])
+                path.paint_uniform_color(getattr(self, 'path_color', [1, 0.65, 0.05]))
                 material = rendering.MaterialRecord()
                 material.shader, material.line_width = 'unlitLine', 2.0
                 self.scene.scene.add_geometry('path', path, material, False)
@@ -380,6 +380,9 @@ class MapWindow:
             self.scene.scene.show_geometry(name, visible)
         self.redraw()
 
+    def label_candidates(self):
+        return None
+
     def refresh_labels(self):
         if not self.camera_ready or self.lod_active:
             return
@@ -389,9 +392,13 @@ class MapWindow:
         if self.poses is not None and self.label_toggle.checked:
             step = max(1, self.label_edit.int_value)
             positions = self.poses.positions + [0, 0, 1.5*self.radius]
-            indices = visible_label_indices(positions, matrix, self.scene.frame.width,
+            candidates = self.label_candidates()
+            visible = positions if candidates is None else positions[candidates]
+            indices = visible_label_indices(visible, matrix, self.scene.frame.width,
                                            self.scene.frame.height, step, self.window.theme.font_size)
-            if self.focus_id is not None and self.focus_id not in indices:
+            if candidates is not None:
+                indices = [int(candidates[index]) for index in indices]
+            if candidates is None and self.focus_id is not None and self.focus_id not in indices:
                 indices.append(self.focus_id)
         self.label_camera = matrix.copy()
         self.label_viewport = (self.scene.frame.width, self.scene.frame.height)

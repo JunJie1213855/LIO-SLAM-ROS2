@@ -922,12 +922,14 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
               << " TargetWindow=" << (forward ? "Forward" : "Past") << '\n';
         };
         checkpoint();
+        message("Stage registration");
         a.result = registerLoopCandidate(source, target, current, s.registration,
                                          (raw[m.h].inverse() * raw[q]).matrix(), m.yaw,
                                          s.descriptor == "solid", s.body_from_sensor, cb);
         checkpoint();
         if (a.result.accepted) {
           passed_registration = true;
+          message("Stage optimization");
           const auto graph_begin = Clock::now();
           graph.addLoop(m.h, q, a.result.transform);
           const double graph_ms = elapsed(graph_begin);
@@ -962,6 +964,7 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         reason = "overlapping_submaps";
       record_query(q, reason, started);
     }
+    message("Stage finalizing");
     const auto estimate_begin = Clock::now();
     const auto final = estimate();
     timing.add("pose_update", n - 1, times.back(), elapsed(estimate_begin));
