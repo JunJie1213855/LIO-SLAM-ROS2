@@ -7,10 +7,10 @@ from launch.event_handlers import OnProcessExit
 from launch.substitutions import LaunchConfiguration
 
 
-def viewer_arguments():
+def viewer_arguments(default_voxel='0.2'):
     return [
-        DeclareLaunchArgument('voxel_size', default_value='0.2',
-                              description='Display voxel size in metres; 0 displays all points for update:='),
+        DeclareLaunchArgument('voxel_size', default_value=default_voxel,
+                              description='Display voxel size in metres; 0 displays all saved points for standard Sessions'),
         DeclareLaunchArgument('scan_stride', default_value='1', description='Display every Nth scan'),
         DeclareLaunchArgument('point_size', default_value='1.0', description='Initial point size in pixels'),
         DeclareLaunchArgument('alpha', default_value='0.45', description='Initial point cloud opacity'),

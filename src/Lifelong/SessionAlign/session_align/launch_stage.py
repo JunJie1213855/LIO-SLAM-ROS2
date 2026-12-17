@@ -96,6 +96,6 @@ def launch_session_stage(stage):
                               description='Legacy alias for visualize'),
         DeclareLaunchArgument('visualize', default_value=LaunchConfiguration('rviz'),
                               choices=['true', 'false'], description='Open Iridescence after processing'),
-        *viewer_arguments(),
+        *viewer_arguments(default_voxel='0.0' if stage == 'update' else '0.2'),
         OpaqueFunction(function=start),
     ])

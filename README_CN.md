@@ -267,53 +267,69 @@ ros2 bag play /path/to/LiLOC/session-A \
 
 ### 2. 对齐已有 Session
 
-录制 session-A 和 session-B 后，将 `SESSIONS_DIR` 指向 RPGO 输出的 Session 父目录（会话内含 `Scans/`），不是转换后的 bag 目录：
+录制 session-A、session-B 和 session-C 后，在工作区根目录设置任务目录。输入是 RPGO 输出的 Session（含 `Scans/`），不是 bag 目录。
 
 ```bash
-SESSIONS="$PWD/maps/LiLOC/sessions"
 RUN_DIR="$PWD/maps/LiLOC"
-touch $RUN_DIR/align.yaml
+mkdir -p "$RUN_DIR"
 ```
 
-配置文件 `align.yaml` 的内容参考如下：
+**下面两种方式任选一种即可，无需依次执行。** 配置中的首个 Session 为参考；路径相对于任务 YAML，也可使用绝对路径。YAML 不会展开 `$RUN_DIR` 等 shell 变量。输出目录必须尚未存在。
+
+#### 方式一：LT-SLAM 两两逐次合并
+
+LT-SLAM 每次只接受两个 Session。先合并 A+B，再把合并结果 AB 与 C 合并；更多 Session 按同样方式继续加入。
+
+将以下内容保存为 `$RUN_DIR/align.yaml`：
+
 ```yaml
 method: ltslam
-
-# session 路径，全局路径和以当前yaml文件的相对路径都可以
 sessions:
-  - "$SESSIONS/session-A"
-  - "$SESSIONS/session-B"
-
-# $RUN_DIR 要参考终端的路径
-output_dir: "$RUN_DIR/aligned"
+  - sessions/session-A
+  - sessions/session-B
+output_dir: aligned
 ```
 
-相关参数参考 `src/Lifelong/SessionAlign/config/urbannav/ltslam.yaml`，之后执行合并：
 ```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-`method` 可选 `solid`、`ltslam`、`lamm`、`uni_mapper`，首个 Session 为参考。不同算法的输入限制与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)。对齐结果默认通过 Iridescence 查看，可追加 `visualize:=false` 关闭。
+完成后，将以下内容保存为 `$RUN_DIR/align2.yaml`：
 
-经过第一次优化后，在合并 session C，创建配置文件`$RUN_DIR/align2.yaml`，内容如下：
 ```yaml
 method: ltslam
-
-# session 路径，全局路径和以当前yaml文件的相对路径都可以
 sessions:
-  - "$RUN_DIR/aligned"
-  - "$SESSIONS/session-C"
-
-# $RUN_DIR 要参考终端的路径
-output_dir: "$RUN_DIR/aligned2"
+  - aligned
+  - sessions/session-C
+output_dir: aligned2
 ```
-之后再次运行
+
 ```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align2.yaml"
 ```
 
+#### 方式二：SOLiD / LAMM / Uni-Mapper 多 Session 合并
 
-后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`，任务 YAML 示例见 [完整运行指南](docs/quickstart.md)。
+这三种方法可以在一次任务中输入三个及以上 Session。将以下内容保存为 `$RUN_DIR/align_multi.yaml`，选择一种 `method`；更多 Session 直接追加到列表。
+
+```yaml
+method: solid  # 或 lamm、uni_mapper，任选一种
+sessions:
+  - sessions/session-A
+  - sessions/session-B
+  - sessions/session-C
+output_dir: aligned2
+```
+
+```bash
+ros2 launch session_align align.launch.py config:="$RUN_DIR/align_multi.yaml"
+```
+
+SOLiD 分别匹配 A↔B、A↔C，要求每个查询与参考 A 有足够重叠；如果 C 主要与 B 重叠，可采用方式一的逐次合并流程。Uni-Mapper 要求输入 Session 位于同一父目录。
+
+两种示例最终都输出 `aligned2`，供下一节使用。不同算法的输入要求与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)，参数示例位于 `src/Lifelong/SessionAlign/config/urbannav/`。默认打开 Iridescence，可追加 `visualize:=false` 关闭。
+
+后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`。方式二的结果包含多个查询，运行下一节 Removert 时需在 `update.yaml` 中增加 `query: session-C`（或选择其他查询）；一次只更新参考与所选查询，不会自动处理全部 Session。
 
 ### 3.动态点移除
 目前只用 LT-Mapper 的 Removert 可以做离线动态点移除，首先创建对应的配置文件：

@@ -132,7 +132,7 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `config` | 必填 | 对应阶段的任务 YAML 路径 |
 | `align.launch.py` / `update.launch.py` 的 `visualize` | `true` | 对齐完成后打开 Iridescence。旧命令的 `rviz:=false` 仍可关闭预览 |
 | `ba.launch.py` 的 `rviz` | `true` | 是否启动 RViz |
-| `voxel_size` / `scan_stride` | `0.2` m / `1` | Iridescence 的显示体素尺寸和扫描步长，适用于对齐后预览及 `view.launch.py` |
+| `voxel_size` / `scan_stride` | `0.2` m（update 为 `0.0`，全量） / `1` | Iridescence 的显示体素尺寸和扫描步长，适用于对齐后预览及 `view.launch.py` |
 | `point_size` / `alpha` | `1.0` px / `0.45` | 点云初始大小与透明度，运行时可在 Iridescence 中调整 |
 | `view.launch.py` 的 `session` / `alignment` / `update` | 均为空 | 单个 Session 目录、对齐结果清单或地图更新结果清单，三选一 |
 

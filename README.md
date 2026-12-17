@@ -270,15 +270,20 @@ For loop closure and Session recording, start RPGO after the frontend and before
 
 ### 2. Align existing Sessions
 
-After recording session-A and session-B, set `SESSIONS` to their RPGO output parent directory. Each Session must contain `Scans/`; these are the recorded Sessions, not the converted bags.
+After recording session-A, session-B, and session-C, set the task directory from the workspace root. Inputs are RPGO Sessions containing `Scans/`, not bag directories.
 
 ```bash
-SESSIONS="$PWD/maps/LiLOC/sessions"
 RUN_DIR="$PWD/maps/LiLOC"
-touch "$RUN_DIR/align.yaml"
+mkdir -p "$RUN_DIR"
 ```
 
-Save the following as `$RUN_DIR/align.yaml`. YAML paths can be absolute or relative to the task YAML; these examples use relative paths. Shell variables such as `$SESSIONS` and `$RUN_DIR` are not expanded inside a YAML file.
+**Choose either approach below; you do not need to run both.** The first Session is the reference. Paths are relative to the task YAML, or can be absolute. YAML does not expand shell variables such as `$RUN_DIR`. Output directories must not already exist.
+
+#### Option 1: Pairwise merging with LT-SLAM
+
+LT-SLAM accepts exactly two Sessions per run. Merge A+B first, then merge the resulting AB Session with C. Continue this way for additional Sessions.
+
+Save the following as `$RUN_DIR/align.yaml`:
 
 ```yaml
 method: ltslam
@@ -288,15 +293,11 @@ sessions:
 output_dir: aligned
 ```
 
-See `src/Lifelong/SessionAlign/config/urbannav/ltslam.yaml` for algorithm parameters, then run:
-
 ```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-Choose `solid`, `ltslam`, `lamm`, or `uni_mapper` as `method`; the first Session is the reference. Input restrictions and algorithm parameters are documented in [SessionAlign](src/Lifelong/SessionAlign/README.md). Results open in Iridescence by default; append `visualize:=false` to disable it.
-
-After the first alignment, merge session-C into the result. Create `$RUN_DIR/align2.yaml` with:
+Once complete, save the following as `$RUN_DIR/align2.yaml`:
 
 ```yaml
 method: ltslam
@@ -306,13 +307,32 @@ sessions:
 output_dir: aligned2
 ```
 
-Run alignment again:
-
 ```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align2.yaml"
 ```
 
-Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`; additional task YAML examples are in the [full run guide](docs/quickstart.md).
+#### Option 2: Multi-session merging with SOLiD / LAMM / Uni-Mapper
+
+These methods accept three or more Sessions in a single task. Save the following as `$RUN_DIR/align_multi.yaml` and choose one `method`. Append additional Sessions to the list as needed.
+
+```yaml
+method: solid  # Choose solid, lamm, or uni_mapper
+sessions:
+  - sessions/session-A
+  - sessions/session-B
+  - sessions/session-C
+output_dir: aligned2
+```
+
+```bash
+ros2 launch session_align align.launch.py config:="$RUN_DIR/align_multi.yaml"
+```
+
+SOLiD matches A↔B and A↔C separately, so each query needs sufficient overlap with reference A. If C mainly overlaps B, use the sequential merging workflow in Option 1. Uni-Mapper requires input Sessions to share a parent directory.
+
+Both examples produce `aligned2` for the next step. See [SessionAlign](src/Lifelong/SessionAlign/README.md) for input requirements and parameters, with algorithm examples under `src/Lifelong/SessionAlign/config/urbannav/`. Results open in Iridescence by default; append `visualize:=false` to disable it.
+
+Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`. Option 2 produces multiple queries: add `query: session-C` (or another query name) to the next step's `update.yaml`. Removert updates only the reference and selected query per run; it does not automatically process all Sessions.
 
 ### 3. Dynamic-point removal
 
