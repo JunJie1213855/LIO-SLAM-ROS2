@@ -112,7 +112,14 @@ ros2 launch session_align view.launch.py session:="$RUN_DIR/aligned" voxel_size:
 ros2 launch session_align view.launch.py session:="$RUN_DIR/updated" voxel_size:=0.5
 ```
 
-查看器按源会话分色绘制轨迹，并读取更新 Session 清单中列出的变化图层。`voxel_size` 大于零时沿用预览点数限制，`0.0` 加载完整的已保存点云。
+可以在启动时直接指定着色方式，适用于原始、合并和更新 Session：
+
+```bash
+ros2 launch session_align view.launch.py session:=./maps/LiLOC/aligned2 voxel_size:=0.0 color_by:=height
+ros2 launch session_align view.launch.py session:=./maps/LiLOC/aligned2 voxel_size:=0.0 color_by:=intensity
+```
+
+查看器按源会话分色绘制轨迹，并读取更新 Session 清单中列出的变化图层。控制面板的 `Color by` 可选择 `Layer / Session`（图层颜色）、`Intensity`（强度）或 `Height (Z)`（地图系高度）；标量颜色按每个图层的 2%–98% 分位范围映射，缺失强度的图层显示灰色，混合文件中缺失的强度按零处理。`voxel_size` 大于零时沿用预览点数限制，`0.0` 加载完整的已保存点云。
 
 <a id="parameters"></a>
 ## 各阶段执行与参数说明
