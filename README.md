@@ -74,8 +74,8 @@ Reference-map relocalization is also available independently: SuperLIO tracks lo
 | Registration | Bundled KISS-Matcher and small_gicp; KISS-Matcher also requires TBB, ROBIN, FLANN, and LZ4 |
 | Logging | glog, gflags |
 | Sensor interface | A built and sourced Livox ROS 2 driver environment |
-| Offline processing | Python 3, NumPy, PyYAML, SciPy; Open3D for some point-cloud processing and visualization |
-| Visualization | RViz; Open3D, Iridescence, or Rerun as needed |
+| Offline processing | Python 3.10, development headers, pybind11, NumPy, PyYAML, SciPy, Open3D |
+| Visualization | RViz; Open3D, Iridescence, or Rerun as needed; fonts-noto-cjk for the offline GUI |
 
 Install ROS 2 and the required native libraries before building. See [shared dependencies](thirdparty/README.md) and [colcon_defaults.yaml](colcon_defaults.yaml). All GTSAM consumers must use matching headers and library ABIs; defaults point to `/usr/local/lib/cmake/GTSAM` and `/usr/local/lib/cmake/GTSAM_UNSTABLE`.
 
@@ -98,9 +98,17 @@ Install ROS 2 and the required native libraries before building. See [shared dep
 
 ## Build and checks
 
-Use a fresh terminal without an older workspace overlay. Replace the Livox installation path with your own:
+Prepare ROS 2 Humble, GTSAM including unstable, ROBIN/PMC, and a separately built `livox_ros_driver2` first. The [build guide](docs/quickstart.md#一环境与构建) lists native dependencies, Python packages, and troubleshooting. All GTSAM consumers must share the same installation.
+
+Install the Python binding build tools and Chinese GUI fonts in Ubuntu, then build from a fresh Bash terminal using the system Python 3.10 environment.
 
 ```bash
+sudo apt update
+sudo apt install -y python3-colcon-common-extensions python3-dev pybind11-dev \
+  python3-pip fonts-noto-cjk
+/usr/bin/python3 -m pip install --user numpy scipy pyyaml open3d
+fc-cache -f
+
 git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
 cd LIO-SLAM-ROS2
 
@@ -108,9 +116,20 @@ source /opt/ros/humble/setup.bash
 export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
 
-MAKEFLAGS=-j2 colcon build --executor sequential
+MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential
 source install/setup.bash
 ```
+
+For an existing checkout, enter the repository and rebuild. To update only RPGO and its Python extension, use `MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential --packages-select rpgo` after sourcing ROS and Livox.
+
+The offline CLI and pybind11 extension are built by default through `RPGO_BUILD_SESSION_RECHECK=ON` and `RPGO_BUILD_OFFLINE_PYTHON=ON`. Build and run with the same Python interpreter. From the workspace root, verify the extension and launch the GUI:
+
+```bash
+/usr/bin/python3 -c 'from tools.core.rpgo_gui_core import load_offline_binding; print(load_offline_binding().capabilities())'
+/usr/bin/python3 tools/rpgo_offline_gui.py
+```
+
+The GUI holds a persistent C++ Session and reuses its optimizer, descriptors, and scan cache across corrections. It finds `_rpgo_offline*.so` in `install/rpgo/lib/rpgo/` or `build/rpgo/`. It needs a desktop display, such as WSLg. If `Chinese font missing` appears, install `fonts-noto-cjk` in the Ubuntu environment running the GUI and restart it. Renderer-specific dependencies are listed in the [tools guide](tools/README.md).
 
 The default build skips three optional packages: `solid_ros`, `scancontext_ros2`, and `kiss_icp`. RPGO's internal SC / SOLiD descriptors and `solid_multi_session` are still included. To enable optional packages:
 

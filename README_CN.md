@@ -74,8 +74,8 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 | 配准 | 仓库内的 KISS-Matcher、small_gicp；KISS-Matcher 还依赖 TBB、ROBIN、FLANN、LZ4 |
 | 日志 | glog、gflags |
 | 传感器 | 已构建并加载的 Livox ROS 2 驱动环境 |
-| 离线处理 | Python 3、NumPy、PyYAML、SciPy；部分点云处理与显示需要 Open3D |
-| 可视化 | RViz；按需准备 Open3D、Iridescence 或 Rerun |
+| 离线处理 | Python 3.10、开发头文件、pybind11、NumPy、PyYAML、SciPy、Open3D |
+| 可视化 | RViz；按需准备 Open3D、Iridescence 或 Rerun；离线 GUI 需要 fonts-noto-cjk |
 
 先安装 ROS 2 和所需原生依赖，再构建工作区。第三方库布局见 [thirdparty](thirdparty/README.md)，构建配置见 [colcon_defaults.yaml](colcon_defaults.yaml)。所有使用 GTSAM 的包须保持相同的头文件与库 ABI；默认配置指向 `/usr/local/lib/cmake/GTSAM` 与 `/usr/local/lib/cmake/GTSAM_UNSTABLE`。
 
@@ -98,19 +98,48 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 
 ## 编译与检查
 
-在未加载旧工作区的新终端执行。将 Livox 安装路径替换为本机路径：
+先准备 ROS 2 Humble、含 unstable 的 GTSAM、ROBIN/PMC，以及独立编译的 `livox_ros_driver2`。完整依赖清单、构建选项和常见报错处理见 [环境与构建](docs/quickstart.md#一环境与构建)。GTSAM 头文件与库须来自同一安装。
+
+在 Ubuntu 中安装 Python 绑定构建工具和 GUI 中文字体，再从新的 Bash 终端使用系统 Python 3.10 环境构建。
 
 ```bash
+# 安装基础依赖
+sudo apt update
+sudo apt install -y python3-colcon-common-extensions python3-dev pybind11-dev \
+  python3-pip fonts-noto-cjk
+
+# python 库
+python3 -m pip install --user numpy scipy pyyaml open3d
+fc-cache -f
+
+# 克隆库
 git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
 cd LIO-SLAM-ROS2
 
+# livox_ros_driver2 环境变量
 source /opt/ros/humble/setup.bash
 export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
+```
 
-MAKEFLAGS=-j2 colcon build --executor sequential
+上面的准备工作做完后，开始编译
+```bash
+# 开始编译
+MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential
 source install/setup.bash
 ```
+
+
+已有仓库直接进入根目录重建。只更新 RPGO 和 Python 扩展时，加载 ROS 与 Livox 环境后执行 `MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential --packages-select rpgo`。
+
+`RPGO_BUILD_SESSION_RECHECK` 和 `RPGO_BUILD_OFFLINE_PYTHON` 默认均开启，提供离线 CLI 和 pybind11 扩展。构建与运行须使用同一 Python 解释器。从工作区根目录检查绑定并启动 GUI。
+
+```bash
+python3 -c 'from tools.core.rpgo_gui_core import load_offline_binding; print(load_offline_binding().capabilities())'
+python3 tools/rpgo_offline_gui.py
+```
+
+GUI 持有常驻 C++ Session，连续补检复用优化器、描述子与扫描缓存，扩展从 `install/rpgo/lib/rpgo/` 或 `build/rpgo/` 加载。运行需要桌面显示环境，WSL 可使用 WSLg。出现 `Chinese font missing` 时，在运行 GUI 的 Ubuntu 中安装 `fonts-noto-cjk` 后重新启动。Iridescence / Rerun 等可选查看器依赖见 [工具说明](tools/README.md)。
 
 默认跳过 `solid_ros`、`scancontext_ros2` 和 `kiss_icp` 三个可选包；RPGO 内置的 SC / SOLiD 和 `solid_multi_session` 仍参与默认构建。按需启用可选包：
 
@@ -138,27 +167,81 @@ python3 -m unittest discover -s tests -v
 ```bash
 python3 -m pip install --user rosbags
 
+# ros1 bag 转换 ros2
 rosbags-convert \
   --src /path/to/LiLOC/session-A.bag \
   --dst /path/to/LiLOC/session-A \
   --dst-storage sqlite3 --dst-version 8
+
+# 之后继续转换session B 和 session C
 ```
 
 路径和原始文件名替换为实际值，`session-A.bag` 仅为示例名称。session-B、session-C 按同样方式转换，每个数据包使用新的输出目录。已有 ROS 2 数据包时可跳过转换。
 
-每个终端先进入工作区根目录。启动 SE(3)-LIO 的 Mid-360 配置，再在另一终端回放转换后的数据：
-
+每个终端先进入工作区根目录。创建对应的 session 目录：
 ```bash
-# 终端 1
+SESSIONS=$PWD/maps/LiLOC/sessions
+mkdir -p $SESSIONS
+```
+
+按照不同 session 跑程序。以 `session-A` 为例，首先设置环境变量
+```bash
+# 设置 session，依次运行  session-A、session-B、session-C
+SESSION=session-A
+```
+启动 LIO 的 Mid-360 配置，两个算法选一个就可以：
+* SE(3)-LIO
+```bash
+# 终端 1 - 前端 LIO
 source install/setup.bash
+# SE(3)-LIO
 ros2 launch se3_lio run.launch.py \
   config:="$PWD/src/Location/SE3LIO/ros/ros2/config/mid360.yaml" \
-  use_sim_time:=true rviz:=true
+  use_sim_time:=true rviz:=false
 
-# 终端 2
+# 终端 2 - RPGO
+source install/setup.bash
+SESSIONS=$PWD/maps/LiLOC/sessions
+SESSION=session-A
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/indoor.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/indoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/indoor.yam" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/indoor.yaml" \
+  session_dir:="$SESSIONS/$SESSION" \
+  use_sim_time:=true rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/se3_lio.rviz"
+```
+
+* Super-LIO
+```bash
+# 终端 1 - 前端 LIO
+source install/setup.bash
+# Super-LIO
+ros2 launch super_lio_slam Livox_mid360.launch.py \
+  use_sim_time:=true rviz:=false
+
+# 终端 2 - RPGO
+source install/setup.bash
+SESSIONS=$PWD/maps/LiLOC/sessions
+SESSION=session-A
+ros2 launch rpgo rpgo.launch.py \
+  backend_config:="$PWD/src/RPGO/config/backend/indoor.yaml" \
+  registration_config:="$PWD/src/RPGO/config/registration/indoor.yaml" \
+  adapter_config:="$PWD/src/RPGO/config/adapter/superlio_unitree.yam" \
+  descriptor_config:="$PWD/src/RPGO/config/descriptor/indoor.yaml" \
+  session_dir:="$SESSIONS/$SESSION" \
+  use_sim_time:=true rviz:=true \
+  rviz_config:="$PWD/src/RPGO/ros2/rviz/superlio.rviz"
+```
+
+再在另一终端回放转换后的数据：
+
+```bash
+# 终端 3 - 数据集
 source install/setup.bash
 ros2 bag play /path/to/LiLOC/session-A \
-  --clock --rate 0.5 --topics /livox/lidar /livox/imu
+  --clock --rate 1.0 --topics /livox/lidar /livox/imu
 ```
 
 点云消息类型须为 `livox_ros_driver2/msg/CustomMsg`。若转换后仍保留 ROS 1 的 `livox_ros_driver` 包名，需先适配消息类型再回放，仅重命名话题不够。
@@ -170,21 +253,81 @@ ros2 bag play /path/to/LiLOC/session-A \
 录制 session-A 和 session-B 后，将 `SESSIONS_DIR` 指向 RPGO 输出的 Session 父目录（会话内含 `Scans/`），不是转换后的 bag 目录：
 
 ```bash
-SESSIONS_DIR="/path/to/LiLOC/sessions"
-RUN_DIR="$(mktemp -d)"
-cat > "$RUN_DIR/align.yaml" <<EOF
+SESSIONS="$PWD/maps/LiLOC/sessions"
+RUN_DIR="$SESSIONS"
+touch $RUN_DIR/align.yaml
+```
+
+配置文件 `align.yaml` 的内容参考如下：
+```yaml
 method: ltslam
+
+# session 路径，全局路径和以当前yaml文件的相对路径都可以
 sessions:
-  - "$SESSIONS_DIR/session-A"
-  - "$SESSIONS_DIR/session-B"
-output_dir: "$RUN_DIR/aligned"
-EOF
+  - "$SESSIONS/session-A"
+  - "$SESSIONS/session-B"
+
+# $RUN_DIR 要参考终端的路径
+output_dir: "$RUN_DIR/aligned 
+```
+
+相关参数参考 `src/Lifelong/SessionAlign/config/urbannav/ltslam.yaml`，之后执行合并：
+```bash
 ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
 `method` 可选 `solid`、`ltslam`、`lamm`、`uni_mapper`，首个 Session 为参考。不同算法的输入限制与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)。对齐结果默认通过 Iridescence 查看，可追加 `visualize:=false` 关闭。后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`，任务 YAML 示例见 [完整运行指南](docs/quickstart.md)。
 
-### 3. 参考地图重定位与离线工具
+### 3.动态点移除
+目前只用 LT-Mapper 的 Removert 可以做离线动态点移除，首先创建对应的配置文件：
+```bash
+SESSIONS="$PWD/maps/LiLOC/sessions"
+RUN_DIR="$(mktemp -d)"
+touch $RUN_DIR/update.yaml
+```
+在配置文件 `update.yaml` 的内容如下
+```yaml
+session: aligned
+output_dir: updated
+algorithm_parameters:
+  sequence_vfov: 180.0
+  keyframe_gap: 3
+  num_omp_cores: 4
+```
+
+之后运行程序
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
+```
+开始执行更新。
+
+### 4.雷达地图 BA 调整
+仓库集成 HBA 和 BALM2 算法，用来优化地图中的位姿和点云，使用方法如下，创建对应的配置文件
+
+```bash
+SESSIONS="$PWD/maps/LiLOC/sessions"
+RUN_DIR="$(mktemp -d)"
+touch $RUN_DIR/ba.yaml
+```
+
+文件 `ba.yaml` 的内容如下
+```yaml
+# balm2 或者 hba 都可以
+method: balm2
+update: updated/update.yaml
+output_dir: ba_balm2
+min_points: 1000
+stride: 1
+voxel: 2.0
+visualization: live
+```
+
+执行 BA 优化
+```bash
+ros2 launch session_align ba.launch.py config:="$RUN_DIR/ba.yaml"
+```
+
+### 5. 参考地图重定位与离线工具
 
 - **重定位**：准备参考 PCD 和同坐标系 Session，按 [重定位指南](docs/5.relocation.md) 配置 SuperLIO。
 - **离线回环补检**：运行 `python3 tools/rpgo_offline_gui.py`，选择已有 Session 与补检区域。

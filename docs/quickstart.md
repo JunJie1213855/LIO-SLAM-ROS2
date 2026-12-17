@@ -31,36 +31,126 @@
 
 ## 一、环境与构建
 
-在未加载旧工作区的新终端执行。
+### 1. 安装系统与 Python 依赖
+
+以下步骤面向 Ubuntu 22.04 / ROS 2 Humble。先安装 ROS 2 Humble，在未加载旧工作区的新 Bash 终端执行。WSL 用户在运行本项目的 Ubuntu 发行版中安装这些依赖。
 
 ```bash
-# 工作目录
-WS_DIR="$(git rev-parse --show-toplevel)"
-cd "$WS_DIR"
+sudo apt update
+sudo apt install -y \
+  build-essential cmake git python3-colcon-common-extensions \
+  python3-dev pybind11-dev python3-pip \
+  libeigen3-dev libpcl-dev libopencv-dev libyaml-cpp-dev \
+  libgoogle-glog-dev libgflags-dev libceres-dev libboost-all-dev \
+  libtbb-dev libomp-dev libflann-dev liblz4-dev \
+  ros-humble-pcl-ros ros-humble-pcl-conversions ros-humble-cv-bridge \
+  ros-humble-rviz2 fonts-noto-cjk
+/usr/bin/python3 -m pip install --user numpy scipy pyyaml open3d
+fc-cache -f
+```
 
-# ros 环境
-source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
+离线 RPGO GUI 默认构建 pybind11 扩展，需要 `python3-dev` 和 `pybind11-dev`。
+`fonts-noto-cjk` 用于 GUI 中文字体，缺少时 `configure_font()` 会在启动阶段报错。
+Iridescence 对齐/地图更新窗口额外需要 `/usr/bin/python3 -m pip install --user pyridescence`，
+Rerun 查看器额外需要 `/usr/bin/python3 -m pip install --user rerun-sdk`。
 
-# livox 雷达环境
+以下原生依赖需要提前准备好，然后再编译工作区。
+
+| 依赖 | 编译前检查 |
+| --- | --- |
+| GTSAM 与 GTSAM unstable | 默认安装前缀为 `/usr/local`，应存在 `/usr/local/lib/cmake/GTSAM/GTSAMConfig.cmake` 与 `/usr/local/lib/cmake/GTSAM_UNSTABLE/GTSAM_UNSTABLEConfig.cmake` |
+| ROBIN 及 PMC | 安装 KISS-Matcher 所需的 ROBIN 及其 PMC 依赖，使 CMake 能找到 `robinConfig.cmake`，例如 `/usr/local/lib/cmake/robin/robinConfig.cmake` |
+| Livox ROS 2 驱动 | 在独立工作区编译 `livox_ros_driver2`，将下面的 `LIVOX_INSTALL` 指向其安装目录 |
+
+KISS-Matcher 与 small_gicp 源码随仓库提供，KISS-Matcher 会使用已安装的 ROBIN、TBB、FLANN 和 LZ4。
+当前构建依赖见 [第三方依赖](../thirdparty/README.md)。
+所有 GTSAM 消费者应使用同一套头文件和库。安装位置不同时，先调整 `colcon_defaults.yaml` 中的 GTSAM 与 RPATH 路径。
+默认构建依赖 `colcon-defaults` 和 `colcon-metadata`，二者包含在 `python3-colcon-common-extensions` 中。
+
+### 2. 编译整个工作区
+
+首次获取源码时执行克隆，已有仓库则直接进入根目录。构建与运行使用 Ubuntu 系统 Python 3.10，在退出 Conda 等环境的终端中操作。
+
+```bash
+git clone https://github.com/JunJie1213855/LIO-SLAM-ROS2.git
+cd LIO-SLAM-ROS2
+export WS_DIR="$PWD"
+
+source /opt/ros/humble/setup.bash
 export LIVOX_INSTALL="/path/to/livox/install"
 source "$LIVOX_INSTALL/setup.bash"
 
-# 正式编译
-MAKEFLAGS=-j2 colcon build --executor sequential
-source install/setup.bash
+MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential
+source "$WS_DIR/install/setup.bash"
 ```
 
-KISS-Matcher 随工作区构建。需要预装 PCL、Eigen、GTSAM、yaml-cpp、glog、gflags、OpenMP、OpenCV、Livox 驱动和 BALM2 所需的 Ceres。离线 launch 的处理模块需要 NumPy、PyYAML 和 SciPy，向 RViz 发布离线点云还需要 Open3D。 [第三方依赖](../thirdparty/README.md)
+本机已有仓库可用 `cd /home/ros/rosws/LIO-SLAM-ROS2`，Livox 安装路径按实际位置设置。
+`--executor sequential` 控制功能包逐个构建，两个并行变量限制包内部的编译并发，内存充足时可提高。
+`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH，
+`colcon.meta` 为 RPGO 开启 KISS-Matcher。用 `colcon list` 检查包发现结果。
 
-`colcon_defaults.yaml` 统一包发现、Release、symlink-install 和 GTSAM/RPATH。若旧的 `build/rpgo` 仍引用 `src/Location/RPGO`，迁移后第一次构建加 `--cmake-clean-cache`。平时增量构建可重复执行构建命令，使用 `colcon list` 查看工作区可发现的包。
-
-默认构建跳过 `solid_ros`（独立 SOLiD 录制）、`scancontext_ros2`（独立 SC 提取）和 `kiss_icp`（纯 LiDAR 里程计）。RPGO 的 SC 和 SOLiD 描述子以及 `solid_multi_session` 仍由默认构建提供。需要可选包时，在同一工作区按需保留 `--packages-select` 后的包名。末尾不带包名的 `--packages-skip` 会清空默认跳过列表。
+默认跳过 `solid_ros`（独立 SOLiD 录制）、`scancontext_ros2`（独立 SC 提取）和 `kiss_icp`（纯 LiDAR 里程计）。
+RPGO 内置的 SC / SOLiD 及 `solid_multi_session` 仍参与默认构建。需要独立可选包时执行以下命令，末尾空的 `--packages-skip` 清空默认跳过列表。
 
 ```bash
-colcon build --executor sequential \
+MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential \
   --packages-select solid_ros scancontext_ros2 kiss_icp --packages-skip
 source install/setup.bash
 ```
+
+### 3. 已有工作区增量更新
+
+已有依赖和构建产物时，在新终端加载 ROS 与 Livox 环境，从工作区根目录重建。
+只更新离线 RPGO 及 Python 绑定可以执行以下命令。
+
+```bash
+source /opt/ros/humble/setup.bash
+export LIVOX_INSTALL="/path/to/livox/install"
+source "$LIVOX_INSTALL/setup.bash"
+MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential --packages-select rpgo
+source install/setup.bash
+```
+
+更新多个模块时使用整个工作区的构建命令。首次只编译 SuperLIO 时用 `--packages-up-to super_lio_slam`，同时构建其 RPGO 依赖。
+
+离线 CLI 与绑定的 CMake 选项分别为 `RPGO_BUILD_SESSION_RECHECK` 和 `RPGO_BUILD_OFFLINE_PYTHON`，默认均为 `ON`。
+若之前在缓存中关闭过它们，重新配置时将它们设置为 `ON`。
+仅需 CLI 时可关闭 `RPGO_BUILD_OFFLINE_PYTHON`，此时 GUI 可通过 `--binary` 指定 CLI 运行。
+如果旧缓存仍引用迁移前的 `src/Location/RPGO`，重建该包时加 `--cmake-clean-cache`。
+
+### 4. 检查绑定与启动离线 GUI
+
+从工作区根目录执行。绑定与运行解释器须匹配，构建目录缓存中的 `Python3_EXECUTABLE` 可用于确认编译时的解释器路径。
+
+```bash
+/usr/bin/python3 -c 'from tools.core.rpgo_gui_core import load_offline_binding; print(load_offline_binding().capabilities())'
+/usr/bin/python3 tools/rpgo_offline_gui.py
+```
+
+第一条命令应输出包含 `kiss_matcher`、`query_ids`、`cpu_threads` 等字段的 JSON。
+GUI 自动在 `install/rpgo/lib/rpgo/` 和 `build/rpgo/` 查找 `_rpgo_offline*.so`。
+加载 Session 后创建持久 C++ 对象，连续补检复用图优化器、描述子和扫描缓存。
+校正预览默认复用最多 100 万个采样点，完整 PCD 导出由界面选项控制。
+使用 GUI 需要可用的桌面显示，WSL 可使用 WSLg。
+
+| 报错 | 处理方法 |
+| --- | --- |
+| `Chinese font missing` | 在运行 GUI 的 Ubuntu 中安装 `fonts-noto-cjk`，执行 `fc-cache -f` 后重新启动 |
+| 找不到 pybind11 或 Python 开发组件 | 安装 `pybind11-dev python3-dev`，重新构建 `rpgo` |
+| 找不到 `_rpgo_offline` | 确认已重建安装 `rpgo`，两个离线构建选项均开启，运行与构建使用相同的 Python 解释器 |
+| 找不到 GTSAM / ROBIN / Livox | 检查上面的原生依赖、安装前缀和 Livox 环境，依赖准备完成后重建 |
+
+### 5. 运行检查
+
+```bash
+source install/setup.bash
+OMP_NUM_THREADS=4 /usr/bin/python3 -m unittest \
+  tests.test_session_recheck tests.test_rpgo_gui_core tests.test_rpgo_gui_log
+OMP_NUM_THREADS=4 ctest --test-dir build/rpgo --output-on-failure
+```
+
+工作区完整回归测试可运行 `/usr/bin/python3 -m unittest discover -s tests -v`。
+部分测试需要已编译的离线工具、PCL 或 Open3D，详见 [测试说明](../tests/README.md)。
 
 每个运行终端先加载本工作区。
 
