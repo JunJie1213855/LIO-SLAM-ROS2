@@ -1,0 +1,9 @@
+# Run from src/Lifelong/ELitePP; paths are relative to the working directory.
+dataset_dir: ../../../maps/LiLOC_School/se3_kiss/sessions
+output_dir: ../../../maps/LiLOC_School/elitepp/output
+sessions: ["session-A", "session-B", "session-C"]
+seed: 0
+registration: {}
+dor:
+  stats: {}
+  classify: {}

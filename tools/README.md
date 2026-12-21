@@ -239,3 +239,17 @@ python3 tools/play_r3live.py --bag /home/ros/dataset/R3Live/degenerate_seq_00 --
 ```
 
 `--rate` 控制回放倍率，`--duration` 可限制回放的数据时间长度。节点应开启 `use_sim_time`。本机这份 R3LIVE 转换数据的 IMU 加速度已为 m/s²，Super-LIO 使用 `lio.sensor.imu_type: 0`。SE(3)-LIO 对应配置为 `src/Location/SE3LIO/ros/ros2/config/r3live.yaml`，其外参沿用项目 Super-LIO R3LIVE 配置。
+
+## ELitePP 保留点与删除点对比
+
+桌面 Iridescence 查看器直接接收某一轮输出目录或其中的 `lifelong_map.pcd`：
+
+```bash
+python3 tools/view_elitepp_map.py maps/LiLOC/elitepp/run_20261221_abc_01/output/session-C
+```
+
+绿色为已保存的累计静态地图，红色为本轮累计分类删除的点，可独立开关；轨迹、点大小、透明度和高度着色可调整。默认全量显示，使用 `--voxel-size 0.2` 可降低显示密度。高度模式会替代红绿分类颜色。
+
+新版流水线保存 `lifelong_removed.pcd`，查看器可直接加载当次真实删除点。旧输出没有保存删除点，因此查看器通过输出根目录的 `config.yaml`、当前会话原始扫描、已对齐位姿、上一轮累计地图和 `lifelong_vrm.npz` 重建分类，不重新配准或计算体素统计；对照保存的保留点数量和坐标进行校验；若不一致会打印警告。旧输出的红色图层始终标为 `RECONSTRUCTED`，只能作为重建诊断，不能当作当次原始删除记录。绿色层始终使用已保存地图。源数据和算法版本需保持一致；相对路径配置需从原运行目录启动。重建会消耗计算资源，原始文件和输出均不修改。
+
+红色只表示当前轮分类删除点，并非此前所有轮次删除点的并集；例如 C 轮使用上一轮保留地图加 C 的观测，不含 A/B 轮已删除且未保留的点。ELitePP 默认输出不保留强度，不能据此显示真实强度着色。

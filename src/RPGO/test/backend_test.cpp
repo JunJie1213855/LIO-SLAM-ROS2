@@ -225,6 +225,34 @@ int main() {
       summarized_pgo |= line.starts_with(pgo_prefix);
     check(summarized_pgo, "Timing summary did not count all PGO samples");
     std::filesystem::remove_all(timing_path);
+
+    // Force geometric rejection so a query tries more than one historical submap.
+    auto retry_settings = settings;
+    retry_settings.submap.max_frames = 1;
+    retry_settings.registration.min_points = 1000000;
+    retry_settings.registration_budget_ms = 5000;
+    {
+      rpgo::Backend retry(retry_settings);
+      for (std::uint64_t i = 0; i < 6; ++i) {
+        rpgo::Keyframe frame;
+        frame.id = i;
+        frame.stamp_ns = 1000000000000LL + i * 1000000000LL;
+        frame.cloud = cloud;
+        check(retry.ingest(frame).accepted, "Retry fixture rejected a keyframe");
+        retry.wait();
+      }
+    }
+    std::ifstream retries(timing_path / "timing.csv");
+    int query_sources = 0, candidate_targets = 0;
+    while (std::getline(retries, line)) {
+      if (!line.starts_with("5,"))
+        continue;
+      query_sources += line.find(",source_submap,") != std::string::npos;
+      candidate_targets += line.find(",target_submap,") != std::string::npos;
+    }
+    check(query_sources == 1 && candidate_targets == 2,
+          "Online query should reuse one source submap across both candidates");
+    std::filesystem::remove_all(timing_path);
     settings.timing_dir.clear();
     // A 1ns boundary test uses an epoch far from zero and single-frame submaps.
     settings.loop_min_time_separation_s = 30;

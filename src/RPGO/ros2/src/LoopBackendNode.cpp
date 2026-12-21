@@ -478,12 +478,14 @@ namespace rpgo_ros
                         static_cast<std::size_t>(map_publish_stride_) ==
                     0)
     {
-      auto request = snapshot;
+      rpgo::Snapshot request;
+      request.revision = snapshot.revision;
+      request.map_from_odom = snapshot.map_from_odom;
+      auto first = snapshot.frames.begin();
       if (map_max_keyframes_ > 0 &&
-          request.frames.size() > static_cast<std::size_t>(map_max_keyframes_))
-        request.frames.erase(request.frames.begin(),
-                             request.frames.end() - map_max_keyframes_);
-      request.loops.clear();
+          snapshot.frames.size() > static_cast<std::size_t>(map_max_keyframes_))
+        first = snapshot.frames.end() - map_max_keyframes_;
+      request.frames.assign(first, snapshot.frames.end());
       {
         std::lock_guard<std::mutex> lock(map_mutex_);
         pending_map_ = std::move(request);

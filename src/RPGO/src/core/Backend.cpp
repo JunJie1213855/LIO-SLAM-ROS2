@@ -571,15 +571,11 @@ namespace rpgo
     };
 
     // 回环初步校验 + GICP 观测计算
-    std::optional<RegistrationResult> verify(const Task &task,
-                                             const Candidate &c)
+    std::optional<RegistrationResult> verify(const Task &task, const Candidate &c,
+                                             const Cloud::ConstPtr &source,
+                                             const Cloud::ConstPtr &current)
     {
       const auto &s = settings_.registration;
-      
-      const auto source_begin = Clock::now();
-      const auto source = task.source.cloud(s.voxel, s.max_source); // 源点云
-      const auto current = downsample(task.cloud, s.voxel, s.max_source);
-      record("source_submap", task.index, task.stamp_ns, milliseconds(source_begin), c.historical);
       const auto target_begin = Clock::now();
       const auto target = c.target.cloudAt(c.anchor_odom, s.voxel, s.max_target);
       record("target_submap", task.index, task.stamp_ns, milliseconds(target_begin), c.historical);
@@ -723,6 +719,7 @@ namespace rpgo
         record("queue_wait", task.index, task.stamp_ns, queue_wait_ms);
         try
         {
+          Cloud::ConstPtr source, current;
           for (const auto &c : task.candidates)
           {
             if (faulted_)
@@ -738,8 +735,16 @@ namespace rpgo
                        static_cast<std::size_t>(settings_.loop_min_interval)))
                 break;
             }
-            // 验证 + 配准
-            const auto result = verify(task, c);
+            // Build query clouds once, after a candidate passes the latest graph checks.
+            if (!source)
+            {
+              const auto source_begin = Clock::now();
+              const auto &s = settings_.registration;
+              source = task.source.cloud(s.voxel, s.max_source);
+              current = downsample(task.cloud, s.voxel, s.max_source);
+              record("source_submap", task.index, task.stamp_ns, milliseconds(source_begin));
+            }
+            const auto result = verify(task, c, source, current);
             if (result)
             {
               // 提交回环

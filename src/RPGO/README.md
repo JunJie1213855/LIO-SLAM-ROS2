@@ -482,7 +482,7 @@ ros2 service call /lio_slam/save_optimized_map std_srvs/srv/Trigger '{}'
 | 环节 | 提速方式 | 对应配置或观测项 |
 | --- | --- | --- |
 | 关键帧与检索 | 按里程计运动量和时间选择关键帧。先做冷却、时间间隔和优化地图系距离筛选，再对描述子键做部分排序，只对入围候选计算完整分数和偏航。 | `keyframe_*`、`loop_min_interval`、`loop_min_time_separation_s`、`loop_candidate_radius_m`、`sc_candidate_count`、`solid_candidate_count` |
-| 子图与配准 | 限制子图的帧数、时间和路程，并对输入做体素采样和限点。KISS-Matcher 粗解通过后才做一次精配准。small_gicp 并行计算近邻、协方差和配准归约，质量验收复用重复命中的目标点法向。 | `registration_submap_*`、`registration_voxel_size_m`、`registration_max_*_points`、`registration_num_threads` |
+| 子图与配准 | 限制子图的帧数、时间和路程，并对输入做体素采样和限点。同一个在线查询只组装一次源子图并采样一次当前扫描，后续候选复用。KISS-Matcher 粗解通过后才做一次精配准。small_gicp 并行计算近邻、协方差和配准归约，质量验收复用重复命中的目标点法向。 | `registration_submap_*`、`registration_voxel_size_m`、`registration_max_*_points`、`registration_num_threads`、`source_submap`（每查询）、`target_submap`（每候选） |
 | 异步配准 | 后台处理配准任务。队列满时淘汰最旧的待处理任务，每个查询的软预算限制后续候选尝试数量。 | `registration_queue_capacity`、`registration_top_k`、`registration_soft_budget_ms`、`queue_wait` |
 | 增量 PGO | 在线复用 iSAM2，普通关键帧追加节点和里程计边。PCM 重选回环后只增删变化的因子，复用其余因子槽。 | `odometry_update`、`pgo`、`pose_update` |
 | 在线地图 | 按关键帧步长和回环事件请求重建，限制显示地图的帧数、每帧点数和体素密度。完整 PCD 的导出参数单独设置。 | `map_publish_stride`、`map_max_keyframes`、`map_max_points_per_keyframe`、`map_voxel_size` |
