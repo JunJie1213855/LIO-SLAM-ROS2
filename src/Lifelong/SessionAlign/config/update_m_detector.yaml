@@ -1,0 +1,15 @@
+# 单个原始 Session，或已对齐的合并 Session。合并输入会拆成原始时间序列。
+method: m_detector
+session: /path/to/aligned2
+output_dir: /path/to/updated_m_detector
+copy_assets: false
+# params_file: /path/to/load_config_avia.yaml  # 嵌套检测参数，也兼容 /**/ros__parameters
+# algorithm_config: /path/to/config_multi_mapping.yaml  # OpenCV FileStorage 文件
+algorithm_parameters:
+  dyn_obj:
+    fov_up: 38.6
+    fov_down: -38.6
+    fov_left: 34.0
+    fov_right: -34.0
+  stable_max_distance_m: 0.001
+  stable_min_points: 30

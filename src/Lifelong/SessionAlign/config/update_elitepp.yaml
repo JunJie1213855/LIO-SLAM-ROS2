@@ -1,0 +1,16 @@
+# 所有路径相对于此 YAML；ELitePP 内部配准并依次累计，无需先合并。
+method: elitepp
+sessions:
+  - /path/to/sessions/session-A
+  - /path/to/sessions/session-B
+  - /path/to/sessions/session-C
+output_dir: /path/to/updated_elitepp
+copy_assets: false
+algorithm_parameters:
+  seed: 0
+  registration: {}
+  dor:
+    stats: {}
+    classify: {}
+  stable_max_distance_m: 0.20
+  stable_min_points: 30

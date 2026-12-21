@@ -177,6 +177,17 @@ global voxel grid over the final map; occupied cells may recur across scans.
 
 ## Moving-object removal
 
+RPGO 标准 Session 可直接读取，无需转换为旧 `pose.txt + pcd/` 格式：
+
+```bash
+ros2 launch m_detector load_cloud_rgb.launch.py \
+  session_dir:="$PWD/maps/LiLOC/sessions/session-A" \
+  output_dir:="$PWD/maps/LiLOC/m_detector/session-A" \
+  is_rgb:=false rviz:=true
+```
+
+`output_dir` 必须是 Session 外的新目录；输入需要 `session.yaml`、`Scans/`、`optimized_poses.txt` 和秒级 `times.txt`。详见 [M-detector](M-detector/README.md)。下面的 `load_dir` 命令继续支持旧格式。
+
 ```text
 removal_data/
 ├── pose.txt

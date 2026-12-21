@@ -65,6 +65,10 @@ directory names in `sessions`. Paths are relative to the current working directo
 absolute paths are also supported. The ParkingLot example uses
 `../dataset/parkinglot/{01..06}`.
 
+## Unified ROS 2 update entry point
+
+ELitePP is also available through `session_align update.launch.py`. Set `method: elitepp`, provide an ordered `sessions` list (A, B, C) and a new `output_dir`; no prior session alignment is required. Algorithm groups go under `algorithm_parameters.registration` and `algorithm_parameters.dor`. The adapter exports a standard Session, removed-point layer and static observations for BA, and opens the common desktop viewer. See [update methods](../SessionAlign/README.md#选择地图更新方法) and [task template](../SessionAlign/config/update_elitepp.yaml). Install this package in the same Python environment used by ROS launch.
+
 ## Run
 
 ```bash

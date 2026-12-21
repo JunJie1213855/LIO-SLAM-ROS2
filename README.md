@@ -332,33 +332,106 @@ SOLiD matches A↔B and A↔C separately, so each query needs sufficient overlap
 
 Both examples produce `aligned2` for the next step. See [SessionAlign](src/Lifelong/SessionAlign/README.md) for input requirements and parameters, with algorithm examples under `src/Lifelong/SessionAlign/config/urbannav/`. Results open in Iridescence by default; append `visualize:=false` to disable it.
 
-Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`. Option 2 produces multiple queries: add `query: session-C` (or another query name) to the next step's `update.yaml`. Removert updates only the reference and selected query per run; it does not automatically process all Sessions.
+Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`. Option 2 produces multiple queries: add `query: session-C` (or another query name) to the Removert task YAML in the next step. Removert updates only the reference and selected query per run; it does not automatically process all Sessions.
 
-### 3. Dynamic-point removal
+### 3. Dynamic-point removal and map updates
 
-Use LT-Mapper's Removert for offline dynamic-point removal in this workflow. First create the task configuration:
+**Choose one of the three approaches below; do not run them in sequence.** All use `session_align update.launch.py`, with the algorithm selected by `method` in the task YAML. Omitting `method` defaults to Removert.
+
+| method | Input | Processing |
+| --- | --- | --- |
+| `removert` | An aligned, merged Session | Compare the reference with one query, detect changes, and update the map |
+| `elitepp` | Original A, B, and C Sessions in order | Register, clean, and integrate each Session; no prior merge from step 2 is needed |
+| `m_detector` | One original Session or an aligned, merged Session | Clean each original time sequence in two passes, then accumulate the static map; no cross-session registration |
+
+Run the following from the workspace root after completing the build above:
 
 ```bash
+source install/setup.bash
 RUN_DIR="$PWD/maps/LiLOC"
-touch "$RUN_DIR/update.yaml"
+mkdir -p "$RUN_DIR"
 ```
 
-Save the following as `$RUN_DIR/update.yaml`:
+Save the task YAML files below in `$RUN_DIR`. Paths inside each YAML are relative to that file, or can be absolute. YAML does not expand shell variables such as `$RUN_DIR`. Use an output directory that does not already exist for each run.
+
+#### Option 1: Removert
+
+Save the following as `$RUN_DIR/update_removert.yaml`:
 
 ```yaml
+method: removert
 session: aligned2
-output_dir: updated
+output_dir: updated_removert
+# query: session-C
 algorithm_parameters:
   sequence_vfov: 180.0
   keyframe_gap: 3
-  num_omp_cores: 4
+  downsample_voxel_size: 0.10
+  num_omp_cores: 2
 ```
 
-Run the map update:
+If `aligned2` was produced by merging AB+C, AB is the reference and C is the only query, so `query` can be omitted. If A, B, and C were merged in one task, uncomment `query: session-C` (or select B). That run compares A with the selected query; it does not automatically update every source. Set `sequence_vfov` for the actual LiDAR field of view. The remaining settings override the default Removert parameters.
 
 ```bash
-ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_removert.yaml"
 ```
+
+#### Option 2: ELitePP
+
+Install ELitePP in the same Python environment that runs ROS launch. If it is not installed, run this from the workspace root first:
+
+```bash
+python3 -m pip install -e src/Lifelong/ELitePP
+```
+
+Save the following as `$RUN_DIR/update_elitepp.yaml`. It reads the original A, B, and C Sessions directly; neither `aligned2` nor `query` is needed:
+
+```yaml
+method: elitepp
+sessions:
+  - sessions/session-A
+  - sessions/session-B
+  - sessions/session-C
+output_dir: updated_elitepp
+algorithm_parameters:
+  seed: 0
+  registration: {}
+  dor:
+    stats: {}
+    classify: {}
+```
+
+The list defines processing order: A establishes the initial map, then B and C are registered to the accumulated map and integrated in turn. Empty mappings (`{}`) use algorithm defaults. Registration and dynamic-point removal settings belong under `registration` and `dor`, respectively.
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_elitepp.yaml"
+```
+
+#### Option 3: M-detector
+
+The workspace build above includes `m_detector`. Save the following as `$RUN_DIR/update_m_detector.yaml`:
+
+```yaml
+method: m_detector
+session: aligned2
+output_dir: updated_m_detector
+# params_file: /absolute/path/to/load_config_avia.yaml
+# algorithm_config: /absolute/path/to/config_multi_mapping.yaml
+algorithm_parameters:
+  stable_min_points: 30
+```
+
+For the aligned `aligned2` input, the adapter recursively separates the original Sessions, preserves their common-frame poses, cleans each sequence in two passes, and accumulates the results. To clean only A, set `session: sessions/session-A`. M-detector does not align independent A, B, and C Sessions.
+
+`params_file` supplies detector settings; `algorithm_config` supplies the OpenCV configuration. Both default to the package configurations when omitted. The default detector field of view comes from the Avia template and must be adjusted for the actual sensor. Override fields through `algorithm_parameters.dyn_obj`; see the [M-detector task template](src/Lifelong/SessionAlign/config/update_m_detector.yaml). `stable_min_points` only controls the minimum number of static observation points per frame exported for BA; it is not a dynamic-detection threshold.
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_m_detector.yaml"
+```
+
+All three methods export a standard updated Session, `optimized_map.pcd`, `changes/`, static observations, and a result `update.yaml`. Saved points are previewed in full by default; append `visualize:=false` to disable the preview. ELitePP's removed layer contains points rejected by the last integration. M-detector's removed layer includes dynamic classifications and other points discarded by the detector. These layers do not correspond individually to Removert's HD/LD classes.
+
+For BA, point `update` to the **result manifest inside the selected output directory**: `updated_removert/update.yaml`, `updated_elitepp/update.yaml`, or `updated_m_detector/update.yaml`. Do not use an input task YAML from this section. See [update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) for full parameters and the definitions of static observations exported for BA.
 
 ### 4. LiDAR map bundle adjustment
 
@@ -369,11 +442,11 @@ RUN_DIR="$PWD/maps/LiLOC"
 touch "$RUN_DIR/ba.yaml"
 ```
 
-Save the following as `$RUN_DIR/ba.yaml`:
+Save the following as `$RUN_DIR/ba.yaml`. This example uses the Removert output; change `update` to the chosen method's result manifest:
 
 ```yaml
 method: balm2
-update: updated/update.yaml
+update: updated_removert/update.yaml
 output_dir: ba_balm2
 min_points: 1000
 stride: 1

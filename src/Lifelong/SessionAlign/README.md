@@ -54,7 +54,7 @@ ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 | Launch | 任务 YAML 的必填字段 | 输出 |
 | --- | --- | --- |
 | `align.launch.py` | `method`、`sessions`、`output_dir` | 合并 Session |
-| `update.launch.py` | `session`、`output_dir` | 更新 Session、`changes/` 和供 BA 使用的 `update.yaml` |
+| `update.launch.py` | `session` 或 `sessions`、`output_dir`；可选 `method` | 更新 Session、`changes/` 和供 BA 使用的 `update.yaml` |
 | `ba.launch.py` | `update`、`method`、`output_dir` | `ba.yaml` 和最终地图 |
 
 ```text
@@ -103,6 +103,59 @@ ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 
 合并与更新完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。BA 使用 RViz，追加 `rviz:=false` 可关闭。更新参数及注释见 [update.yaml](config/update.yaml)。旧对齐清单仍可以通过任务里的 `alignment` 字段传入 Removert。
 
+### 选择地图更新方法
+
+`update.launch.py` 使用任务中的 `method` 选择更新算法：`removert`（省略时的默认值）、`elitepp` 或 `m_detector`。三种方法任选一种，不需要依次执行。所有路径相对于任务 YAML；输出必须是新目录。
+
+| method | 输入和处理方式 | 参数来源 |
+| --- | --- | --- |
+| `removert` | 已合并 `session`；参考 + 一个 `query`，多查询须指定 | `params_file` ROS 参数文件 + `algorithm_parameters` |
+| `elitepp` | `sessions` 按列表顺序配准、清理并累计；也可传 `session`，合并输入会递归展开原始来源并重新配准 | `algorithm_parameters.registration`、`dor.stats`、`dor.classify`、`seed` |
+| `m_detector` | 一个原始或已合并 `session`；合并输入按来源拆分时间序列，保留公共位姿后各自双向清理，再累计静态地图 | `params_file` 检测参数 + `algorithm_parameters.dyn_obj`；`algorithm_config` 为 OpenCV 配置 |
+
+ELitePP 直接处理原始 A、B、C，无需先运行 align：
+
+```yaml
+method: elitepp
+sessions:
+  - sessions/session-A
+  - sessions/session-B
+  - sessions/session-C
+output_dir: updated_elitepp
+algorithm_parameters:
+  registration: {}
+  dor:
+    stats: {}
+    classify: {}
+```
+
+M-detector 不负责跨会话配准；多会话应传已对齐的合并 Session，不能把互不对齐的 A/B/C 直接累积：
+
+```yaml
+method: m_detector
+session: aligned2
+output_dir: updated_m_detector
+algorithm_parameters:
+  dyn_obj:
+    fov_up: 38.6
+    fov_down: -38.6
+    fov_left: 34.0
+    fov_right: -34.0
+```
+
+上面的视场仅是模板起点，按实际传感器调整。分别保存为自己的任务 YAML，再任选一个运行：
+
+```bash
+ros2 launch session_align update.launch.py config:=/absolute/path/to/update_elitepp.yaml
+ros2 launch session_align update.launch.py config:=/absolute/path/to/update_m_detector.yaml
+```
+
+ELitePP 需安装到运行 ROS launch 的同一 Python 环境：在工作区根目录运行 `python3 -m pip install -e src/Lifelong/ELitePP`。M-detector 需编译 `m_detector` 包。完整任务模板：[Removert](config/update.yaml)、[ELitePP](config/update_elitepp.yaml)、[M-detector](config/update_m_detector.yaml)。
+
+三者都导出标准 Session（`optimized_map.pcd`、位姿、来源清单）、`changes/` 和结果 `update.yaml`，完成后使用同一个全量查看器。ELitePP 的原生累计结果与体素统计保存在 `elitepp/`；删除层表示最后一次融合删除点，非历史删除并集。M-detector 原生结果保存在 `m_detector/<来源名>/`；删除层通过各帧输入与最终保留点对应计算，包含动态分类及其他被检测器丢弃的点，不等于纯运动物体真值。
+
+BA 同样引用输出的 `update.yaml`。新方法的 `stable_frames/` 是按各后端静态几何筛选的原始传感器观测（保留强度），不等同于 Removert 的双侧稳定性定义。`stable_max_distance_m`、`stable_min_points` 可在 `algorithm_parameters` 中设置；默认距离分别为 ELitePP `0.20` m、M-detector `0.001` m，默认最少 30 点。BA 后按修正位姿重建这些静态观测；Removert 则沿用原来的重新变化检测流程。
+
 ### 查看结果
 
 运行 ROS 2 的 Python 环境需要安装 `pyridescence`。原始、合并和更新 Session 均使用相同入口。
@@ -150,7 +203,8 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `sessions` | align 必填 | Session 目录列表，第一项为参考 |
 | `algorithm_config` | align 可选 | 后端配置路径，Uni-Mapper 使用 JSON 配置目录 |
 | `algorithm_parameters` | align / update 可选 | 在任务 YAML 中覆盖后端参数。同名字段优先于 `algorithm_config` 或 `params_file` |
-| `session` | update 必填 | 合并 Session 目录，旧结果也可用 `alignment` 指定清单 |
+| `session` / `sessions` | update | 按更新方法指定一个 Session 或 ELitePP 顺序来源列表；Removert 兼容 `alignment` 清单 |
+| `method` | update，`removert` | `removert`、`elitepp` 或 `m_detector` |
 | `copy_assets` | align / update，`false` | 复制扫描和描述子 |
 | `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |
 | `query` | update 可选 | 指定参与本次更新的查询会话，多查询时须明确选择 |

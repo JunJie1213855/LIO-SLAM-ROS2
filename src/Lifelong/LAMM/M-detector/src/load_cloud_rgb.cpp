@@ -6,6 +6,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <pcl/io/pcd_io.h>
 #include "DynObjFilter.h"
+#include "session_input.hpp"
 
 #define debug
 
@@ -15,6 +16,7 @@ string out_file_origin = "";
 string steady_save = "";
 double lidar_end_time = 0;
 bool is_rgb;
+bool session_mode = false;
 
 typedef struct ConfigSetting {
   /* for point cloud pre-preocess*/
@@ -197,13 +199,18 @@ void use_m_detector(shared_ptr<DynObjFilter> &DynObjFilt,
     std::cout << " pose_index " << pose_index << std::endl;
     // time starts from 0, interval is 0.1s
     if (m_th == 0) {
-        if (is_rgb) {
+        if (is_rgb || session_mode) {
             lidar_end_time = (time_list[pose_index] - time_list[0]);
         } else {
             lidar_end_time = (time_list[pose_index] - time_list[0]) * 0.000000001;
         }
     } else {
-        if (is_rgb) {
+        if (session_mode) {
+            const double duration = time_list.back();
+            const double gap = time_list.size() > 1 ?
+                std::max(1e-6, duration / (time_list.size() - 1)) : 0.1;
+            lidar_end_time = duration + gap + (duration - time_list[pose_index]);
+        } else if (is_rgb) {
             lidar_end_time =
                     (time_list[pose_list_array[data_id].size() - 1] - (time_list[pose_index] - time_list[0]));
 
@@ -256,7 +263,7 @@ void use_m_detector(shared_ptr<DynObjFilter> &DynObjFilt,
                            pcl_cloud.points[i].z);
 
         /// need to change pcl_cloud to lidar frame from imu frame only the first time to use M-Detector
-        if (m_th == 0) {
+        if (m_th == 0 && !session_mode) {
             pv = config_setting.rot_lidar_to_vehicle_ * pv +
                  config_setting.t_lidar_to_vehicle_;
             pv = rotation.transpose() * (pv - translation);
@@ -301,7 +308,7 @@ void use_m_detector(shared_ptr<DynObjFilter> &DynObjFilt,
                                     lidar_end_time);
         ///debug
         int i = 0;
-        if (i == 0) {
+        if (!DynObjFilt->laserCloudSteadObj_clus->empty() && !steady_pcd->empty()) {
             debug_file << "rgb for Dyn: " << DynObjFilt->laserCloudSteadObj_clus->points[i].normal_x << " "
                        << DynObjFilt->laserCloudSteadObj_clus->points[i].normal_y << " "
                        << DynObjFilt->laserCloudSteadObj_clus->points[i].normal_z << std::endl;
@@ -358,6 +365,8 @@ int main(int argc, char **argv) {
     int m_th = 0;
     std::string load_dir = "";
     std::string dir_back = "";
+    std::string session_dir, output_dir;
+    lamm::SessionInput session_input;
 
     std::string bag_file1 = "";
     std::string bag_file2 = "";
@@ -373,6 +382,8 @@ int main(int argc, char **argv) {
     lamm::param<int>(nh, "data_num", data_num, 1);
     lamm::param<int>(nh, "m_num", m_num, 2);
     lamm::param<std::string>(nh, "load_dir", load_dir, "");
+    lamm::param<std::string>(nh, "session_dir", session_dir, "");
+    lamm::param<std::string>(nh, "output_dir", output_dir, "");
     lamm::param<std::string>(nh, "data_name", data_name, "");
     lamm::param<std::string>(nh, "setting_path", setting_path, "");
     lamm::param<std::string>(nh, "loop_gt_file", loop_gt_file, "");
@@ -386,8 +397,29 @@ int main(int argc, char **argv) {
     try {
         if (data_num != 1 || m_num != 2)
             throw std::runtime_error("The two-pass PCD remover requires data_num=1 and m_num=2");
-        lamm::directory(load_dir);
-        lamm::require_file(load_dir + "pose.txt");
+        lamm::require_file(setting_path);
+        session_mode = !session_dir.empty();
+        if (session_mode) {
+            if (!load_dir.empty()) throw std::runtime_error("Choose session_dir or legacy load_dir, not both");
+            session_dir = std::filesystem::canonical(session_dir).string();
+            session_input = lamm::readSession(session_dir);
+            if (output_dir.empty()) throw std::runtime_error("Session mode requires a new output_dir");
+            const auto output = std::filesystem::weakly_canonical(output_dir);
+            const auto input = std::filesystem::path(session_dir);
+            const auto relative = output.lexically_relative(input);
+            if (relative.empty() || *relative.begin() != "..")
+                throw std::runtime_error("output_dir must be outside the input Session");
+            if (!std::filesystem::create_directories(output))
+                throw std::runtime_error("Choose an output_dir that does not already exist");
+            dir_back = (output / "once_saved").string();
+            steady_save = (output / "twice_saved").string();
+            // Normalize seconds relative to the first sample to avoid epoch-sized filter times.
+            const double origin = session_input.times_ns.front();
+            for (auto &stamp : session_input.times_ns) stamp = (stamp - origin) * 1e-9;
+        } else {
+            lamm::directory(load_dir);
+            lamm::require_file(load_dir + "pose.txt");
+        }
         lamm::require_file(setting_path);
         if (dir_back.empty()) dir_back = load_dir + "once_saved/";
         if (steady_save.empty()) steady_save = load_dir + "twice_saved/";
@@ -395,7 +427,7 @@ int main(int argc, char **argv) {
         lamm::output_directory(steady_save);
         if (!nh->has_parameter("dyn_obj.save_file"))
             nh->declare_parameter<std::string>("dyn_obj.save_file", dir_back);
-        auto forward_dir = nh->get_parameter("dyn_obj.save_file").as_string();
+        auto forward_dir = session_mode ? dir_back : nh->get_parameter("dyn_obj.save_file").as_string();
         lamm::output_directory(forward_dir);
         if (std::filesystem::weakly_canonical(forward_dir) != std::filesystem::weakly_canonical(dir_back))
             throw std::runtime_error("dyn_obj.save_file and dir_back must name the same first-pass directory");
@@ -430,6 +462,10 @@ int main(int argc, char **argv) {
 
     ConfigSetting config_setting;
     load_config_setting(setting_path, config_setting);
+    if (session_mode) {
+        config_setting.rot_lidar_to_vehicle_.setIdentity();
+        config_setting.t_lidar_to_vehicle_.setZero();
+    }
 
     /// load pose and time(0.1s interval) from txt produced by Multi-Map
     std::vector<std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>>>
@@ -451,7 +487,13 @@ int main(int argc, char **argv) {
         std::string pose_file = load_dir + "pose.txt";
         std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>> pose_list;
         std::vector<double> time_list;
-        load_m_pose_with_time(pose_file, pose_list, time_list);
+        if (session_mode) {
+            pose_list = session_input.poses;
+            time_list = session_input.times_ns;  // converted to relative seconds above
+            pose_file = session_dir + "/optimized_poses.txt";
+        } else {
+            load_m_pose_with_time(pose_file, pose_list, time_list);
+        }
         if (pose_list.empty() || time_list.size() != pose_list.size()) {
             RCLCPP_ERROR(nh->get_logger(), "Input pose file must contain valid poses and timestamps");
             rclcpp::shutdown();
@@ -466,7 +508,8 @@ int main(int argc, char **argv) {
         /// load point clouds from pcd files
         for (int my_index = 1; my_index <= pose_list_array[data_id].size() && rclcpp::ok(); my_index++) {
             std::string pcd_file =
-                    load_dir + "pcd/" + std::to_string(my_index) + ".pcd";
+                    (session_mode ? session_input.scans.at(my_index - 1).string() :
+                     load_dir + "pcd/" + std::to_string(my_index) + ".pcd");
             debug_file << pcd_file << std::endl;
 
             pcl::PointCloud<pcl::PointXYZRGB>::Ptr cloud_ptr(new pcl::PointCloud<pcl::PointXYZRGB>);
@@ -474,13 +517,16 @@ int main(int argc, char **argv) {
             if (is_rgb) {
                 if (pcl::io::loadPCDFile<pcl::PointXYZRGB>(pcd_file, *cloud_ptr) == -1) {
                     PCL_ERROR("Failed to read PCD file: %s\n", pcd_file.c_str());
+                    if (session_mode) { rclcpp::shutdown(); return 1; }
                     continue;
                 }
             } else {
                 pcd_file =
-                        load_dir + "pcd/" + std::to_string(my_index) + ".pcd";
+                        (session_mode ? session_input.scans.at(my_index - 1).string() :
+                     load_dir + "pcd/" + std::to_string(my_index) + ".pcd");
                 if (pcl::io::loadPCDFile<pcl::PointXYZI>(pcd_file, *cloud_ptr_no_rgb) == -1) {
                     PCL_ERROR("Failed to read PCD file: %s\n", pcd_file.c_str());
+                    if (session_mode) { rclcpp::shutdown(); return 1; }
                     continue;
                 }
                 for (int i = 0; i < cloud_ptr_no_rgb->size(); i++) {

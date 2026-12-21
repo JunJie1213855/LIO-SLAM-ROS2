@@ -329,30 +329,106 @@ SOLiD 分别匹配 A↔B、A↔C，要求每个查询与参考 A 有足够重叠
 
 两种示例最终都输出 `aligned2`，供下一节使用。不同算法的输入要求与参数见 [SessionAlign](src/Lifelong/SessionAlign/README.md)，参数示例位于 `src/Lifelong/SessionAlign/config/urbannav/`。默认打开 Iridescence，可追加 `visualize:=false` 关闭。
 
-后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`。方式二的结果包含多个查询，运行下一节 Removert 时需在 `update.yaml` 中增加 `query: session-C`（或选择其他查询）；一次只更新参考与所选查询，不会自动处理全部 Session。
+后续地图更新与 BA 分别使用 `update.launch.py` 和 `ba.launch.py`。方式二的结果包含多个查询，运行下一节 Removert 时需在 Removert 任务 YAML 中增加 `query: session-C`（或选择其他查询）；一次只更新参考与所选查询，不会自动处理全部 Session。
 
-### 3.动态点移除
-目前只用 LT-Mapper 的 Removert 可以做离线动态点移除，首先创建对应的配置文件：
+### 3. 动态点移除与地图更新
+
+**下面三种方式任选一种即可，不需要依次执行。** 三者都使用 `session_align update.launch.py`，通过任务 YAML 的 `method` 选择算法；省略 `method` 时默认使用 Removert。
+
+| method | 输入 | 处理方式 |
+| --- | --- | --- |
+| `removert` | 已对齐的合并 Session | 比较参考与一个查询会话，检测变化并更新地图 |
+| `elitepp` | 按顺序列出的原始 A、B、C | 内部配准、动态点清理、累计地图更新，无需先执行第 2 节的合并 |
+| `m_detector` | 单个原始 Session 或已对齐的合并 Session | 按原始时间序列分别双向清理，再累计静态地图；不负责跨会话配准 |
+
+以下命令从工作区根目录执行，先完成前述构建并设置环境：
+
 ```bash
-SESSIONS="$PWD/maps/LiLOC/sessions"
-RUN_DIR="$PWD/maps/LiLOC/"
-touch $RUN_DIR/update.yaml
+source install/setup.bash
+RUN_DIR="$PWD/maps/LiLOC"
+mkdir -p "$RUN_DIR"
 ```
-在配置文件 `update.yaml` 的内容如下
+
+下面的 YAML 均保存在 `$RUN_DIR` 下，文件内路径相对于 YAML 所在目录；也可填写绝对路径。YAML 不展开 `$RUN_DIR` 等 shell 变量。每次运行使用尚未存在的 `output_dir`。
+
+#### 方式一：Removert
+
+将以下内容保存为 `$RUN_DIR/update_removert.yaml`：
+
 ```yaml
+method: removert
 session: aligned2
-output_dir: updated
+output_dir: updated_removert
+# query: session-C
 algorithm_parameters:
   sequence_vfov: 180.0
   keyframe_gap: 3
-  num_omp_cores: 4
+  downsample_voxel_size: 0.10
+  num_omp_cores: 2
 ```
 
-之后运行程序
+若 `aligned2` 来自 AB+C，参考侧为 AB、查询侧只有 C，可以省略 `query`；若一次合并 A、B、C，必须取消注释 `query: session-C`（或选择 B），此时只比较 A 与所选查询，不会自动更新全部来源。`sequence_vfov` 按实际雷达视场设置，其余参数覆盖默认 Removert 配置。
+
 ```bash
-ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_removert.yaml"
 ```
-开始执行更新。
+
+#### 方式二：ELitePP
+
+ELitePP 需安装到运行 ROS launch 的同一 Python 环境；未安装时先在工作区根目录执行：
+
+```bash
+python3 -m pip install -e src/Lifelong/ELitePP
+```
+
+将以下内容保存为 `$RUN_DIR/update_elitepp.yaml`。直接读取原始 A、B、C，不需要 `aligned2`，也不设置 `query`：
+
+```yaml
+method: elitepp
+sessions:
+  - sessions/session-A
+  - sessions/session-B
+  - sessions/session-C
+output_dir: updated_elitepp
+algorithm_parameters:
+  seed: 0
+  registration: {}
+  dor:
+    stats: {}
+    classify: {}
+```
+
+列表顺序即处理顺序：A 建立初始地图，B、C 依次配准到累计地图并更新。`{}` 使用算法默认参数；配准和动态点清理参数分别放在 `registration` 与 `dor` 下。
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_elitepp.yaml"
+```
+
+#### 方式三：M-detector
+
+前述工作区构建会包含 `m_detector`。将以下内容保存为 `$RUN_DIR/update_m_detector.yaml`：
+
+```yaml
+method: m_detector
+session: aligned2
+output_dir: updated_m_detector
+# params_file: /absolute/path/to/load_config_avia.yaml
+# algorithm_config: /absolute/path/to/config_multi_mapping.yaml
+algorithm_parameters:
+  stable_min_points: 30
+```
+
+这里使用已对齐的 `aligned2`：入口递归拆回各原始会话，保留公共坐标系位姿，分别执行双向动态清理，再累计结果。仅清理 A 时改成 `session: sessions/session-A`。M-detector 不会自动对齐独立的 A、B、C。
+
+`params_file` 提供检测参数，`algorithm_config` 提供 OpenCV 配置；省略时使用包内默认配置。默认检测视场来自 Avia 模板，需按实际传感器调整，可用 `algorithm_parameters.dyn_obj` 覆盖，具体字段见 [M-detector 配置模板](src/Lifelong/SessionAlign/config/update_m_detector.yaml)。`stable_min_points` 仅控制导出给 BA 的每帧静态观测最少点数，不是动态检测阈值。
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_m_detector.yaml"
+```
+
+三种方式均生成标准更新 Session、`optimized_map.pcd`、`changes/`、静态观测和结果 `update.yaml`，默认全量预览保存的点云；追加 `visualize:=false` 可关闭预览。ELitePP 的删除图层表示最后一轮融合删除点，M-detector 的删除层包含动态分类及其他被检测器丢弃的点，两者不与 Removert 的 HD/LD 分类逐项等同。
+
+后续 BA 的 `update` 字段应指向**所选输出目录中的结果清单**，例如 `updated_removert/update.yaml`、`updated_elitepp/update.yaml` 或 `updated_m_detector/update.yaml`，不能填写本节的输入任务 YAML。完整参数和 BA 静态观测定义见 [更新方法选择](src/Lifelong/SessionAlign/README.md#选择地图更新方法)。
 
 ### 4.雷达地图 BA 调整
 仓库集成 HBA 和 BALM2 算法，用来优化地图中的位姿和点云，使用方法如下，创建对应的配置文件
@@ -363,11 +439,11 @@ RUN_DIR="$PWD/maps/LiLOC"
 touch $RUN_DIR/ba.yaml
 ```
 
-文件 `ba.yaml` 的内容如下
+文件 `ba.yaml` 的内容如下（这里以 Removert 输出为例；选择其他更新方法时，替换 `update` 路径）：
 ```yaml
 # balm2 或者 hba 都可以
 method: balm2
-update: updated/update.yaml
+update: updated_removert/update.yaml
 output_dir: ba_balm2
 min_points: 1000
 stride: 1

@@ -90,6 +90,9 @@ def run_removert(parameters, pair, poses, output, config_file, export_stable):
 
 
 def update(args):
+    if getattr(args, 'method', 'removert') != 'removert':
+        from .update_backends import update_backend
+        return update_backend(args)
     source = args.alignment.resolve()
     standard = source.is_dir()
     if standard:
@@ -182,7 +185,7 @@ def update(args):
                            start_idx=parameters['start_idx'], end_idx=parameters['end_idx']))
         # Legacy BA and RViz readers still use the Removert native filenames.
         (stage / 'updated_map.pcd').symlink_to('optimized_map.pcd')
-        write_yaml(stage / 'update.yaml', dict(version=1, alignment=str(source), sessions=pair,
+        write_yaml(stage / 'update.yaml', dict(version=1, method='removert', alignment=str(source), sessions=pair,
                                                removert_parameters=parameters))
 
 
@@ -291,9 +294,20 @@ def refine(args, preview=None):
         # Re-run change detection with the refined poses so added/removed
         # structures stay consistent with the final geometry.
         updated = stage / 'updated'
-        run_removert(data['removert_parameters'], pair, trajectories, updated,
-                     stage.parent / 'removert_final.yaml', False)
-        (updated / 'updated_map.pcd').rename(stage / 'final_map.pcd')
+        if data.get('method', 'removert') == 'removert':
+            run_removert(data['removert_parameters'], pair, trajectories, updated,
+                         stage.parent / 'removert_final.yaml', False)
+            (updated / 'updated_map.pcd').rename(stage / 'final_map.pcd')
+        else:
+            # Rebuild all exported static observations, including frames skipped by BA stride.
+            from .layout import make_map
+            scans, poses = [], []
+            for entry, track in zip(pair, trajectories):
+                full = load_poses(track, entry['keyframes'])
+                for scan in sorted((source.parent / entry['stable_frames']).glob('*.pcd')):
+                    scans.append(scan)
+                    poses.append(full[int(scan.stem), :3])
+            make_map(stage / 'final_map.pcd', scans, np.asarray(poses), .05)
         write_yaml(stage / 'ba.yaml', dict(version=1, method=args.method, update=str(source),
                                           optimized_frames=len(frames), stride=args.stride,
                                           min_points=args.min_points))

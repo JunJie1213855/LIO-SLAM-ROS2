@@ -12,6 +12,8 @@ colcon build --executor sequential --packages-select removert
 source "$WS_DIR/install/setup.bash"
 ```
 
+地图更新统一入口还可选择 `method: elitepp` 或 `method: m_detector`，见 [更新方法选择](../../SessionAlign/README.md#选择地图更新方法)。本文说明 Removert。
+
 ## 两种配置与入口
 
 任选一种入口即可：统一入口使用任务文件 `update.yaml`，自动读取合并 Session 并生成供 BA 使用的结果清单；原生入口使用 ROS 参数文件 `params_ltmapper.yaml`，需要手动指定两侧扫描与对齐位姿。
@@ -42,6 +44,7 @@ run/
 将以下内容保存为 `run/update.yaml`：
 
 ```yaml
+method: removert  # 可省略，默认使用 Removert
 session: aligned2
 output_dir: updated
 # query: session-C

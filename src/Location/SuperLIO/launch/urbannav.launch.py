@@ -8,7 +8,7 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     share = FindPackageShare('super_lio_slam')
     return LaunchDescription([
-        DeclareLaunchArgument('sensor_config', default_value=PathJoinSubstitution([share, 'config', 'common/vlp16_narrowide.yaml'])),
+        DeclareLaunchArgument('sensor_config', default_value=PathJoinSubstitution([share, 'config', 'common/urbannav.yaml'])),
         DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(PathJoinSubstitution([share, 'launch', 'lio.launch.py'])),
             launch_arguments={'sensor_config': LaunchConfiguration('sensor_config'), 'rviz': LaunchConfiguration('rviz')}.items()),
