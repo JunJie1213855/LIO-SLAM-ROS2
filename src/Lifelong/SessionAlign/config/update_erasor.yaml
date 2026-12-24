@@ -1,0 +1,17 @@
+# 单个原始 Session 或已对齐的合并 Session；不执行跨会话配准。
+method: erasor
+session: /path/to/aligned2
+output_dir: /path/to/updated_erasor
+# algorithm_config: /path/to/openlmm_config  # 包含 config.json 的目录；引用文件须在目录内
+algorithm_parameters:
+  dynamic_remover:
+    scan_ratio_threshold: 0.20
+    min_h: -1.7
+    max_h: 3.1
+    tf_z: 0.7
+    internal_cpu_threads: 1
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35  # 静态几何关联距离，同时用于删除点诊断
+  stable_min_points: 30
+# 路径/输入格式/执行顺序由入口管理，model、dynamic_remover_type、replace_intensity 不允许覆盖。

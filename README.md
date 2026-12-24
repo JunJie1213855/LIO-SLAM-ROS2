@@ -336,13 +336,15 @@ Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`. Option 
 
 ### 3. Dynamic-point removal and map updates
 
-**Choose one of the three approaches below; do not run them in sequence.** All use `session_align update.launch.py`, with the algorithm selected by `method` in the task YAML. Omitting `method` defaults to Removert.
+**Choose one of the five approaches below; do not run them in sequence.** All use `session_align update.launch.py`, with the algorithm selected by `method` in the task YAML. Omitting `method` defaults to Removert.
 
 | method | Input | Processing |
 | --- | --- | --- |
 | `removert` | An aligned, merged Session | Compare the reference with one query, detect changes, and update the map |
 | `elitepp` | Original A, B, and C Sessions in order | Register, clean, and integrate each Session; no prior merge from step 2 is needed |
 | `m_detector` | One original Session or an aligned, merged Session | Clean each original time sequence in two passes, then accumulate the static map; no cross-session registration |
+| `hmm_mos` | One original Session or an aligned, merged Session | OpenLMM HMM-MOS sequential filtering and static-map accumulation |
+| `erasor` | One original Session or an aligned, merged Session | OpenLMM ERASOR offline removal and static-map accumulation |
 
 Run the following from the workspace root after completing the build above:
 
@@ -429,9 +431,64 @@ For the aligned `aligned2` input, the adapter recursively separates the original
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_m_detector.yaml"
 ```
 
-All three methods export a standard updated Session, `optimized_map.pcd`, `changes/`, static observations, and a result `update.yaml`. Saved points are previewed in full by default; append `visualize:=false` to disable the preview. ELitePP's removed layer contains points rejected by the last integration. M-detector's removed layer includes dynamic classifications and other points discarded by the detector. These layers do not correspond individually to Removert's HD/LD classes.
+#### Option 4: HMM-MOS (Uni-Mapper)
 
-For BA, point `update` to the **result manifest inside the selected output directory**: `updated_removert/update.yaml`, `updated_elitepp/update.yaml`, or `updated_m_detector/update.yaml`. Do not use an input task YAML from this section. See [update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) for full parameters and the definitions of static observations exported for BA.
+Use OpenLMM's HMM-MOS filter to process each source in frame order. Build `open_lmm`, `open_lmm_ros`, and `session_align` first. The workspace build enables both HMM-MOS and ERASOR plugins by default.
+
+Save the following as `$RUN_DIR/update_hmm_mos.yaml`:
+
+```yaml
+method: hmm_mos
+session: aligned2
+output_dir: updated_hmm_mos
+algorithm_parameters:
+  dynamic_remover:
+    voxel_size: 0.2
+    belief_threshold: 0.99
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35
+  stable_min_points: 30
+```
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_hmm_mos.yaml"
+```
+
+#### Option 5: ERASOR (Uni-Mapper)
+
+Use OpenLMM's offline ERASOR filter. Save the following as `$RUN_DIR/update_erasor.yaml`:
+
+```yaml
+method: erasor
+session: aligned2
+output_dir: updated_erasor
+algorithm_parameters:
+  dynamic_remover:
+    scan_ratio_threshold: 0.20
+    min_h: -1.7
+    max_h: 3.1
+    tf_z: 0.7
+    internal_cpu_threads: 1
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35
+  stable_min_points: 30
+```
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_erasor.yaml"
+```
+
+Neither HMM-MOS nor ERASOR performs cross-session registration. Use an aligned `aligned2` for multiple Sessions, or set `session: sessions/session-A` to clean only A. Merged inputs are recursively separated into their original time sequences, filtered individually with their common-frame poses, and accumulated into a static map. Adjust ERASOR's `min_h`, `max_h`, `tf_z`, and related settings for the sensor mounting height and scene; the example values are starting points.
+
+`dynamic_remover` overrides the selected plugin's defaults. An optional `algorithm_config` may specify a complete OpenLMM configuration directory containing `config.json`, with all referenced files inside that directory. The adapter fixes the input format and single-source execution, disables additional loop factors, and forces `replace_intensity: false` to keep label-display dynamic points out of static outputs. Algorithm voxel sampling still applies; full visualization loads all finite points from the saved result.
+
+For HMM-MOS/ERASOR, the red layer shows original observations farther than `stable_max_distance_m` from the static output. It includes effects of dynamic removal, range filtering, and voxel sampling; **it is not the plugin's per-point dynamic labels**. The same distance selects static observations for BA, defaults to `0.35` metres, and should be adjusted with the voxel size.
+
+All five methods export a standard updated Session, `optimized_map.pcd`, `changes/`, static observations, and a result `update.yaml`. Saved points are previewed in full by default; append `visualize:=false` to disable the preview. ELitePP's removed layer contains points rejected by the last integration. M-detector's removed layer includes dynamic classifications and other points discarded by the detector. These layers do not correspond individually to Removert's HD/LD classes.
+
+For BA, point `update` to the **result manifest inside the selected output directory**: `updated_removert/update.yaml`, `updated_elitepp/update.yaml`, `updated_m_detector/update.yaml`, `updated_hmm_mos/update.yaml`, or `updated_erasor/update.yaml`. Do not use an input task YAML from this section. See [update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) for full parameters and the definitions of static observations exported for BA.
 
 ### 4. LiDAR map bundle adjustment
 

@@ -105,7 +105,7 @@ ros2 launch session_align update.launch.py config:="$RUN_DIR/update.yaml"
 
 ### 选择地图更新方法
 
-`update.launch.py` 使用任务中的 `method` 选择更新算法：`removert`（省略时的默认值）、`elitepp` 或 `m_detector`。三种方法任选一种，不需要依次执行。所有路径相对于任务 YAML；输出必须是新目录。
+`update.launch.py` 使用任务中的 `method` 选择更新算法：`removert`（省略时的默认值）、`elitepp`、`m_detector`、`hmm_mos` 或 `erasor`。五种方法任选一种，不需要依次执行。所有路径相对于任务 YAML；输出必须是新目录。
 
 | method | 输入和处理方式 | 参数来源 |
 | --- | --- | --- |
@@ -152,9 +152,19 @@ ros2 launch session_align update.launch.py config:=/absolute/path/to/update_m_de
 
 ELitePP 需安装到运行 ROS launch 的同一 Python 环境：在工作区根目录运行 `python3 -m pip install -e src/Lifelong/ELitePP`。M-detector 需编译 `m_detector` 包。完整任务模板：[Removert](config/update.yaml)、[ELitePP](config/update_elitepp.yaml)、[M-detector](config/update_m_detector.yaml)。
 
-三者都导出标准 Session（`optimized_map.pcd`、位姿、来源清单）、`changes/` 和结果 `update.yaml`，完成后使用同一个全量查看器。ELitePP 的原生累计结果与体素统计保存在 `elitepp/`；删除层表示最后一次融合删除点，非历史删除并集。M-detector 原生结果保存在 `m_detector/<来源名>/`；删除层通过各帧输入与最终保留点对应计算，包含动态分类及其他被检测器丢弃的点，不等于纯运动物体真值。
+五种方法都导出标准 Session（`optimized_map.pcd`、位姿、来源清单）、`changes/` 和结果 `update.yaml`，完成后使用同一个全量查看器。ELitePP 的原生累计结果与体素统计保存在 `elitepp/`；删除层表示最后一次融合删除点，非历史删除并集。M-detector 原生结果保存在 `m_detector/<来源名>/`；删除层通过各帧输入与最终保留点对应计算，包含动态分类及其他被检测器丢弃的点，不等于纯运动物体真值。
 
 BA 同样引用输出的 `update.yaml`。新方法的 `stable_frames/` 是按各后端静态几何筛选的原始传感器观测（保留强度），不等同于 Removert 的双侧稳定性定义。`stable_max_distance_m`、`stable_min_points` 可在 `algorithm_parameters` 中设置；默认距离分别为 ELitePP `0.20` m、M-detector `0.001` m，默认最少 30 点。BA 后按修正位姿重建这些静态观测；Removert 则沿用原来的重新变化检测流程。
+
+### HMM-MOS 与 ERASOR
+
+更新任务可设置 `method: hmm_mos` 或 `method: erasor`，`session` 指向单个原始或已对齐的合并 Session。它们不执行跨会话配准，不接受多个独立未对齐 Session 的列表。合并来源会递归展开，保留公共位姿，每个来源通过独立 OpenLMM runtime 的公开 ROS action 执行完整提交流程，禁用额外回环因子，并校验输出位姿未被改变。无需修改 OpenLMM 核心或插件 ABI。
+
+配置和命令示例见 [中文 Quickstart](../../../README_CN.md#3-动态点移除与地图更新)。模板：[HMM-MOS](config/update_hmm_mos.yaml)、[ERASOR](config/update_erasor.yaml)。需已构建 `open_lmm` 和 `open_lmm_ros`，相应插件由工作区 `colcon.meta` 默认启用。
+
+算法覆盖字段为 `algorithm_parameters.dynamic_remover`、`data_loader`、`map_server`。可选 `algorithm_config` 是包含 `config.json` 的目录，所有配置引用须在目录内；不使用 ROS `params_file`。方法、输入格式、执行顺序、`replace_intensity: false` 固定由适配器设置，避免动态标签显示模式把动态点保留在静态地图中。
+
+结果保存标准地图、删除诊断层、BA 静态观测，以及 `hmm_mos/` 或 `erasor/` 下的原生结果和配置。诊断层标为 `Not represented in static map`，通过原始点与本来源静态地图的几何距离构建，不是原生逐点动态标签；量程裁剪、体素化均可能使点进入该层。`stable_max_distance_m` 默认 `0.35` m，也用于 BA 观测筛选；默认最少 30 点，输入观测强度保留。两种方法仍会执行原生算法和保存阶段的体素采样，调低显示体素不能恢复已采样的点。原生提交快照保持原样，适配器生成的任务配置在结果目录重定位后可使用。
 
 ### 查看结果
 
@@ -204,7 +214,7 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `algorithm_config` | align 可选 | 后端配置路径，Uni-Mapper 使用 JSON 配置目录 |
 | `algorithm_parameters` | align / update 可选 | 在任务 YAML 中覆盖后端参数。同名字段优先于 `algorithm_config` 或 `params_file` |
 | `session` / `sessions` | update | 按更新方法指定一个 Session 或 ELitePP 顺序来源列表；Removert 兼容 `alignment` 清单 |
-| `method` | update，`removert` | `removert`、`elitepp` 或 `m_detector` |
+| `method` | update，`removert` | `removert`、`elitepp`、`m_detector`、`hmm_mos` 或 `erasor` |
 | `copy_assets` | align / update，`false` | 复制扫描和描述子 |
 | `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |
 | `query` | update 可选 | 指定参与本次更新的查询会话，多查询时须明确选择 |

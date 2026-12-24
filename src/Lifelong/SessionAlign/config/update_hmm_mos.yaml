@@ -1,0 +1,14 @@
+# 单个原始 Session 或已对齐的合并 Session；不执行跨会话配准。
+method: hmm_mos
+session: /path/to/aligned2
+output_dir: /path/to/updated_hmm_mos
+# algorithm_config: /path/to/openlmm_config  # 包含 config.json 的目录；引用文件须在目录内
+algorithm_parameters:
+  dynamic_remover:
+    voxel_size: 0.2
+    belief_threshold: 0.99
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35  # 静态几何关联距离，同时用于删除点诊断
+  stable_min_points: 30
+# 路径/输入格式/执行顺序由入口管理，model、dynamic_remover_type、replace_intensity 不允许覆盖。

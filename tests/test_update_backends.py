@@ -172,6 +172,75 @@ class UpdateBackendTest(unittest.TestCase):
         self.assertEqual(data['method'], 'm_detector')
         self.assertTrue((args.output / 'optimized_map.pcd').is_file())
 
+    @unittest.skipUnless((ROOT / 'install/open_lmm/share/open_lmm/config/merge/config.json').is_file(), 'Build open_lmm')
+    def test_openlmm_update_methods_and_locked_configuration(self):
+        from session_align.openlmm_update import prepare_config, read_json
+        from ament_index_python.packages import get_package_share_directory
+        share = Path(get_package_share_directory('open_lmm'))
+        for method in ('hmm_mos', 'erasor'):
+            args = self.task(method=method, session='A')
+            self.assertEqual(args.method, method)
+            settings = self.root / method
+            prepare_config(settings, share, share / 'config/merge', method, self.root,
+                           self.root / 'native', 'A', 2, {})
+            config = read_json(settings / 'update_remover.json')['dynamic_remover']
+            self.assertFalse(config['replace_intensity'])
+            self.assertEqual(config['model'], method)
+            self.assertEqual(config['dynamic_remover_type'], 'online' if method == 'hmm_mos' else 'offline')
+            self.assertEqual(read_json(settings / 'map_server.json')['map_server']['enable_map_updater'], True)
+            self.assertEqual(read_json(settings / 'optimizer.json')['backend_optimizer']['min_loop_frame_gap'], 3)
+            with self.assertRaises(ValueError):
+                prepare_config(self.root / (method + '-locked'), share, share / 'config/merge', method,
+                    self.root, self.root / 'native', 'A', 2, {'dynamic_remover': {'replace_intensity': True}})
+        for method in ('hmm_mos', 'erasor'):
+            with self.assertRaises(ValueError): self.task(method=method, session='A', params_file='bad.yaml')
+        # JSON comments must not damage quoted paths containing //.
+        path = self.root / 'comments.json'
+        path.write_text('{"url": "http://example.test", /* comment */ "value": 2 // comment\n}')
+        self.assertEqual(read_json(path)['url'], 'http://example.test')
+
+    @unittest.skipUnless((ROOT / 'install/open_lmm_ros/lib/open_lmm_ros/open_lmm_rosnode').is_file() and
+        all((ROOT / ('install/open_lmm/lib/libcreate_' + name + '.so')).is_file() for name in ('hmm_mos', 'erasor')),
+        'Build open_lmm_ros with HMM-MOS and ERASOR')
+    def test_openlmm_real_plugins_through_public_action(self):
+        from test_m_detector_session import MDetectorSessionTest
+        fixture = MDetectorSessionTest()
+        fixture.setUp()
+        self.addCleanup(fixture.temp.cleanup)
+        for method in ('hmm_mos', 'erasor'):
+            args = self.task(method=method, session=str(fixture.session), algorithm_parameters={'stable_min_points': 1})
+            args.output = self.root / ('result_' + method)
+            update_backend(args)
+            data = yaml.safe_load((args.output / 'update.yaml').read_text())
+            self.assertEqual(data['method'], method)
+            self.assertGreater(data['sessions'][0]['stable_count'], 0)
+            self.assertTrue((args.output / 'optimized_map.pcd').is_file())
+            import open3d as o3d
+            cloud = o3d.t.io.read_point_cloud(str(args.output / 'optimized_map.pcd'))
+            self.assertIn('intensity', cloud.point)
+            np.testing.assert_allclose(np.loadtxt(args.output / 'optimized_poses.txt'),
+                                       np.loadtxt(fixture.session / 'optimized_poses.txt'), atol=1e-4)
+
+    @unittest.skipUnless((ROOT / 'install/open_lmm/share/open_lmm/config/merge/config.json').is_file(), 'Build open_lmm')
+    def test_openlmm_failure_is_atomic_and_merge_remains_update_disabled(self):
+        import json
+        from session_align import backends
+        args = self.task(method='hmm_mos', session='A')
+        with patch('session_align.openlmm_update.execute_openlmm', side_effect=RuntimeError('native failure')):
+            with self.assertRaisesRegex(RuntimeError, 'native failure'): update_backend(args)
+        self.assertFalse(args.output.exists())
+        self.assertFalse(list(self.root.glob('.session-map-*')))
+        native = self.root / 'merge-output'
+        native.mkdir()
+        (native / 'map_alignments.json').write_text(json.dumps({'alignments': [{'agent': 'B'}]}))
+        def execute(settings):
+            server = json.loads((settings / 'map_server.json').read_text())
+            self.assertFalse(server['map_server']['enable_map_updater'])
+            return native
+        with patch('session_align.backends.execute_openlmm', side_effect=execute):
+            results, _ = backends.openlmm(self.paths, None, self.root / 'merge-native', {})
+        self.assertEqual([ok for ok, _, _ in results], [True, True])
+
 
 if __name__ == '__main__':
     unittest.main()

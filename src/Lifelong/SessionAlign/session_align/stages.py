@@ -26,12 +26,12 @@ def stage_config(stage, filename):
         if not isinstance(parameters, dict) or any(not isinstance(key, str) for key in parameters):
             raise ValueError(f'{filename}: expected a mapping for algorithm_parameters')
         method = data.get('method', 'removert')
-        if method not in ('removert', 'elitepp', 'm_detector'):
-            raise ValueError('Update method must be removert, elitepp or m_detector')
+        if method not in ('removert', 'elitepp', 'm_detector', 'hmm_mos', 'erasor'):
+            raise ValueError('Update method must be removert, elitepp, m_detector, hmm_mos or erasor')
         sources = data.get('sessions')
         if sources is not None:
             if method == 'removert' or not isinstance(sources, list) or not sources:
-                raise ValueError('sessions must be a nonempty list for elitepp or m_detector')
+                raise ValueError('sessions must be a nonempty list for an update backend other than removert')
             if 'session' in data or 'alignment' in data:
                 raise ValueError('Choose session or sessions, not both')
             if any(not isinstance(s, str) or not s.strip() for s in sources):
@@ -42,6 +42,8 @@ def stage_config(stage, filename):
             alignment = path('session' if 'session' in data else 'alignment')
         if method != 'removert' and data.get('query'):
             raise ValueError('query is only used by removert; other methods process all selected sources')
+        if method in ('hmm_mos', 'erasor') and data.get('params_file'):
+            raise ValueError('HMM-MOS/ERASOR use algorithm_parameters or an OpenLMM algorithm_config directory')
         if method == 'elitepp' and (data.get('params_file') or data.get('algorithm_config')):
             raise ValueError('ELitePP uses algorithm_parameters, not params_file or algorithm_config')
         return Namespace(output=output, alignment=alignment, sessions=sources, method=method,

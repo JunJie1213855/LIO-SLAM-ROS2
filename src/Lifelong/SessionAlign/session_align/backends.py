@@ -75,10 +75,6 @@ def lamm(sessions, config, native, overrides):
 
 
 def openlmm(sessions, config, native, overrides):
-    import rclpy
-    from rclpy.action import ActionClient
-    from open_lmm_ros.action import ExecutePipeline
-
     # The native file loader reads the original Session directories directly.
     root = sessions[0].parent
     if any(session.parent != root for session in sessions):
@@ -134,8 +130,21 @@ def openlmm(sessions, config, native, overrides):
         document.update((key, effective[key]) for key in keys)
         path.write_text(json.dumps(document, indent=2))
 
+    output = execute_openlmm(settings)
+    aligned = json.loads((output / 'map_alignments.json').read_text())['alignments']
+    accepted_names = {entry['agent'] for entry in aligned}
+    return [(i == 0 or p.name in accepted_names, None, output / f'optimized_poses_{p.name}.txt')
+            for i, p in enumerate(sessions)], output
+
+
+def execute_openlmm(settings):
+    """Execute through the public action; runtime owns validation and commit."""
+    import rclpy
+    from rclpy.action import ActionClient
+    from open_lmm_ros.action import ExecutePipeline
+
     binary = Path(get_package_prefix('open_lmm_ros')) / 'lib/open_lmm_ros/open_lmm_rosnode'
-    name = f'open_lmm_merge_{os.getpid()}'
+    name = f'open_lmm_batch_{os.getpid()}'
     process = subprocess.Popen([str(binary), '--ros-args', '-r', f'__node:={name}',
                                 '-p', f'config_path:={settings}',
                                 '-p', 'rviz_visualization_enabled:=false'])
@@ -156,7 +165,7 @@ def openlmm(sessions, config, native, overrides):
             request = client.send_goal_async(goal)
             accepted = wait_reply(rclpy, node, process, request)
             if not accepted.accepted:
-                raise RuntimeError('Uni-Mapper rejected the merge task')
+                raise RuntimeError('Uni-Mapper rejected the batch task')
             response = wait_reply(rclpy, node, process, accepted.get_result_async()).result
             if not response.success:
                 raise RuntimeError(response.message)
@@ -165,11 +174,7 @@ def openlmm(sessions, config, native, overrides):
             rclpy.try_shutdown()
     finally:
         stop(process)
-    output = Path(response.output_directory)
-    aligned = json.loads((output / 'map_alignments.json').read_text())['alignments']
-    accepted_names = {entry['agent'] for entry in aligned}
-    return [(i == 0 or p.name in accepted_names, None, output / f'optimized_poses_{p.name}.txt')
-            for i, p in enumerate(sessions)], output
+    return Path(response.output_directory)
 
 
 def wait_reply(rclpy, node, process, future):

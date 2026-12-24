@@ -333,13 +333,15 @@ SOLiD 分别匹配 A↔B、A↔C，要求每个查询与参考 A 有足够重叠
 
 ### 3. 动态点移除与地图更新
 
-**下面三种方式任选一种即可，不需要依次执行。** 三者都使用 `session_align update.launch.py`，通过任务 YAML 的 `method` 选择算法；省略 `method` 时默认使用 Removert。
+**下面五种方式任选一种即可，不需要依次执行。** 五种方法都使用 `session_align update.launch.py`，通过任务 YAML 的 `method` 选择算法；省略 `method` 时默认使用 Removert。
 
 | method | 输入 | 处理方式 |
 | --- | --- | --- |
 | `removert` | 已对齐的合并 Session | 比较参考与一个查询会话，检测变化并更新地图 |
 | `elitepp` | 按顺序列出的原始 A、B、C | 内部配准、动态点清理、累计地图更新，无需先执行第 2 节的合并 |
 | `m_detector` | 单个原始 Session 或已对齐的合并 Session | 按原始时间序列分别双向清理，再累计静态地图；不负责跨会话配准 |
+| `hmm_mos` | 单个原始 Session 或已对齐的合并 Session | OpenLMM HMM-MOS 顺序滤波，再汇总静态地图 |
+| `erasor` | 单个原始 Session 或已对齐的合并 Session | OpenLMM ERASOR 离线动态去除，再汇总静态地图 |
 
 以下命令从工作区根目录执行，先完成前述构建并设置环境：
 
@@ -426,9 +428,64 @@ algorithm_parameters:
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_m_detector.yaml"
 ```
 
-三种方式均生成标准更新 Session、`optimized_map.pcd`、`changes/`、静态观测和结果 `update.yaml`，默认全量预览保存的点云；追加 `visualize:=false` 可关闭预览。ELitePP 的删除图层表示最后一轮融合删除点，M-detector 的删除层包含动态分类及其他被检测器丢弃的点，两者不与 Removert 的 HD/LD 分类逐项等同。
+#### 方式四：HMM-MOS（Uni-Mapper）
 
-后续 BA 的 `update` 字段应指向**所选输出目录中的结果清单**，例如 `updated_removert/update.yaml`、`updated_elitepp/update.yaml` 或 `updated_m_detector/update.yaml`，不能填写本节的输入任务 YAML。完整参数和 BA 静态观测定义见 [更新方法选择](src/Lifelong/SessionAlign/README.md#选择地图更新方法)。
+使用 OpenLMM 的 HMM-MOS 滤波器，对每个来源按帧顺序处理。需要已构建 `open_lmm`、`open_lmm_ros` 和 `session_align`；工作区默认构建启用 HMM-MOS 与 ERASOR 插件。
+
+将以下内容保存为 `$RUN_DIR/update_hmm_mos.yaml`：
+
+```yaml
+method: hmm_mos
+session: aligned2
+output_dir: updated_hmm_mos
+algorithm_parameters:
+  dynamic_remover:
+    voxel_size: 0.2
+    belief_threshold: 0.99
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35
+  stable_min_points: 30
+```
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_hmm_mos.yaml"
+```
+
+#### 方式五：ERASOR（Uni-Mapper）
+
+使用 OpenLMM 的离线 ERASOR 滤波器。将以下内容保存为 `$RUN_DIR/update_erasor.yaml`：
+
+```yaml
+method: erasor
+session: aligned2
+output_dir: updated_erasor
+algorithm_parameters:
+  dynamic_remover:
+    scan_ratio_threshold: 0.20
+    min_h: -1.7
+    max_h: 3.1
+    tf_z: 0.7
+    internal_cpu_threads: 1
+  map_server:
+    save_voxel_size: 0.2
+  stable_max_distance_m: 0.35
+  stable_min_points: 30
+```
+
+```bash
+ros2 launch session_align update.launch.py config:="$RUN_DIR/update_erasor.yaml"
+```
+
+HMM-MOS 和 ERASOR 均不执行跨会话配准：多会话使用已对齐的 `aligned2`，仅清理 A 时可改为 `session: sessions/session-A`。合并输入会递归拆成各原始时间序列，保留公共位姿，逐来源滤波后汇总静态地图。ERASOR 的 `min_h`、`max_h`、`tf_z` 等值需按传感器安装高度和场景调整；示例值只是起点。
+
+新方法的 `dynamic_remover` 参数覆盖相应插件默认值，可选 `algorithm_config` 指定包含 `config.json` 的完整 OpenLMM 配置目录，引用文件须位于目录内。输入格式、单来源执行、禁用额外回环以及 `replace_intensity: false` 由适配器固定管理，避免把仅用于标签显示的动态点混入静态输出。输出仍保留算法自身的体素采样；全量可视化显示的是保存结果的全部有效点。
+
+HMM-MOS／ERASOR 的红色图层表示原始观测中距静态输出超过 `stable_max_distance_m` 的点，包含动态去除、量程过滤和体素采样差异，**不是插件逐点动态标签**。该距离也用于 BA 静态观测筛选，默认 `0.35` 米，需结合体素尺寸调整。
+
+五种方式均生成标准更新 Session、`optimized_map.pcd`、`changes/`、静态观测和结果 `update.yaml`，默认全量预览保存的点云；追加 `visualize:=false` 可关闭预览。ELitePP 的删除图层表示最后一轮融合删除点，M-detector 的删除层包含动态分类及其他被检测器丢弃的点，两者不与 Removert 的 HD/LD 分类逐项等同。
+
+后续 BA 的 `update` 字段应指向**所选输出目录中的结果清单**，例如 `updated_removert/update.yaml`、`updated_elitepp/update.yaml`、`updated_m_detector/update.yaml`、`updated_hmm_mos/update.yaml` 或 `updated_erasor/update.yaml`，不能填写本节的输入任务 YAML。完整参数和 BA 静态观测定义见 [更新方法选择](src/Lifelong/SessionAlign/README.md#选择地图更新方法)。
 
 ### 4.雷达地图 BA 调整
 仓库集成 HBA 和 BALM2 算法，用来优化地图中的位姿和点云，使用方法如下，创建对应的配置文件

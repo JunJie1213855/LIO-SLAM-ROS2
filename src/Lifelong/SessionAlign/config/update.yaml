@@ -1,5 +1,5 @@
 # 路径相对于本文件。输入目录应包含合并结果的 session.yaml。
-method: removert                  # removert（默认）、elitepp 或 m_detector
+method: removert                  # removert（默认）、elitepp、m_detector、hmm_mos 或 erasor
 session: aligned
 output_dir: updated                # 必须是新目录
 # query: session-2                 # 多个查询会话时选定其一，名字见合并清单

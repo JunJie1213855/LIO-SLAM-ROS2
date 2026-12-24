@@ -226,19 +226,24 @@ def m_detector(stage, args, entries, parameters):
 def update_backend(args):
     paths = args.sessions or [args.alignment]
     if any(not path.is_dir() for path in paths):
-        raise ValueError('ELitePP/M-detector inputs must be standard Session directories')
-    entries = collect_sources(paths, keep_alignment=args.method == 'm_detector')
+        raise ValueError('Update inputs must be standard Session directories')
+    entries = collect_sources(paths, keep_alignment=args.method != 'elitepp')
     parameters = args.algorithm_parameters.copy()
-    distance = parameters.pop('stable_max_distance_m', .2 if args.method == 'elitepp' else .001)
+    distance = parameters.pop('stable_max_distance_m', {'elitepp': .2, 'm_detector': .001, 'hmm_mos': .35, 'erasor': .35}[args.method])
     minimum = parameters.pop('stable_min_points', 30)
     if type(distance) not in (int, float) or not np.isfinite(distance) or distance <= 0 or type(minimum) is not int or minimum < 1:
         raise ValueError('Invalid static observation distance or minimum point count')
     # Separate raw Sessions do not imply a shared map frame for M-detector.
-    if args.method == 'm_detector' and args.sessions and len(args.sessions) > 1:
-        raise ValueError('M-detector does not align Sessions: pass one Session or an already merged session')
+    if args.method != 'elitepp' and args.sessions and len(args.sessions) > 1:
+        raise ValueError(f'{args.method} does not align Sessions: pass one Session or an already merged session')
     protected = [*paths, *(Path(entry['session_dir']) for entry in entries.values())]
     with new_result(args.output, protected) as stage:
-        layers, retained = (elitepp if args.method == 'elitepp' else m_detector)(stage, args, entries, parameters)
+        if args.method in ('hmm_mos', 'erasor'):
+            from .openlmm_update import openlmm_update
+            backend = openlmm_update
+        else:
+            backend = elitepp if args.method == 'elitepp' else m_detector
+        layers, retained = backend(stage, args, entries, parameters)
         if pcd_points(stage / 'backend_map.pcd') < 1:
             raise ValueError(f'{args.method}: empty updated map')
         manifests = export_observations(stage, entries, retained, distance, minimum)
