@@ -207,6 +207,13 @@ class UpdateBackendTest(unittest.TestCase):
         fixture = MDetectorSessionTest()
         fixture.setUp()
         self.addCleanup(fixture.temp.cleanup)
+        # Six significant digits previously exceeded the adapter's 1e-4 check.
+        # Exercise real plugin outputs with map-scale offsets and nontrivial rotation.
+        from scipy.spatial.transform import Rotation
+        poses = np.tile(np.eye(4), (4, 1, 1))
+        poses[:, :3, :3] = Rotation.from_euler('z', .123456789123).as_matrix()
+        poses[:, :3, 3] = [112.47649911845896, -15.4141375312345, .9999991234567]
+        np.savetxt(fixture.session / 'optimized_poses.txt', poses[:, :3].reshape(4, 12), fmt='%.17g')
         for method in ('hmm_mos', 'erasor'):
             args = self.task(method=method, session=str(fixture.session), algorithm_parameters={'stable_min_points': 1})
             args.output = self.root / ('result_' + method)
