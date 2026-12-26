@@ -19,7 +19,7 @@
 
 #include "tf2_ros/transform_broadcaster.h"
 
-// SE3-LIO::ROS1 Node
+// SE3-LIO::ROS 2 Node
 #include "ros2_conversion.h"
 
 // SE3-LIO

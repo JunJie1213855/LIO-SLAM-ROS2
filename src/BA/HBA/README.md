@@ -57,8 +57,8 @@ MAP_PCD="/path/to/map.pcd"
 ros2 launch hba MME_evaluate.launch.py file_path:="$MAP_PCD" THR_NUM:=8
 ```
 
-For a Removert result, use `ros2 launch session_align ba.launch.py config:=...`.
-In the task YAML set `update` to the saved Removert `update.yaml`, set
+For a SessionAlign update result, use `ros2 launch session_align ba.launch.py config:=...`.
+In the task YAML set `update` to the saved result `update.yaml`, set
 `method: hba` and `visualization: after`, and choose a fresh `output_dir`.
 RViz opens by default. See the [LiDAR BA guide](../../../docs/4.lidar_mapba.md).
 

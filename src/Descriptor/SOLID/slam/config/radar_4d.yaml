@@ -1,5 +1,5 @@
 # 4D imaging radar (sparse points, weighted by return power / RCS).
-# Shared by the ROS 1 node, the ROS 2 node and the Mac tool.
+# Used by the ROS 2 node.
 # Remove dynamic points (e.g. with Doppler) before the cloud reaches SOLiD.
 # A single radar scan is too sparse to recognize a place, so each keyframe's
 # descriptor is built from a submap of the last scans.

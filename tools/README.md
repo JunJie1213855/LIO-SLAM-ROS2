@@ -247,7 +247,7 @@ python3 tools/nclt_se3_publisher.py \
 HBA 和 BALM2 已支持通过 `session_dir` 原生读取 `Scans/` 与 `optimized_poses.txt`，
 不需要 `tools/` 中的转换脚本。参数和执行命令见 [BA 指南](../docs/4.lidar_mapba.md)、
 [HBA README](../src/BA/HBA/README.md)、[BALM2 README](../src/BA/BALM/README.md)。
-多会话对齐、Removert 更新与 BA 串联流程使用 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。
+多会话对齐、动态点移除与 BA 串联流程使用 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。
 
 四个可运行入口均支持 `python3 tools/<脚本名>.py --help`；内部模块由入口自动加载。
 

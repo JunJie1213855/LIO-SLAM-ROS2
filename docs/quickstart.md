@@ -18,8 +18,6 @@
 | `scancontext_ros2` | [独立描述子提取与显示](../src/Descriptor/SC/README.md#parameters) |
 | `solid_ros`、`solid_multi_session` | [独立录制、跨会话检索与对齐](../src/Descriptor/SOLID/README.md#parameters) |
 | `session_align` | [三阶段任务 YAML 与清单交接](../src/Lifelong/SessionAlign/README.md#parameters) |
-| `ltslam` | [SC/ICP 双会话对齐](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters) |
-| `removert` | [变化检测、视场、筛帧与稳定观测导出](../src/Lifelong/LT-Mapper/ltremovert/README.md#parameters) |
 | `hba` | [分层优化、采样尺度与辅助入口](../src/BA/HBA/README.md#parameters) |
 | `balm2` | [真实数据 BA 与算法实验入口](../src/BA/BALM/README.md#parameters) |
 | `btc_loop` | [LAMM 多会话合并与结果导出](../src/Lifelong/LAMM/btc_test-master/README.md#parameters) |
@@ -248,8 +246,8 @@ ros2 bag play "$UNITREE_DATA/$SESSION" \
 ### 对齐已有 Session
 
 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)；
-算法参数按 `method` 查阅 [LT-SLAM](../src/Lifelong/LT-Mapper/ltslam/README.md#parameters)
-或 [SOLiD](../src/Descriptor/SOLID/README.md#parameters)。
+算法参数见 [SOLiD](../src/Descriptor/SOLID/README.md#parameters)、
+[LAMM](../src/Lifelong/LAMM/README.md) 和 [Uni-Mapper](../src/Lifelong/uni-mapper/README.md)。
 
 三个离线阶段统一用已有的 `session_align` 包启动。每阶段传入一个 YAML，文件中的相对路径以该 YAML 所在目录为基准。对齐完成后默认打开 Iridescence，追加 `visualize:=false` 可关闭。地图更新完成后同样打开 Iridescence，BA 使用 RViz，追加 `rviz:=false` 可关闭。每次计算使用新的输出目录。
 
@@ -266,7 +264,7 @@ export RUN="$OUT/unitree_reuse_$(date +%Y%m%d_%H%M%S)"
 ```bash
 mkdir -p "$RUN"
 cat > "$RUN/align.yaml" <<EOF_ALIGN
-method: ltslam
+method: solid
 sessions:
   - "$SESSIONS/session-1"
   - "$SESSIONS/session-2"
@@ -276,36 +274,38 @@ EOF_ALIGN
 ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 ```
 
-`method` 可选 `solid`、`ltslam`、`lamm` 或 `uni_mapper`。LAMM 直接读取 Session，Uni-Mapper 自动启动合并。对比两种算法时用相同输入和不同的 `output_dir`。第一项是参考会话。LT-SLAM 接受一对会话，目录可以分开存放，SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
+`method` 可选 `solid`、`lamm` 或 `uni_mapper`。LAMM 直接读取 Session，Uni-Mapper 自动启动合并。对比算法时用相同输入和不同的 `output_dir`。第一项是参考会话；SOLiD 可对齐多个与参考会话有重叠的查询会话。可选 `algorithm_config` 指向所选算法自己的参数 YAML。
 
 输出 `aligned/` 是标准 Session，含 `optimized_map.pcd`、`optimized_poses.txt` 和 `session.yaml`。Iridescence 打开结果地图，按源会话分色显示轨迹。
 
-### 用 Removert 更新地图，再运行 BA
+### 用 M-detector 更新地图，再运行 BA
 
-视场、`keyframe_gap`、帧范围及静态判定参数见
-[Removert 参数表](../src/Lifelong/LT-Mapper/ltremovert/README.md#parameters)；
+检测视场和其他参数见
+[M-detector 参数表](../src/Lifelong/LAMM/M-detector/README.md#parameters)；
 BA 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)，
 求解器入口分别见 [HBA](../src/BA/HBA/README.md#parameters) 和 [BALM2](../src/BA/BALM/README.md#parameters)。
 
 以下命令接上一步。若对齐时改了 `output_dir`，同步替换合并 Session 路径。
-Unitree L1 的示例把算法参数写在同一个任务文件，其他参数见 [update.yaml](../src/Lifelong/SessionAlign/config/update.yaml)。
+Unitree L1 的示例在任务中设置检测视场，完整模板见
+[update_m_detector.yaml](../src/Lifelong/SessionAlign/config/update_m_detector.yaml)。
 
 ```bash
 cat > "$RUN/update.yaml" <<'YAML'
+method: m_detector
 session: aligned
 output_dir: updated
 algorithm_parameters:
-  sequence_vfov: 180.0
-  keyframe_gap: 3
-  num_omp_cores: 4
+  dyn_obj:
+    fov_up: 90.0
+    fov_down: 0.0
+    fov_left: 180.0
+    fov_right: -180.0
 YAML
 
 ros2 launch session_align update.launch.py config:="$RUN/update.yaml"
 ```
 
-`update.yaml` 是本次任务的输入配置，`updated/update.yaml` 是成功后供 BA 使用的结果清单。多个查询会话时，在输入配置中加 `query: 会话名`。Iridescence 中可以单独开关更新地图、HD、LD 和 Strong/Weak PD/ND 图层。
-
-示例用 `keyframe_gap: 3` 降低投影内存。遇到 `SIGKILL: 9` 时，可用 `journalctl -k -n 100 --no-pager` 查看是否发生 OOM。增大采样间隔会降低扫描密度。
+`update.yaml` 是本次任务的输入配置，`updated/update.yaml` 是成功后供 BA 使用的结果清单。M-detector 在已对齐的 Session 上按来源拆分时间序列，保留公共位姿后双向清理，再累计静态地图。Iridescence 中可开关更新地图和删除点图层；追加 `visualize:=false` 可关闭预览。
 
 更新成功后，选择 BA 方法并启动。下面的筛帧参数适用于本例 Unitree 稳定扫描，其他数据集请按每帧点数调整。
 
@@ -443,7 +443,7 @@ Table 4、Table 8–9 和 Section 7.3。
 colcon build --executor sequential --packages-select rpgo
 ```
 
-无需编译数据目录中的 ROS 1 工具。
+直接使用本工作区的数据发布器。
 
 终端 1：
 
@@ -637,22 +637,21 @@ Open3D 自动叠加对应的优化位姿、编号圆球及轨迹；左上角可�
 | 以前的入口 | 当前常用入口 |
 | --- | --- |
 | `solid_ros solid.launch.py`，在线回环或录制 Session | `rpgo rpgo.launch.py`，用 `descriptor_config:=.../descriptor/solid.yaml`（Unitree 选 `solid_unitree.yaml`）和 `session_dir:=...` |
-| `solid_multi_session align.launch.py` 或 `ltslam run.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid` 或 `ltslam` |
-| 手动生成 Removert 参数里的扫描和位姿路径 | `ros2 launch session_align update.launch.py config:=...`，读取统一的 `alignment.yaml` |
+| `solid_multi_session align.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid`、`lamm` 或 `uni_mapper` |
+| 旧版动态点移除脚本 | `ros2 launch session_align update.launch.py config:=...`，YAML 中显式设置 `method` |
 | 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
 | SuperLIO 旧 `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
 | 粗配准配置或命令行使用 `teaserpp` | YAML 和在线 Launch 改用 `kiss_matcher`，离线补检用 `--coarse-registration-method kiss_matcher`。自定义参数迁移见 [RPGO README](../src/RPGO/README.md#旧粗配准配置迁移) |
 
-模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [Removert 实现说明](3.lifelong_removert.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
+模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。
 
 ### 已有合并结果直接运行 BA
 
-SOLiD 和 LT-SLAM 的合并结果都可以从现有产物继续运行。
+已有对齐结果可以从现有产物继续运行。
 
-- 已有 Removert 生成的 `updated/update.yaml` 和 `stable_frames/` 时，直接启动 BA。
-- 已有 `aligned/alignment.yaml` 时，从该清单运行一次 Removert 导出稳定帧，再启动 BA。可以跳过录制和对齐。 [地图更新命令](#用-removert-更新地图再运行-ba)
+- 已有更新方法生成的 `updated/update.yaml` 和 `stable_frames/` 时，直接启动 BA。
 
-BA 使用逐帧稳定扫描及对应的位姿，所以需要保留结果清单引用的扫描和轨迹。把 `UPDATE_MANIFEST` 设为 Removert **结果目录**中的 `update.yaml` 的绝对路径。
+BA 使用逐帧稳定扫描及对应的位姿，所以需要保留结果清单引用的扫描和轨迹。把 `UPDATE_MANIFEST` 设为更新**结果目录**中的 `update.yaml` 的绝对路径。
 
 ```bash
 UPDATE_MANIFEST="/path/to/updated/update.yaml"

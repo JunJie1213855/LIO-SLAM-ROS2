@@ -31,7 +31,7 @@ Eigen::VectorXd read_vector(const std::string& line) {
 }
 
 // Reads a binary PCD with fields x y z intensity (float32): what SessionWriter, SC-LIO-SAM and
-// LT-mapper write. Avoids PCL's io module (and its VTK dependency).
+// Session write. Avoids PCL's io module (and its VTK dependency).
 bool read_pcd_xyzi(const std::string& path, Cloud& out) {
   std::ifstream f(path, std::ios::binary);
   if (!f) return false;

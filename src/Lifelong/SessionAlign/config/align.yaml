@@ -1,4 +1,4 @@
-method: ltslam  # solid, ltslam, lamm, or uni_mapper
+method: solid  # solid, lamm, or uni_mapper
 sessions:
   - /path/to/sessions/firstpart  # reference
   - /path/to/sessions/secondpart

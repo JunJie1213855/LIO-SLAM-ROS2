@@ -1,6 +1,6 @@
 # 单个原始 Session 或已对齐的合并 Session；不执行跨会话配准。
 method: erasor
-session: /path/to/aligned2
+session: /path/to/aligned
 output_dir: /path/to/updated_erasor
 # algorithm_config: /path/to/openlmm_config  # 包含 config.json 的目录；引用文件须在目录内
 algorithm_parameters:

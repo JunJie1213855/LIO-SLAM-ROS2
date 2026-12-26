@@ -2,7 +2,6 @@
     <h1>SE(3)-LIO</h1>
     <img src="https://img.shields.io/badge/-C++-blue?logo=cplusplus" />
     <img src="https://img.shields.io/badge/-Python-blue?logo=python&logoColor=white" />
-    <img src="https://img.shields.io/badge/ROS1-Noetic-blue" />
     <img src="https://img.shields.io/badge/ROS2-Humble-blue" />
     <img src="https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=white" />
     <img src="https://img.shields.io/badge/License-GPL--2.0-green" />
@@ -25,59 +24,16 @@ ______________________________________________________________________
 
 ## :open_file_folder: Layout
 
-SE(3)-LIO ships as ROS1 and ROS2 nodes built on a shared ROS-agnostic C++ core:
+SE(3)-LIO ships as a ROS 2 node built on a shared ROS-agnostic C++ core:
 
 - `cpp/se3_lio/` — ROS-agnostic C++ core (state estimation, map management, pipeline)
-- `ros/ros1/` — ROS1 (Noetic, catkin) node, launch, config, rviz
 - `ros/ros2/` — ROS2 (Humble, ament/colcon) node, launch, config, rviz
 - `config/` — dataset configs (extrinsic + topics) for the Python CLI / benchmark
-- `docker/ros1/`, `docker/ros2/` — Docker setup for building and running each
+- `docker/ros2/` — Docker setup for building and running the ROS 2 node
 
 ______________________________________________________________________
 
 ## :package: Build & Run
-
-The following Docker/ROS 1 instructions are upstream references. In this workspace,
-use the native **ROS 2 构建与通用运行** section and **ROS 2 执行参数说明** below.
-
-<details>
-<summary><b>ROS 1 (Noetic)</b></summary>
-
-### Build
-
-```bash
-# host
-bash docker/ros1/build_docker.sh     # builds se3_lio:ros1
-bash docker/ros1/run_docker.sh       # drops into /ws inside the container
-
-# inside the container
-cd /ws
-catkin build se3_lio                 # default ouster; -DLIDAR_TYPE=livox|hesai to switch
-source devel/setup.bash
-```
-
-The LiDAR input type is a **build option** — pass
-`--cmake-args -DLIDAR_TYPE=ouster|hesai|livox` (default `ouster`). No source edits
-needed; `ouster`/`hesai` use `PointCloud2`, `livox` uses Livox `CustomMsg`.
-
-### Run
-
-```bash
-roslaunch se3_lio run_se3lio_ntu.launch use_sim_time:=true   # NTU VIRAL
-roslaunch se3_lio run_se3lio_ncd.launch use_sim_time:=true   # Newer College (Multi-Cam)
-BAG_FILE="/path/to/data.bag"
-rosbag play --clock "$BAG_FILE"
-```
-
-`use_sim_time:=true` makes the node follow the bag clock (`rosbag play --clock`
-publishes `/clock`). For live sensors, omit it — the default is `false`.
-Configs live in [ros/ros1/config/ntu.yaml](ros/ros1/config/ntu.yaml)
-and [ros/ros1/config/ncd.yaml](ros/ros1/config/ncd.yaml);
-swap datasets by editing the `<rosparam … file=…/>` line in the launch file.
-The launch opens RViz automatically — it needs a display: launch via
-`run_docker.sh` and run `xhost +local:root` on the host.
-
-</details>
 
 ## ROS 2 构建与通用运行
 
@@ -133,7 +89,7 @@ ros2 launch se3_lio run.launch.py \
   use_sim_time:=true rviz:=true
 ```
 
-终端 2（等 ROS 1 转换完成、目录中出现 `metadata.yaml` 后播放）：
+终端 2（等数据转换完成、目录中出现 `metadata.yaml` 后播放）：
 
 ```bash
 ros2 bag play /home/ros/dataset/MCD/ntu_day_10_os1_128 \
@@ -290,7 +246,7 @@ sensors:
 `R_exts` 按行展开为 `[r11,r12,r13,r21,r22,r23,r31,r32,r33]`，需要满足
 `R^T R = I`、`det(R) = +1`（校验容差 `1e-5`）。节点会拒绝长度错误、非有限值、
 非法旋转和旧 `sensors.q_exts` 配置，避免使用错误外参启动。现有 ROS 2 配置已等价转换；
-ROS 1/独立 Python 数据集 YAML 仍可用 `q_exts: [w,x,y,z]`，Python 加载器兼容这两种格式。
+独立 Python 数据集 YAML 仍可用 `q_exts: [w,x,y,z]`，Python 加载器兼容这两种格式。
 
 ______________________________________________________________________
 

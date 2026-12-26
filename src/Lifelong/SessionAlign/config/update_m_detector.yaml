@@ -1,6 +1,6 @@
 # 单个原始 Session，或已对齐的合并 Session。合并输入会拆成原始时间序列。
 method: m_detector
-session: /path/to/aligned2
+session: /path/to/aligned
 output_dir: /path/to/updated_m_detector
 copy_assets: false
 # params_file: /path/to/load_config_avia.yaml  # 嵌套检测参数，也兼容 /**/ros__parameters

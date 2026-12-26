@@ -44,8 +44,8 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 A mapping system must track the sensor, close loops, align repeated surveys, and keep its map useful as the environment changes. This workspace organizes those tasks into four stages:
 
 1. **Online mapping and recording**: SuperLIO or SE(3)-LIO fuses LiDAR and IMU measurements; RPGO closes loops, optimizes the pose graph, and records Sessions.
-2. **Multi-session alignment**: SOLiD, LT-SLAM, LAMM, or Uni-Mapper brings separate surveys into a shared frame.
-3. **Lifelong map updates**: Removert compares observations across sessions to detect changes and select stable scans.
+2. **Multi-session alignment**: SOLiD, LAMM, or Uni-Mapper brings separate surveys into a shared frame.
+3. **Dynamic-point removal and lifelong map updates**: ELitePP, M-detector, FreeDOM, and OpenLMM's HMM-MOS / ERASOR clean or update the map.
 4. **Geometric refinement**: HBA or BALM2 optimizes poses associated with stable observations and reconstructs the map.
 
 ![Layered architecture: runtime, data inputs, algorithms, Sessions, and applications](docs/workflow_en.svg)
@@ -57,8 +57,8 @@ Reference-map relocalization is also available independently: SuperLIO tracks lo
 - **Frontend choices**: SuperLIO, SE(3)-LIO, and optional LiDAR-only KISS-ICP.
 - **Loop closure and graph optimization**: SC / SOLiD retrieval, KISS-Matcher and small_gicp registration, PCM3D or Huber robust handling, and incremental iSAM2 optimization.
 - **Reusable recordings**: local keyframe scans, both SC and SOLiD descriptors, timestamps, poses, and g2o graphs for comparing methods on the same data.
-- **Multi-session merging**: one `session_align` entry point for four alignment methods and standardized outputs.
-- **Map maintenance**: Removert change detection, LAMM dynamic-point cleaning, and offline HBA / BALM2 refinement.
+- **Multi-session merging**: one `session_align` entry point for three alignment methods and standardized outputs.
+- **Map maintenance**: ELitePP and M-detector updates, FreeDOM free-space dynamic removal, HMM-MOS / ERASOR OpenLMM filters, and offline HBA / BALM2 refinement.
 - **Reference-map relocalization**: reference PCD plus a Session in the same frame, with candidate retrieval and registration acceptance checks.
 - **Interactive tools**: offline RPGO loop-recheck GUI, NCLT raw-data publisher, and Open3D / Iridescence / Rerun / RViz map viewers.
 - **Dataset configurations and examples**: Unitree L1, UrbanNav, NCLT, and Livox Avia; configure topics, per-point timing, and extrinsics for the actual input.
@@ -87,7 +87,8 @@ Install ROS 2 and the required native libraries before building. See [shared dep
 | `src/Descriptor/` | SC and SOLiD descriptors and standalone entry points |
 | `src/RPGO/` | Online loops, graph optimization, Session recording, and offline rechecks |
 | `src/Lifelong/SessionAlign/` | Unified alignment, map-update, and BA tasks |
-| `src/Lifelong/LT-Mapper/` | LT-SLAM alignment and Removert updates |
+| `src/Lifelong/ELitePP/` | Lifelong map consolidation and voxel-ratio dynamic-point removal |
+| `src/Lifelong/FreeDOM/` | Free-space dynamic-point removal, online node, and offline Session processing |
 | `src/Lifelong/LAMM/` | Multi-session merging and dynamic-point cleaning |
 | `src/Lifelong/uni-mapper/` | OpenLMM / Uni-Mapper integration |
 | `src/BA/` | HBA and BALM2 |
@@ -277,43 +278,9 @@ RUN_DIR="$PWD/maps/LiLOC"
 mkdir -p "$RUN_DIR"
 ```
 
-**Choose either approach below; you do not need to run both.** The first Session is the reference. Paths are relative to the task YAML, or can be absolute. YAML does not expand shell variables such as `$RUN_DIR`. Output directories must not already exist.
+**The first Session is the reference.** Paths are relative to the task YAML, or can be absolute. YAML does not expand shell variables such as `$RUN_DIR`. Output directories must not already exist.
 
-#### Option 1: Pairwise merging with LT-SLAM
-
-LT-SLAM accepts exactly two Sessions per run. Merge A+B first, then merge the resulting AB Session with C. Continue this way for additional Sessions.
-
-Save the following as `$RUN_DIR/align.yaml`:
-
-```yaml
-method: ltslam
-sessions:
-  - sessions/session-A
-  - sessions/session-B
-output_dir: aligned
-```
-
-```bash
-ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
-```
-
-Once complete, save the following as `$RUN_DIR/align2.yaml`:
-
-```yaml
-method: ltslam
-sessions:
-  - aligned
-  - sessions/session-C
-output_dir: aligned2
-```
-
-```bash
-ros2 launch session_align align.launch.py config:="$RUN_DIR/align2.yaml"
-```
-
-#### Option 2: Multi-session merging with SOLiD / LAMM / Uni-Mapper
-
-These methods accept three or more Sessions in a single task. Save the following as `$RUN_DIR/align_multi.yaml` and choose one `method`. Append additional Sessions to the list as needed.
+Save the following as `$RUN_DIR/align.yaml` and choose one `method`; append Sessions as needed:
 
 ```yaml
 method: solid  # Choose solid, lamm, or uni_mapper
@@ -321,26 +288,25 @@ sessions:
   - sessions/session-A
   - sessions/session-B
   - sessions/session-C
-output_dir: aligned2
+output_dir: aligned
 ```
 
 ```bash
-ros2 launch session_align align.launch.py config:="$RUN_DIR/align_multi.yaml"
+ros2 launch session_align align.launch.py config:="$RUN_DIR/align.yaml"
 ```
 
-SOLiD matches A↔B and A↔C separately, so each query needs sufficient overlap with reference A. If C mainly overlaps B, use the sequential merging workflow in Option 1. Uni-Mapper requires input Sessions to share a parent directory.
+SOLiD matches A↔B and A↔C separately, so each query needs sufficient overlap with reference A. If C mainly overlaps B, merge A+B first, then use the merged AB Session as the reference and C as the query in a second task. LAMM reads the Sessions directly; Uni-Mapper requires input Sessions to share a parent directory.
 
-Both examples produce `aligned2` for the next step. See [SessionAlign](src/Lifelong/SessionAlign/README.md) for input requirements and parameters, with algorithm examples under `src/Lifelong/SessionAlign/config/urbannav/`. Results open in Iridescence by default; append `visualize:=false` to disable it.
+The result is a standard Session under `aligned`, usable by the next step. See [SessionAlign](src/Lifelong/SessionAlign/README.md) for input requirements and parameters, with algorithm examples under `src/Lifelong/SessionAlign/config/urbannav/`. Results open in Iridescence by default; append `visualize:=false` to disable it.
 
-Subsequent map updates and BA use `update.launch.py` and `ba.launch.py`. Option 2 produces multiple queries: add `query: session-C` (or another query name) to the Removert task YAML in the next step. Removert updates only the reference and selected query per run; it does not automatically process all Sessions.
+Map updates and BA use `update.launch.py` and `ba.launch.py`. The update task requires an explicit `method`.
 
 ### 3. Dynamic-point removal and map updates
 
-**Choose one of the five approaches below; do not run them in sequence.** All use `session_align update.launch.py`, with the algorithm selected by `method` in the task YAML. Omitting `method` defaults to Removert.
+**Choose one of the four approaches below; do not run them in sequence.** All use `session_align update.launch.py`; `method` is required in the task YAML.
 
 | method | Input | Processing |
 | --- | --- | --- |
-| `removert` | An aligned, merged Session | Compare the reference with one query, detect changes, and update the map |
 | `elitepp` | Original A, B, and C Sessions in order | Register, clean, and integrate each Session; no prior merge from step 2 is needed |
 | `m_detector` | One original Session or an aligned, merged Session | Clean each original time sequence in two passes, then accumulate the static map; no cross-session registration |
 | `hmm_mos` | One original Session or an aligned, merged Session | OpenLMM HMM-MOS sequential filtering and static-map accumulation |
@@ -356,29 +322,7 @@ mkdir -p "$RUN_DIR"
 
 Save the task YAML files below in `$RUN_DIR`. Paths inside each YAML are relative to that file, or can be absolute. YAML does not expand shell variables such as `$RUN_DIR`. Use an output directory that does not already exist for each run.
 
-#### Option 1: Removert
-
-Save the following as `$RUN_DIR/update_removert.yaml`:
-
-```yaml
-method: removert
-session: aligned2
-output_dir: updated_removert
-# query: session-C
-algorithm_parameters:
-  sequence_vfov: 180.0
-  keyframe_gap: 3
-  downsample_voxel_size: 0.10
-  num_omp_cores: 2
-```
-
-If `aligned2` was produced by merging AB+C, AB is the reference and C is the only query, so `query` can be omitted. If A, B, and C were merged in one task, uncomment `query: session-C` (or select B). That run compares A with the selected query; it does not automatically update every source. Set `sequence_vfov` for the actual LiDAR field of view. The remaining settings override the default Removert parameters.
-
-```bash
-ros2 launch session_align update.launch.py config:="$RUN_DIR/update_removert.yaml"
-```
-
-#### Option 2: ELitePP
+#### Option 1: ELitePP
 
 Install ELitePP in the same Python environment that runs ROS launch. If it is not installed, run this from the workspace root first:
 
@@ -386,7 +330,7 @@ Install ELitePP in the same Python environment that runs ROS launch. If it is no
 python3 -m pip install -e src/Lifelong/ELitePP
 ```
 
-Save the following as `$RUN_DIR/update_elitepp.yaml`. It reads the original A, B, and C Sessions directly; neither `aligned2` nor `query` is needed:
+Save the following as `$RUN_DIR/update_elitepp.yaml`. It reads the original A, B, and C Sessions directly; neither `aligned` nor `query` is needed:
 
 ```yaml
 method: elitepp
@@ -409,13 +353,13 @@ The list defines processing order: A establishes the initial map, then B and C a
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_elitepp.yaml"
 ```
 
-#### Option 3: M-detector
+#### Option 2: M-detector
 
 The workspace build above includes `m_detector`. Save the following as `$RUN_DIR/update_m_detector.yaml`:
 
 ```yaml
 method: m_detector
-session: aligned2
+session: aligned
 output_dir: updated_m_detector
 # params_file: /absolute/path/to/load_config_avia.yaml
 # algorithm_config: /absolute/path/to/config_multi_mapping.yaml
@@ -423,7 +367,7 @@ algorithm_parameters:
   stable_min_points: 30
 ```
 
-For the aligned `aligned2` input, the adapter recursively separates the original Sessions, preserves their common-frame poses, cleans each sequence in two passes, and accumulates the results. To clean only A, set `session: sessions/session-A`. M-detector does not align independent A, B, and C Sessions.
+For the aligned `aligned` input, the adapter recursively separates the original Sessions, preserves their common-frame poses, cleans each sequence in two passes, and accumulates the results. To clean only A, set `session: sessions/session-A`. M-detector does not align independent A, B, and C Sessions.
 
 `params_file` supplies detector settings; `algorithm_config` supplies the OpenCV configuration. Both default to the package configurations when omitted. The default detector field of view comes from the Avia template and must be adjusted for the actual sensor. Override fields through `algorithm_parameters.dyn_obj`; see the [M-detector task template](src/Lifelong/SessionAlign/config/update_m_detector.yaml). `stable_min_points` only controls the minimum number of static observation points per frame exported for BA; it is not a dynamic-detection threshold.
 
@@ -431,7 +375,7 @@ For the aligned `aligned2` input, the adapter recursively separates the original
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_m_detector.yaml"
 ```
 
-#### Option 4: HMM-MOS (Uni-Mapper)
+#### Option 3: HMM-MOS (Uni-Mapper)
 
 Use OpenLMM's HMM-MOS filter to process each source in frame order. Build `open_lmm`, `open_lmm_ros`, and `session_align` first. The workspace build enables both HMM-MOS and ERASOR plugins by default.
 
@@ -439,7 +383,7 @@ Save the following as `$RUN_DIR/update_hmm_mos.yaml`:
 
 ```yaml
 method: hmm_mos
-session: aligned2
+session: aligned
 output_dir: updated_hmm_mos
 algorithm_parameters:
   dynamic_remover:
@@ -455,13 +399,13 @@ algorithm_parameters:
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_hmm_mos.yaml"
 ```
 
-#### Option 5: ERASOR (Uni-Mapper)
+#### Option 4: ERASOR (Uni-Mapper)
 
 Use OpenLMM's offline ERASOR filter. Save the following as `$RUN_DIR/update_erasor.yaml`:
 
 ```yaml
 method: erasor
-session: aligned2
+session: aligned
 output_dir: updated_erasor
 algorithm_parameters:
   dynamic_remover:
@@ -480,15 +424,15 @@ algorithm_parameters:
 ros2 launch session_align update.launch.py config:="$RUN_DIR/update_erasor.yaml"
 ```
 
-Neither HMM-MOS nor ERASOR performs cross-session registration. Use an aligned `aligned2` for multiple Sessions, or set `session: sessions/session-A` to clean only A. Merged inputs are recursively separated into their original time sequences, filtered individually with their common-frame poses, and accumulated into a static map. Adjust ERASOR's `min_h`, `max_h`, `tf_z`, and related settings for the sensor mounting height and scene; the example values are starting points.
+Neither HMM-MOS nor ERASOR performs cross-session registration. Use an aligned `aligned` for multiple Sessions, or set `session: sessions/session-A` to clean only A. Merged inputs are recursively separated into their original time sequences, filtered individually with their common-frame poses, and accumulated into a static map. Adjust ERASOR's `min_h`, `max_h`, `tf_z`, and related settings for the sensor mounting height and scene; the example values are starting points.
 
 `dynamic_remover` overrides the selected plugin's defaults. An optional `algorithm_config` may specify a complete OpenLMM configuration directory containing `config.json`, with all referenced files inside that directory. The adapter fixes the input format and single-source execution, disables additional loop factors, and forces `replace_intensity: false` to keep label-display dynamic points out of static outputs. Algorithm voxel sampling still applies; full visualization loads all finite points from the saved result.
 
 For HMM-MOS/ERASOR, the red layer shows original observations farther than `stable_max_distance_m` from the static output. It includes effects of dynamic removal, range filtering, and voxel sampling; **it is not the plugin's per-point dynamic labels**. The same distance selects static observations for BA, defaults to `0.35` metres, and should be adjusted with the voxel size.
 
-All five methods export a standard updated Session, `optimized_map.pcd`, `changes/`, static observations, and a result `update.yaml`. Saved points are previewed in full by default; append `visualize:=false` to disable the preview. ELitePP's removed layer contains points rejected by the last integration. M-detector's removed layer includes dynamic classifications and other points discarded by the detector. These layers do not correspond individually to Removert's HD/LD classes.
+All four methods export a standard updated Session, `optimized_map.pcd`, `changes/`, static observations, and a result `update.yaml`. Saved points are previewed in full by default; append `visualize:=false` to disable the preview. ELitePP's removed layer contains points rejected by the last integration. M-detector's removed layer includes dynamic classifications and other points discarded by the detector. Each backend defines its removed layer differently.
 
-For BA, point `update` to the **result manifest inside the selected output directory**: `updated_removert/update.yaml`, `updated_elitepp/update.yaml`, `updated_m_detector/update.yaml`, `updated_hmm_mos/update.yaml`, or `updated_erasor/update.yaml`. Do not use an input task YAML from this section. See [update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) for full parameters and the definitions of static observations exported for BA.
+For BA, point `update` to the **result manifest inside the selected output directory**: `updated_elitepp/update.yaml`, `updated_m_detector/update.yaml`, `updated_hmm_mos/update.yaml`, or `updated_erasor/update.yaml`. Do not use an input task YAML from this section. See [update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) for full parameters and the definitions of static observations exported for BA.
 
 ### 4. LiDAR map bundle adjustment
 
@@ -499,11 +443,11 @@ RUN_DIR="$PWD/maps/LiLOC"
 touch "$RUN_DIR/ba.yaml"
 ```
 
-Save the following as `$RUN_DIR/ba.yaml`. This example uses the Removert output; change `update` to the chosen method's result manifest:
+Save the following as `$RUN_DIR/ba.yaml`. This example uses the M-detector output; change `update` to the chosen method's result manifest:
 
 ```yaml
 method: balm2
-update: updated_removert/update.yaml
+update: updated_m_detector/update.yaml
 output_dir: ba_balm2
 min_points: 1000
 stride: 1
@@ -538,7 +482,7 @@ python3 tools/view_global_map.py /path/to/optimized_map.pcd
 
 ## Algorithms and data handoff
 
-SC / SOLiD retrieves candidate places; registration estimates and validates geometric transforms; RPGO inserts accepted constraints into the pose graph. Online loop closure corrects map-side poses and TF while the frontend maintains continuous local tracking. Offline alignment, change detection, and BA share this Session layout:
+SC / SOLiD retrieves candidate places; registration estimates and validates geometric transforms; RPGO inserts accepted constraints into the pose graph. Online loop closure corrects map-side poses and TF while the frontend maintains continuous local tracking. Offline alignment, dynamic-point removal / map updates, and BA share this Session layout:
 
 ```text
 Session/
@@ -552,7 +496,7 @@ Session/
 └── session.yaml           # Sources, frame ranges, and processing metadata
 ```
 
-A merged Session can be used in another alignment. Removert updates access the source Sessions recorded in the manifest, so keep their original paths available. The update stage produces `update.yaml` for BA. Legacy `SCDs/` and graph filenames remain compatible inputs; see [Session handoff](src/Lifelong/SessionAlign/README.md#阶段交接).
+A merged Session can be used in another alignment. Update backends that consume merged Sessions read the source Sessions recorded in the manifest, so keep their original paths available. The update stage produces `update.yaml` for BA. Legacy `SCDs/` and graph filenames remain compatible inputs; see [Session handoff](src/Lifelong/SessionAlign/README.md#阶段交接).
 
 ## Documentation
 
@@ -563,7 +507,7 @@ The detailed guides below are currently in Chinese; both README editions provide
 | Build, datasets, and end-to-end workflow | [Quickstart](docs/quickstart.md) |
 | Frontends, loops, and recording | [LIO / RPGO](docs/1.lio_loop_rpgo.md) |
 | Multi-session alignment | [Map merging](docs/2.map_merge.md) |
-| Lifelong updates and change detection | [Removert](docs/3.lifelong_removert.md) |
+| Dynamic-point removal and map updates | [SessionAlign update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) |
 | Geometric map refinement | [HBA / BALM2](docs/4.lidar_mapba.md) |
 | Reference-map relocalization | [Run guide](docs/5.relocation.md) · [Mathematical notes](docs/relocation_math.md) |
 | Map and status visualization | [Viewer guide](docs/6.visualization.md) |
@@ -571,10 +515,10 @@ The detailed guides below are currently in Chinese; both README editions provide
 
 ## Scope of the demos
 
-The recordings show adaptive voxelization, online loops, offline RPGO, map merging, and reference-map relocalization. They are demonstrations rather than an accuracy or real-time benchmark under controlled conditions. For a new sensor or dataset, check message types, time units, extrinsics, and coordinate frames. Replay nodes must share the bag clock, and only one online loop backend should operate in the same TF tree. Use new output directories for new alignment, update, or BA tasks.
+The recordings show adaptive voxelization, online loops, offline RPGO, map merging, dynamic-point removal, and reference-map relocalization. They are demonstrations rather than an accuracy or real-time benchmark under controlled conditions. For a new sensor or dataset, check message types, time units, extrinsics, and coordinate frames. Replay nodes must share the bag clock, and only one online loop backend should operate in the same TF tree. Use new output directories for new alignment, update, or BA tasks.
 
 ## Licenses and acknowledgments
 
 Integrated upstream components retain their respective licenses; consult the `LICENSE` files in their directories. Provenance of the ported RPGO code is recorded in the [license notes](src/RPGO/licenses/README.md).
 
-Thanks to the open-source work behind SuperLIO, SE(3)-LIO, KISS-ICP, Scan Context, SOLiD, Kimera-RPGO, KISS-Matcher, small_gicp, LT-Mapper / Removert, LAMM, OpenLMM / Uni-Mapper, HBA, BALM, GTSAM, and the visualization tools.
+Thanks to the open-source work behind SuperLIO, SE(3)-LIO, KISS-ICP, Scan Context, SOLiD, Kimera-RPGO, KISS-Matcher, small_gicp, LAMM, ELitePP, FreeDOM, OpenLMM / Uni-Mapper, HBA, BALM, GTSAM, and the visualization tools.

@@ -1,5 +1,5 @@
 # Livox Mid-360 (vertical FOV -7 ~ +52 deg, non-repetitive scan).
-# Shared by the ROS 1 node, the ROS 2 node and the Mac tool.
+# Used by the ROS 2 node.
 
 solid:
   fov_up: 52.0          # deg

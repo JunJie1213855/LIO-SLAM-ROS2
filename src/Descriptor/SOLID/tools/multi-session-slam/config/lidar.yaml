@@ -1,4 +1,4 @@
-# SOLiD multi-session alignment. Read by the ROS 1 and ROS 2 nodes.
+# SOLiD multi-session alignment. Read by the ROS 2 node.
 
 retrieval:
   min_score: 0.99        # min R-SOLiD cosine similarity of a candidate (same scale as slam/config)

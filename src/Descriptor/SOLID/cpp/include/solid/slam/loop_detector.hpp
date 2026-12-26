@@ -1,5 +1,5 @@
-// SOLiD loop detector (solid::slam, no ROS dependency). The ROS 1 node, the ROS 2
-// node and the Python package (solid.slam, used by slam/mac) all run this class.
+// SOLiD loop detector (solid::slam, no ROS dependency). The ROS 2 node and the
+// Python package (solid.slam) run this class.
 //
 // Feed it one (pose, cloud) pair per scan. It picks keyframes by travelled
 // distance / rotation, builds a SOLiD descriptor for each keyframe and returns

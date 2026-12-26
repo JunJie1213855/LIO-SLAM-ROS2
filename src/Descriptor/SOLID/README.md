@@ -7,8 +7,8 @@
 OpenLMM 的 SOLiD 插件也编译复用 `cpp/src/extractor.cpp`，由本目录统一提供提取、相似度和 yaw 匹配算法。OpenLMM 自己保留 JSON 参数转换、yaw 约定转换和插件动态库构建，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
 
 - [Unitree 双 Session 录制与统一对齐](../../../docs/quickstart.md#二unitree-四阶段流程)
-- [将同一批 session 交给 LT-SLAM / Removert](../../../docs/3.lifelong_removert.md)
-- [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有-solid-结果直接运行-ba)
+- [将同一批 session 交给 SessionAlign 进行对齐、更新或 BA](../../Lifelong/SessionAlign/README.md)
+- [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有合并结果直接运行-ba)
 
 ## 目录
 
@@ -65,7 +65,7 @@ ros2 launch solid_multi_session align.launch.py \
 
 Session 保存 `Scans/` 局部坐标点云、`SOLiDs/`、`singlesession_posegraph.g2o` 和时间戳。运行时逐帧保存点云与描述子，正常 Ctrl-C 退出时补齐位姿图。合并不会自动清除动态点或过期地图点。
 
-兼容导出还包含 `SCDs/`，可直接供 LT-SLAM 检索。SOLiD 对齐与 LT-SLAM 对齐分别消费原始 session，无需串行执行；原始数据保留，对比结果写入不同的新目录。SOLiD 对齐保存 KITTI/TUM 轨迹和匹配 CSV，合并点云通过 `/solid_ms/map` 发布，当前不自动写出 `merged.pcd`。
+兼容导出还包含 `SCDs/`，保留 SC 格式。SOLiD 对齐消费原始 session，原始数据保留。SOLiD 对齐保存 KITTI/TUM 轨迹和匹配 CSV，合并点云通过 `/solid_ms/map` 发布，当前不自动写出 `merged.pcd`。
 
 录制时选择与传感器匹配的 profile。`unitree_l1_no_loop` 保留 session、关闭在线图优化；`unitree_l1` 和 `urbannav` 开启在线闭环。同一 TF 树中不要同时运行 SOLiD 与 RPGO 校正后端。
 

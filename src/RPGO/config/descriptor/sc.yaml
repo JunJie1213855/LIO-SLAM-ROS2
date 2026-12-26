@@ -1,7 +1,7 @@
 loop_backend_node:
   ros__parameters:
     descriptor: sc
-    # 分箱数也用于 Session/SCDs；LT-SLAM 离线读取器目前要求 20×60。
+    # 分箱数也用于 Session/SCDs；当前兼容格式为 20×60。
     sc_num_rings: 20
     sc_num_sectors: 60
     sc_max_radius: 80.0       # 米

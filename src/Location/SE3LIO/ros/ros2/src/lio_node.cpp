@@ -376,11 +376,5 @@ int main(int argc, char **argv) {
 
     rclcpp::shutdown();
 
-    // ros::NodeHandle nh;
-    // ros::NodeHandle nh_private("~");
-
-    // se3_lio::ros1_node::LioNode lio_node(nh, nh_private);
-    // lio_node.run();
-
     return 0;
 }

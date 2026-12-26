@@ -26,14 +26,14 @@ ros2 launch scancontext_ros2 scancontext_extract.launch.py \
 
 另一个已加载环境的终端设置 `BAG_DIR="/path/to/rosbag2_directory"`，运行 `ros2 bag play "$BAG_DIR"`，或发布同一话题的实时点云。节点保存 `scancontext_0.csv` 等逐帧矩阵，并发布 `/scancontext/image`。需要 RViz 时，将 launch 文件改为 `visualize_descriptors.launch.py`，参数相同。
 
-只提取描述子不会产生局部关键帧、连续 ID 与位姿图。需要用于 SOLiD / LT-SLAM 合并的完整数据，使用 [Quickstart 的 session 录制流程](../../../docs/quickstart.md#录制两段-session)。RPGO 与旧版 SOLiD 录制器均会保存兼容的 `SCDs/`。
+只提取描述子不会产生局部关键帧、连续 ID 与位姿图。需要用于多会话合并的完整数据，使用 [Quickstart 的 session 录制流程](../../../docs/quickstart.md#录制两段-session)。RPGO 与旧版 SOLiD 录制器均会保存兼容的 `SCDs/`。
 
 ## 当前集成边界
 
-- RPGO 和 OpenLMM 使用这里的 SC 核心；LT-SLAM 当前仍使用其源码树中的 SC 实现。
+- RPGO 和 OpenLMM 使用这里的 SC 核心。
 - `SCManager()` 保持 20 环、60 扇区、80 m 半径和 2 m 高度偏移；`SCManager(rings, sectors, radius, height=2.0)` 支持运行时几何参数。OpenLMM 的参数转换、动态插件入口与构建保留在其项目内，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
-- RPGO 通过 `descriptor` 选择 SC 或 SOLiD。LT-SLAM 的检索仍使用 SC。
-- 多会话对齐与地图更新见 [LT-Mapper 指南](../../../docs/3.lifelong_removert.md)。
+- RPGO 通过 `descriptor` 选择 SC 或 SOLiD。
+- 多会话对齐、动态点移除与 BA 见 [SessionAlign](../../Lifelong/SessionAlign/README.md)。
 
 <a id="parameters"></a>
 ## 执行参数说明

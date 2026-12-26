@@ -61,14 +61,7 @@ For more detailed instructions on the ROS wrapper, please visit this [README](ro
 
 </details>
 
-<details>
-<summary>ROS 1</summary>
 
-⚠️ ⚠️ **ROS 1 is deprecated in KISS-ICP and is not officially supported anymore. Upgrade now to ROS 2!** ⚠️ ⚠️
-
-The last release that supports ROS 1 is [v0.3.0](https://github.com/PRBonn/kiss-icp/tree/v0.3.0), if you still need ROS 1 support please check that version.
-
-</details>
 
 
 ## Citation

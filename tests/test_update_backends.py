@@ -42,12 +42,15 @@ class UpdateBackendTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(dict(output_dir='result', **data)))
         return stage_config('update', path)
 
-    def test_method_default_and_invalid_combinations(self):
-        self.assertEqual(self.task(session='A').method, 'removert')
+    def test_method_and_invalid_combinations(self):
+        with self.assertRaisesRegex(ValueError, 'method is required'):
+            self.task(session='A')
         self.assertEqual(self.task(method='elitepp', sessions=['A', 'B']).sessions, self.paths)
-        for bad in [dict(method='bad', session='A'), dict(method='removert', sessions=['A']),
+        for bad in [dict(method='bad', session='A'),
+                    dict(method='removert', session='A'),
                     dict(method='elitepp', session='A', sessions=['B']),
-                    dict(method='m_detector', session='A', query='B')]:
+                    dict(method='m_detector', session='A', query='B'),
+                    dict(method='elitepp', alignment='A')]:
             with self.assertRaises(ValueError): self.task(**bad)
 
     def merged(self):
@@ -150,8 +153,7 @@ class UpdateBackendTest(unittest.TestCase):
             return result
         ba_args = Namespace(update=args.output / 'update.yaml', output=self.root / 'refined',
                             stride=2, min_points=1, method='balm2')
-        with patch('session_align.workflow.run_ba', side_effect=ba), patch(
-                'session_align.workflow.run_removert', side_effect=AssertionError('Must not switch backend')):
+        with patch('session_align.workflow.run_ba', side_effect=ba):
             refine(ba_args)
         final = o3d.io.read_point_cloud(str(ba_args.output / 'final_map.pcd'))
         self.assertEqual(len(final.points), 8)  # Includes frames excluded by stride=2.

@@ -6,7 +6,7 @@ The parent workspace compiles it through these packages; it is not a separate co
 | Target | What | Needs |
 | --- | --- | --- |
 | `solid::core` | descriptor extraction + KD-tree retrieval (`Extractor`, `Database`) | Eigen (PCL optional) |
-| `solid::slam` | keyframes, submaps and loop candidates (`slam::LoopDetector`), LT-mapper session writer (`slam::SessionWriter`), YAML loader | header-only; yaml-cpp for the loader |
+| `solid::slam` | keyframes, submaps and loop candidates (`slam::LoopDetector`), Session writer (`slam::SessionWriter`), YAML loader | header-only; yaml-cpp for the loader |
 | `solid::backend` | online loop closing (`backend::LoopCloser`: GICP check + iSAM2), session loading and multi-session alignment (`backend::Aligner`) | PCL (common, filters, registration), GTSAM, yaml-cpp |
 
 ```bash

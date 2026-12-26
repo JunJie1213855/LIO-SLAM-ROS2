@@ -1,6 +1,5 @@
 # Velodyne VLP-16 (vertical FOV +-15 deg, 16 rings). Tuned on Kimera-Multi campus_outdoor sparkal1
-# (1.15 km, GT revisits) with FAST-LIO and KISS-ICP, ROS 1 and ROS 2.
-# Shared by the ROS 1 node, the ROS 2 node and the Mac tool.
+# (1.15 km, GT revisits) with FAST-LIO and KISS-ICP, ROS 2.
 
 solid:
   fov_up: 15.0          # deg

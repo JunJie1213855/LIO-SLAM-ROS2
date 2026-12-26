@@ -59,20 +59,18 @@
 <rect x="468.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
 <text x="566.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >SOLiD</text>
 <rect x="678.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="776.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LT-SLAM</text>
+<text x="776.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LAMM</text>
 <rect x="889.0" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="987.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LAMM</text>
-<rect x="1099.5" y="452" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="1197.75" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Uni-Mapper</text>
+<text x="987.25" y="476.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Uni-Mapper</text>
 <rect x="216" y="508" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
 <text x="235" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#8a63b4" text-anchor="start" >03</text>
 <text x="277" y="540" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="17" font-weight="600" fill="#344054" text-anchor="start" >Map updates</text>
 <rect x="468.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="566.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >LT-Removert</text>
+<text x="566.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >ELitePP / M-detector</text>
 <rect x="678.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
 <text x="776.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Dynamic cleaning</text>
 <rect x="889.0" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="987.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Change detection</text>
+<text x="987.25" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Map update</text>
 <rect x="1099.5" y="516" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
 <text x="1197.75" y="540.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Stable observations</text>
 <rect x="216" y="572" width="1096" height="52" rx="3" fill="#ffffff" stroke="none"/>
@@ -85,7 +83,7 @@
 <rect x="889.0" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
 <text x="987.25" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Pose corrections</text>
 <rect x="1099.5" y="580" width="196.5" height="36" rx="3" fill="#e8d9fa" stroke="none"/>
-<text x="1197.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Removert rebuild</text>
+<text x="1197.75" y="604.0" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="500" fill="#344054" text-anchor="middle" >Observation rebuild</text>
 <rect x="200" y="670" width="1128" height="108" rx="3" fill="#f4f4f5" stroke="none"/>
 <text x="764" y="700" font-family="Inter, Noto Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#252a34" text-anchor="middle" >STANDARD SESSION ASSETS</text>
 <rect x="216.0" y="715" width="262.0" height="49" rx="3" fill="#ece2f8" stroke="none"/>

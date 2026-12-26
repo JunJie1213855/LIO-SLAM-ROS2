@@ -1,9 +1,8 @@
-// Writes a keyframe session in the LT-mapper / SC-LIO-SAM layout, so the
-// output of any SOLiD front-end (ROS 1, ROS 2, Mac) can go straight into
-// multi-session SLAM (https://github.com/gisbi-kim/lt-mapper):
+// Writes a keyframe session in the SC-LIO-SAM layout, so the output of a
+// SOLiD front-end can go straight into multi-session SLAM:
 //
 //   <dir>/Scans/000000.pcd               keyframe cloud, sensor frame (binary PCD, x y z intensity)
-//   <dir>/SCDs/000000.scd                Scan Context (20 x 60), read by LT-SLAM
+//   <dir>/SCDs/000000.scd                Scan Context (20 x 60)
 //   <dir>/SOLiDs/000000.txt              SOLiD descriptor (line 1: R-SOLiD, line 2: A-SOLiD)
 //   <dir>/singlesession_posegraph.g2o    keyframe poses + odometry edges (+ verified loops)
 //   <dir>/optimized_poses.txt            KITTI poses after loop closing (if enabled)
@@ -32,7 +31,7 @@
 namespace solid {
 namespace slam {
 
-// Scan Context as in SC-LIO-SAM / LT-SLAM: max height (+ lidar_height) per ring x sector bin.
+// Scan Context as in SC-LIO-SAM: max height (+ lidar_height) per ring x sector bin.
 inline Eigen::MatrixXd make_scan_context(const std::vector<Eigen::Vector3f>& pts,
                                          int num_ring = 20, int num_sector = 60,
                                          double max_radius = 80.0, double lidar_height = 2.0) {

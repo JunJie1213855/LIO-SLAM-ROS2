@@ -1,5 +1,5 @@
 # Ouster OS1-64 (symmetric vertical FOV of about +-16.6 deg).
-# Shared by the ROS 1 node, the ROS 2 node and the Mac tool.
+# Used by the ROS 2 node.
 
 solid:                  # SOLiD descriptor (same keys as python/solid/profiles)
   fov_up: 16.6          # deg, upper vertical FOV

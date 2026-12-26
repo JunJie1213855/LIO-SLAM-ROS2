@@ -1,5 +1,5 @@
-// A keyframe session saved by a SOLiD front-end (ROS 1 / ROS 2 node, Mac tool):
-// singlesession_posegraph.g2o + SOLiDs/ + Scans/ (LT-mapper layout).
+// A keyframe session saved by a SOLiD front-end:
+// singlesession_posegraph.g2o + SOLiDs/ + Scans/ (Session layout).
 #ifndef SOLID_BACKEND_SESSION_HPP
 #define SOLID_BACKEND_SESSION_HPP
 

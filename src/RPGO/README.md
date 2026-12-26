@@ -294,7 +294,7 @@ SC 距离越小越严格，SOLiD 相似度越高越严格。源码使用 `distan
 
 室内描述子沿用 Unitree L1 的视场/量程；室外 SOLiD 沿用已有
 [独立 SOLiD 的 UrbanNav 配置](../Descriptor/SOLID/slam/config/urbannav.yaml) 的视场 `[-30.67, 10.67]`°
-和 `3–60` m 量程。SC 分箱保持 20×60，保留现有 LT-SLAM 读取格式。
+和 `3–60` m 量程。SC 分箱保持 20×60，保留现有 `SCDs/` 兼容格式。
 这些是按要求区分严格程度的起始配置，仍需用实际回环和公共结构验证效果；外参和
 视场属于具体传感器，不能作为所有室内/室外数据的通用标定。
 
@@ -381,8 +381,8 @@ ros2 launch rpgo rpgo.launch.py \
 采样不同可能使描述子数值有差异，但坐标系和参数一致。修改几何后重新录制同一
 任务的所有会话，不要把不同参数生成的描述子混用，也不要将改配置视为更新旧 Session。
 
-**离线对齐限制。** 当前 LT-SLAM 仍要求 `SCDs` 为 `20×60`；修改 SC 分箱数后，
-在线 RPGO 和 Session 导出可以运行，但不能直接交给该读取器。SOLiD 离线对齐也
+**离线对齐限制。** `SCDs/` 兼容格式目前使用 `20×60`；修改 SC 分箱数后，
+在线 RPGO 和 Session 导出可以运行，但依赖旧格式的下游工具需要同步配置。SOLiD 离线对齐也
 必须使用与录制相匹配的分箱、视场和范围配置。当前改动没有自动把 `session.yaml`
 的新元数据写入离线对齐器配置。默认分箱数保持原格式兼容。
 
@@ -722,7 +722,7 @@ ros2 run rpgo rpgo_session_recheck \
 - `optimized_map.pcd`：仅 `--save-map` 时生成，保留强度。
 
 单段优化后，可把 `--output` 或 `result/` 直接传给 HBA 或 BALM2 的 `session_dir`。
-多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字。LT-SLAM 可以直接读取位于不同父目录的参考和查询会话。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
+多段分别补检后，把校正后的 Session 目录填到 SessionAlign 任务 YAML 的 `sessions`。参与对齐的目录需要不同的名字。合并后做地图更新和 BA 时，沿用 SessionAlign 的 `align → update → ba` 流程。 [会话对齐](../Lifelong/SessionAlign/README.md) · [HBA](../BA/HBA/README.md#直接读取-rpgo-session) · [BALM2](../BA/BALM/README.md#直接读取-rpgo-session)
 
 输出中的 `recheck.incomplete` 或 `session.incomplete` 表示任务未完成。源 Session 按只读方式使用。
 配准初值来自原始里程计和描述子。已有优化位姿用于候选检索、图初始化和基线对照。

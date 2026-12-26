@@ -224,7 +224,7 @@ def m_detector(stage, args, entries, parameters):
 
 
 def update_backend(args):
-    paths = args.sessions or [args.alignment]
+    paths = args.sessions or [args.session]
     if any(not path.is_dir() for path in paths):
         raise ValueError('Update inputs must be standard Session directories')
     entries = collect_sources(paths, keep_alignment=args.method != 'elitepp')

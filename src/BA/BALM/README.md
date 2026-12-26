@@ -26,10 +26,10 @@ sudo apt install ros-humble-rclcpp ros-humble-pcl-conversions \
   ros-humble-tf2-ros ros-humble-rviz2 libpcl-dev libeigen3-dev libceres-dev
 ```
 
-`BALM-old/` is the upstream historical ROS 1 implementation. Its sources are
-preserved and a `COLCON_IGNORE` marker excludes it from ROS 2 package discovery.
+Historical ROS 1-only BALM code and its `COLCON_IGNORE` marker have been removed
+from this workspace. Use git history if you need to reproduce the old implementation.
 The `BALM1_test` executable in the active package is migrated alongside the other
-comparison methods; the separate legacy online odometry stack is not migrated.
+comparison methods.
 
 ## 2. Build
 
@@ -50,11 +50,11 @@ the package share directory, so launches do not depend on the working directory.
 
 ## 3. Run
 
-For a Removert result, use `ros2 launch session_align ba.launch.py config:=...`.
+For a SessionAlign update result, use `ros2 launch session_align ba.launch.py config:=...`.
 Set `method: balm2` in the task YAML and point `update` to the saved
-Removert `update.yaml`. Use `visualization: live` for iteration previews or
+result `update.yaml`. Use `visualization: live` for iteration previews or
 `visualization: after` for the final map comparison. Append `rviz:=false`
-for headless computation. See the [task YAML example](../../../docs/quickstart.md#用-removert-更新地图再运行-ba).
+for headless computation. See the [task YAML example](../../../docs/quickstart.md#用-m-detector-更新地图再运行-ba).
 
 To run the bundled BALM2 benchmarks directly, use the commands below.
 
@@ -79,7 +79,7 @@ Every launch accepts `rviz:=false` for headless use and `keep_alive:=false` to e
 after computation. By default, programs stay alive to serve their retained map
 and pose messages to RViz. ROS topics retain their upstream names, including the
 original spelling `/poseAray`. The fixed frame is `camera_init`; TF uses
-`camera_init` and `aft_mapped` without ROS 1's leading slash.
+`camera_init` and `aft_mapped` without a leading slash.
 
 Original terminal prompts are skipped by default (`interactive:=false`), because
 ROS 2 launch does not forward terminal input to its child process. To step

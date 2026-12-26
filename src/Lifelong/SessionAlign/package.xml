@@ -17,7 +17,6 @@
   <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>python3-open3d</exec_depend>
   <exec_depend>python3-scipy</exec_depend>
-  <exec_depend>removert</exec_depend>
   <exec_depend>m_detector</exec_depend>
   <exec_depend>balm2</exec_depend>
   <exec_depend>hba</exec_depend>
@@ -25,7 +24,6 @@
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-tk</exec_depend>
-  <exec_depend>ltslam</exec_depend>
   <exec_depend>btc_loop</exec_depend>
   <exec_depend>open_lmm_ros</exec_depend>
   <exec_depend>solid_multi_session</exec_depend>

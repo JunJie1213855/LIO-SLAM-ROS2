@@ -25,29 +25,35 @@ def stage_config(stage, filename):
         parameters = data.get('algorithm_parameters', {})
         if not isinstance(parameters, dict) or any(not isinstance(key, str) for key in parameters):
             raise ValueError(f'{filename}: expected a mapping for algorithm_parameters')
-        method = data.get('method', 'removert')
-        if method not in ('removert', 'elitepp', 'm_detector', 'hmm_mos', 'erasor'):
-            raise ValueError('Update method must be removert, elitepp, m_detector, hmm_mos or erasor')
+        if 'method' not in data:
+            raise ValueError(f'{filename}: method is required for update tasks')
+        method = data['method']
+        if method not in ('elitepp', 'm_detector', 'hmm_mos', 'erasor'):
+            raise ValueError('Update method must be elitepp, m_detector, hmm_mos or erasor')
+        if 'alignment' in data:
+            raise ValueError('Use session or sessions; alignment manifests are no longer supported')
         sources = data.get('sessions')
         if sources is not None:
-            if method == 'removert' or not isinstance(sources, list) or not sources:
-                raise ValueError('sessions must be a nonempty list for an update backend other than removert')
-            if 'session' in data or 'alignment' in data:
+            if not isinstance(sources, list) or not sources:
+                raise ValueError('sessions must be a nonempty list of directory paths')
+            if 'session' in data:
                 raise ValueError('Choose session or sessions, not both')
             if any(not isinstance(s, str) or not s.strip() for s in sources):
                 raise ValueError('sessions must contain directory paths')
             sources = [(filename.parent / Path(s).expanduser()).resolve() for s in sources]
-            alignment = None
+            session = None
         else:
-            alignment = path('session' if 'session' in data else 'alignment')
-        if method != 'removert' and data.get('query'):
-            raise ValueError('query is only used by removert; other methods process all selected sources')
+            if 'session' not in data:
+                raise ValueError('session or sessions is required for update tasks')
+            session = path('session')
+        if data.get('query'):
+            raise ValueError('query is no longer supported; pass session or sessions')
         if method in ('hmm_mos', 'erasor') and data.get('params_file'):
             raise ValueError('HMM-MOS/ERASOR use algorithm_parameters or an OpenLMM algorithm_config directory')
         if method == 'elitepp' and (data.get('params_file') or data.get('algorithm_config')):
             raise ValueError('ELitePP uses algorithm_parameters, not params_file or algorithm_config')
-        return Namespace(output=output, alignment=alignment, sessions=sources, method=method,
-                         copy_assets=data.get('copy_assets', False), query=data.get('query'),
+        return Namespace(output=output, session=session, sessions=sources, method=method,
+                         copy_assets=data.get('copy_assets', False),
                          params_file=path('params_file') if data.get('params_file') else None,
                          algorithm_config=path('algorithm_config') if data.get('algorithm_config') else None,
                          algorithm_parameters=parameters)

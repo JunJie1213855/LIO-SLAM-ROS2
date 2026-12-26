@@ -40,7 +40,7 @@ class AlignmentWindow:
     def __init__(self, root, programs):
         self.root = root
         self.programs = programs
-        self.method = tk.StringVar(value="ltslam")
+        self.method = tk.StringVar(value="solid")
         self.algorithm_config = tk.StringVar()
         self.output = tk.StringVar()
         self.status = tk.StringVar(value="添加参考会话和查询会话，或打开已有的对齐结果。")
@@ -87,7 +87,7 @@ class AlignmentWindow:
         method_row = ttk.Frame(inputs)
         method_row.grid(row=0, column=1, columnspan=2, sticky="w")
         self.methods = ttk.Combobox(method_row, textvariable=self.method,
-                                    values=("ltslam", "solid", "lamm", "uni_mapper"), state="readonly", width=16)
+                                    values=("solid", "lamm", "uni_mapper"), state="readonly", width=16)
         self.methods.pack(side="left")
         self.methods.bind("<<ComboboxSelected>>", lambda event: self.refresh_sessions())
         self.hint = ttk.Label(method_row)
@@ -151,8 +151,7 @@ class AlignmentWindow:
         self.editors.extend([entry, button])
 
     def refresh_sessions(self, select=None):
-        ltslam = self.method.get() == "ltslam"
-        self.hint.configure(text="请选择一段参考会话和一段查询会话" if ltslam else "支持一个或多个查询会话")
+        self.hint.configure(text="支持一个或多个查询会话")
         self.session_list.delete(0, "end")
         for index, path in enumerate(self.sessions):
             role = "参考" if index == 0 else "查询"
@@ -207,7 +206,7 @@ class AlignmentWindow:
     def load_config(self, path):
         data = load_yaml(path)
         method, sessions = data["method"], data["sessions"]
-        if method not in ("solid", "ltslam", "lamm", "uni_mapper") or not isinstance(sessions, list):
+        if method not in ("solid", "lamm", "uni_mapper") or not isinstance(sessions, list):
             raise ValueError("配置需要已支持的合并算法和 sessions 列表")
         paths = [resolve_path(session, path.parent) for session in sessions]
         output = resolve_path(data["output_dir"], path.parent)

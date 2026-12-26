@@ -1,5 +1,5 @@
 # KITTI / Velodyne HDL-64E (vertical FOV +2.0 ~ -24.8 deg).
-# Shared by the ROS 1 node, the ROS 2 node and the Mac tool.
+# Used by the ROS 2 node.
 
 solid:                  # SOLiD descriptor (same keys as python/solid/profiles)
   fov_up: 2.0           # deg, upper vertical FOV

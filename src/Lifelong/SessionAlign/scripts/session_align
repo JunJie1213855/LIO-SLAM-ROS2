@@ -12,7 +12,7 @@ import numpy as np
 import yaml
 
 from session_align import backends
-from session_align.layout import export_session, graph_file, sc_directory, timestamp_ranges
+from session_align.layout import export_session, graph_file, timestamp_ranges
 from session_align.workflow import load_poses
 
 
@@ -46,9 +46,8 @@ def session_size(session, method):
     if meta and (meta['version'], meta['keyframes'], meta['pose_convention'], meta.get('scan_frame', 'sensor')) != (
             1, len(scans), 'parent_from_sensor', 'sensor'):
         raise ValueError(f'{session}: unexpected session metadata')
-    if method in ('solid', 'ltslam'):
-        desc_dir, extension = ((session / 'SOLiDs', 'txt') if method == 'solid'
-                               else (sc_directory(session), 'scd'))
+    if method == 'solid':
+        desc_dir, extension = session / 'SOLiDs', 'txt'
         for scan in scans:
             if not (desc_dir / f'{scan.stem}.{extension}').is_file():
                 raise ValueError(f'{session}: missing {desc_dir.name} descriptor for {scan.name}')
@@ -70,27 +69,19 @@ def session_size(session, method):
 
 
 def run_aligner(method, sessions, config_path, native, algorithm_parameters):
-    if method == 'solid':
-        package, executable = 'solid_multi_session', 'align_node'
-        config_path = config_path or Path(get_package_share_directory(package)) / 'config/lidar.yaml'
-        if algorithm_parameters:
-            settings = backends.override_parameters(read_yaml(config_path), algorithm_parameters, 'solid')
-            config_path = native.parent / 'solid.yaml'
-            config_path.write_text(yaml.safe_dump(settings, sort_keys=False))
-        parameters = {
-            'session_paths': [str(path) for path in sessions],
-            'config': str(config_path),
-            'save_dir': str(native),
-        }
-    else:
-        package, executable = 'ltslam', 'ltslam_ltslam'
-        config_path = config_path or Path(get_package_share_directory(package)) / 'config/params.yaml'
-        defaults = read_yaml(config_path)['/**']['ros__parameters']
-        reserved = {'session_paths', 'sessions_dir', 'central_sess_name', 'query_sess_name', 'save_directory', 'exit_after_save'}
-        if reserved & algorithm_parameters.keys():
-            raise ValueError('LT-SLAM session and output paths come from the task YAML')
-        parameters = backends.override_parameters(defaults, algorithm_parameters, 'ltslam')
-        parameters.update(session_paths=[str(path) for path in sessions], save_directory=str(native))
+    if method != 'solid':
+        raise ValueError(f'No native aligner for method: {method}')
+    package, executable = 'solid_multi_session', 'align_node'
+    config_path = config_path or Path(get_package_share_directory(package)) / 'config/lidar.yaml'
+    if algorithm_parameters:
+        settings = backends.override_parameters(read_yaml(config_path), algorithm_parameters, 'solid')
+        config_path = native.parent / 'solid.yaml'
+        config_path.write_text(yaml.safe_dump(settings, sort_keys=False))
+    parameters = {
+        'session_paths': [str(path) for path in sessions],
+        'config': str(config_path),
+        'save_dir': str(native),
+    }
     if not config_path.is_file():
         raise ValueError(f'Algorithm config does not exist: {config_path}')
     parameters['exit_after_save'] = True
@@ -104,15 +95,13 @@ def align(config_path):
     config = read_yaml(config_path)
     base = config_path.parent
     method = config['method']
-    if method not in ('solid', 'ltslam', 'lamm', 'uni_mapper'):
-        raise ValueError('method must be solid, ltslam, lamm or uni_mapper')
+    if method not in ('solid', 'lamm', 'uni_mapper'):
+        raise ValueError('method must be solid, lamm or uni_mapper')
     if not isinstance(config['sessions'], list):
         raise ValueError('sessions must be a list of directories, reference first')
     sessions = [resolve(path, base) for path in config['sessions']]
     if len(sessions) < 2 or len({s.name for s in sessions}) != len(sessions):
         raise ValueError('Need at least two sessions with distinct directory names')
-    if method == 'ltslam' and len(sessions) != 2:
-        raise ValueError('LT-SLAM takes exactly two Sessions, reference first and query second')
     output = resolve(config['output_dir'], base)
     if output.exists() or any(output == s or s in output.parents for s in sessions):
         raise ValueError(f'Choose a new alignment output outside input sessions: {output}')
@@ -136,7 +125,7 @@ def align(config_path):
             status = np.loadtxt(native / 'alignment_status.txt', dtype=int, ndmin=2)
             if status.shape != (len(sessions), 2) or status[0, 0] != 1 or np.any(status[:, 1] < 0):
                 raise ValueError('Invalid per-session alignment status')
-            suffix = '_aligned.txt' if method == 'solid' else '_central_aft_intersession_loops.txt'
+            suffix = '_aligned.txt'
             results = [(bool(ok), int(count), native / (path.name + suffix))
                        for path, (ok, count) in zip(sessions, status)]
             diagnostics = native

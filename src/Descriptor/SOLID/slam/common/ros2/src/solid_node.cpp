@@ -115,7 +115,7 @@ class SolidNode : public rclcpp::Node {
                 sub_odom_.getSubscriber()->get_topic_name());
   }
 
-  // Finishes the LT-mapper session in save_dir (if set). Call after spinning.
+  // Finishes the Session in save_dir (if set). Call after spinning.
   void save() const {
     if (save_dir_.empty()) return;
     if (session_->finish(*detector_, closer_ ? &closer_->poses() : nullptr, &verified_))
