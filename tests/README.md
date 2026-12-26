@@ -29,6 +29,7 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 | `test_update_backends.py` | 更新方法选择、递归来源与公共位姿、失败回滚、静态观测强度及 BA 交接、ELitePP 小数据实际运行、HMM-MOS/ERASOR 原生 ROS action 小数据运行、标签混入保护与合并兼容；OpenLMM 用例需构建对应插件并 source 工作区 |
 | `test_m_detector_session.py` | M-detector 标准 Session 输入、双向单调时间、传感器坐标变换、输入保护与错误拒绝；需已编译并 source m_detector |
 | `test_view_global_map.py` | 点与强度对齐、着色、同目录 Session 位姿识别和显式位姿读取、格式校验、圆球位置和半径、序号视锥过滤和避让及数量上限 |
+| `test_freedom_offline.py` | FreeDOM 离线 Session 处理：输入校验、动态点移除、输出文件与输入保护；需已构建 `freedom` 的 `freedom_offline` |
 
 依赖 NumPy、SciPy、PyYAML、Open3D，以及 ROS 2 Humble 的 `rclpy` 和标准消息。
 测试使用临时小数据，不需要真实数据集，不启动 RViz、Open3D 窗口或整段建图。
