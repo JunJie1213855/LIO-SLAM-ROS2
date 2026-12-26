@@ -6,6 +6,7 @@
 #include <random>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <cstring>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -720,6 +721,7 @@ namespace LI2Sup
     count.iteration = ++iteration;
     count.input_points = ptsize;
     count.observation_count = plane_observation_count_;
+    count.min_eigenvalue = std::numeric_limits<double>::quiet_NaN();
     observation_count_pub_->publish(count);
 
     if(need_converge) return;
@@ -745,10 +747,23 @@ namespace LI2Sup
   void SuperLIO::ObserveDalio()
   {
     // Experimental DALIO path: select measurements first, then ONE iterated update.
-    struct Row { V3 point; std::array<double,4> plane; V6d J; double residual; };
+    struct Row {
+      V3 point;
+      std::array<double,4> plane;
+      V6d J;
+      double residual;
+      std::size_t source = 0;
+      V3 nearest = V3::Zero();
+    };
     const auto scan_id = ++observation_scan_id_;
     const SE3 prior_pose = kf_->GetSE3();
     const auto prior_cov = kf_->GetCov();
+    const bool capture = observation_points_pub_->get_subscription_count() > 0 ||
+                         observation_metrics_pub_->get_subscription_count() > 0;
+    if (capture) {
+      observation_samples_.clear();
+      plane_observation_count_ = 0;
+    }
     BASIC::CloudPtr pool = ds_undistort_;
     std::vector<std::size_t> selected;
     std::vector<Row> rows;
@@ -760,6 +775,10 @@ namespace LI2Sup
       if (neighbors.count < 4 || !calc_plane_coeff(neighbors.count, neighbors.points_, row.plane)) return false;
       scalar error;
       if (!compute_error(row.plane, world, row.point.norm(), error)) return false;
+      int nearest = 0;
+      for (int k = 1; k < neighbors.count; ++k)
+        if (neighbors.dist2_[k] < neighbors.dist2_[nearest]) nearest = k;
+      row.nearest = neighbors.points_[nearest];
       V3d normal(row.plane[0], row.plane[1], row.plane[2]);
       row.J.head<3>() = row.point.cast<double>().cross(pose.R_.transpose().cast<double>() * normal);
       row.J.tail<3>() = normal;
@@ -776,7 +795,7 @@ namespace LI2Sup
       for (std::size_t start=0; start<order.size(); start+=dalio_batch_size_) {
         const auto end=std::min(order.size(), start+static_cast<std::size_t>(dalio_batch_size_));
         for (auto k=start;k<end;++k) {
-          Row row;
+          Row row; row.source = order[k];
           selected.push_back(order[k]);
           if (associate(selection_pose, (*pool)[order[k]], row)) {
             information.noalias() += row.J * row.J.transpose();
@@ -802,7 +821,11 @@ namespace LI2Sup
       if (pool->size()>ds_undistort_->size()) { dense=true; sufficient=select(prior_pose); }
       else { pool=ds_undistort_; sufficient=select(prior_pose); }
     }
-    if (pool->empty()) { plane_observation_count_=0; return; }
+    if (pool->empty()) {
+      plane_observation_count_ = 0;
+      if (capture) PublishObservationDiagnostics(kf_->GetSE3());
+      return;
+    }
     uint32_t iteration=0;
     double weakest=0;
     int weak_dimensions=6;
@@ -811,7 +834,7 @@ namespace LI2Sup
       if (iteration) {
         rows.clear();
         for (auto index:selected) {
-          Row row;
+          Row row; row.source = index;
           if (associate(state.pose,(*pool)[index],row)) rows.push_back(row);
         }
       }
@@ -823,7 +846,7 @@ namespace LI2Sup
       if (eig.info()==Eigen::Success && eig.eigenvalues()[0]<dalio_min_eigenvalue_ && selected.size()<pool->size()) {
         selected.resize(pool->size()); std::iota(selected.begin(),selected.end(),0);
         rows.clear(); geometry.setZero();
-        for (auto index:selected) { Row row;
+        for (auto index:selected) { Row row; row.source = index;
           if (associate(state.pose,(*pool)[index],row)) {
             geometry.noalias()+=row.J*row.J.transpose(); rows.push_back(row);
           }
@@ -858,6 +881,12 @@ namespace LI2Sup
       const V3 angle=(SO3(prior_pose.R_).inverse()*SO3(state.pose.R_)).log_vee();
       transport.template block<3,3>(0,0)=M3::Identity()-0.5*SO3::hat(angle);
       const M6d pose_cov=(transport*prior_cov*transport.transpose()).template topLeftCorner<6,6>().cast<double>();
+      if (capture) {
+        points_body_v3_.resize(pool->size());
+        abcd_vec_.resize(pool->size());
+        diagnostic_nearest_targets_.resize(pool->size());
+        observation_samples_.assign(pool->size(), ObservationSample{});
+      }
       M6d sum=M6d::Zero(); V6d gradient=V6d::Zero();
       for(const auto &row:rows) {
         const V6d projected=projector*row.J;
@@ -865,6 +894,12 @@ namespace LI2Sup
         const double variance=0.001+std::max(0.0,removed.dot(pose_cov*removed));
         sum.noalias()+=projected*projected.transpose()/variance;
         gradient.noalias()-=projected*row.residual/variance;
+        if (capture) {
+          observation_samples_[row.source] = ObservationSample{1, row.residual, 1.0 / variance, projected};
+          points_body_v3_[row.source] = row.point;
+          abcd_vec_[row.source] = row.plane;
+          diagnostic_nearest_targets_[row.source] = row.nearest;
+        }
       }
       A=sum.cast<scalar>(); b=gradient.cast<scalar>();
       plane_observation_count_=rows.size();
@@ -872,8 +907,10 @@ namespace LI2Sup
       count.header.stamp=rclcpp::Time(static_cast<int64_t>(std::llround(measures_.lidar.end_time*1e9)));
       count.header.frame_id="world"; count.scan_id=scan_id; count.iteration=++iteration;
       count.input_points=pool->size(); count.observation_count=rows.size();
+      count.min_eigenvalue=weakest;
       observation_count_pub_->publish(count);
     });
+    if (capture) PublishObservationDiagnostics(prior_pose);
     RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(),*data_wrapper_->get_clock(),2000,
       "DALIO: pool=%zu selected=%zu valid=%zu dense=%d lambda_min=%.6f weak=%d threshold=%.3f",
       pool->size(),selected.size(),rows.size(),dense,weakest,weak_dimensions,dalio_min_eigenvalue_);

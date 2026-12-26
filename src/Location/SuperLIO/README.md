@@ -96,7 +96,7 @@ VN100 body 真值变换到同一个 Ouster IMU 坐标系；`spline.csv` 的控�
 - `/lio/cloud_world`：里程计世界系当前扫描，可直接接 RPGO 的 `cloud_coordinates=odom` 输入。
 - `/lio/cloud_world_dense`：启用 dense 输出时的完整去畸变扫描。
 - `/lio/observation/points`、`/lio/observation/metrics`：点到面残差和观测统计。
-- `/lio/observation/count`：每次 ESKF 增量求解所采用的观测数，类型 `super_lio_slam/msg/ObservationCount`。
+- `/lio/observation/count`：每次 ESKF 增量求解所采用的有效点到面观测数（DALIO 下为方向投影前的关联数），以及 DALIO 实验路径的最小特征值，类型 `super_lio_slam/msg/ObservationCount`。普通路径的 `min_eigenvalue` 为 `NaN`。
 
 前端 TF 为 `world → imu`。回环后端独立发布 `map → world`。点云、位姿和 TF 保留传感器时间，重播到过去或更换会话时重启节点。
 
@@ -118,6 +118,14 @@ ros2 topic echo /lio/observation/count
 计数在每轮线程归并完成、ESKF 计算增量之前发布，包含零观测的实际迭代；它排除了未通过平面/残差检查的点和 IMU 先验。初始化阶段、空扫描没有执行观测增量求解时不发布。提前收敛后不补发剩余迭代。`scan_id` 从 1 开始，`iteration` 在每次扫描内从 1 开始，`header.stamp` 为扫描结束的传感器时间。仅订阅此话题不会开启完整残差点云复制。
 
 脚本依赖 `rclpy`、matplotlib 和桌面图形环境，可通过 `sudo apt install python3-matplotlib python3-tk` 安装绘图库和 Tk 后端。也可以从源码运行 `/usr/bin/python3 src/Location/SuperLIO/scripts/plot_observation_count.py`，其他参数见 `--help`。
+
+按传感器时间实时查看观测数和 DALIO 最小特征值，使用工作区工具：
+
+```bash
+python3 tools/online_view_metrics.py --config tools/configs/metrics.yaml
+```
+
+它在同一话题上订阅 `min_eigenvalue`，上图为有效点到面观测数和输入点数，下图为 DALIO 最小特征值随传感器时间的变化；未开启 DALIO 时该字段为 `NaN`，曲线留空。话题、字段、显示区域、时间窗口和开关均由 [configs/metrics.yaml](../../../tools/configs/metrics.yaml) 配置，其中 DALIO 参考线应改为实际使用的 `lio.dalio.min_eigenvalue`。详见 [工具说明](../../../tools/README.md)。
 
 ## 已有地图重定位
 
@@ -265,10 +273,10 @@ lio.dalio.batch_size: 256
 lio.dalio.dense_max_points: 8000
 ```
 
-使用未加权 6×6 位姿 `H^T H` 的最小特征值决定是否继续处理候选批次；不使用条件数、特征值比例或其他退化判据。256 是每批候选点数，不是有效残差数。固定种子打乱候选顺序，以减轻体素哈希遍历顺序偏置。
+使用未加权 6×6 位姿 `H^T H` 的最小特征值决定是否继续处理候选批次；不使用条件数、特征值比例或其他退化判据。该最小值同步写入每轮 `ObservationCount.min_eigenvalue`；普通路径为 `NaN`。256 是每批候选点数，不是有效残差数。固定种子打乱候选顺序，以减轻体素哈希遍历顺序偏置。
 
 初次线性化信息不足时，用更密的 d/2 入图点云替换候选池（最多 8000 点），重新选择，不重复累计两个分辨率。后续迭代若选中前缀信息下降，先使用池中全部候选，再按同一特征值门限投影雅可比；被移除的敏感度通过传播先验协方差膨胀逐行噪声。整个扫描仅调用一次迭代 ESKF；地图仍使用原有完整视场入图云。此处逐行噪声模型是实验近似，不保证长期退化下不漂移。
 
-日志 `DALIO` 输出候选池大小、已选候选数、有效平面数、是否切换密集池、最小特征值和弱方向数。`/lio/observation/count` 持续输出每轮关联有效平面数（投影前），不是可靠方向数。实验分支暂不发布逐点残差诊断和旧 metrics；请使用 count 和 DALIO 日志。关闭 `lio.dalio.enable` 恢复原有路径。修改启动参数后须重启；阈值 20 是复现实验起点，尚未通过真实数据标定。
+日志 `DALIO` 输出候选池大小、已选候选数、有效平面数、是否切换密集池、最小特征值和弱方向数。`/lio/observation/count` 持续输出每轮关联有效平面数（投影前），不是可靠方向数。存在订阅者时，实验分支也发布 `/lio/observation/points` 和 `/lio/observation/metrics`：点云包含投影前的有效关联平面点，诊断中的雅可比是经方向投影后的值，`information` 为对应行的 `1/variance`。关闭 `lio.dalio.enable` 恢复原有路径。修改启动参数后须重启；阈值 20 是复现实验起点，尚未通过真实数据标定。
 
 首版批内关联采用串行实现，目的是先验证选点与抑制的正确性；尚未优化批内并行，不能据此预先承诺运行时间下降。真实数据对比请由用户运行，并同时检查轨迹误差、弱方向持续时间和处理耗时。

@@ -1,0 +1,87 @@
+# online_view_metrics.py 的配置文件。
+#
+# display.enabled: false 时不打开 matplotlib 窗口，改为在终端按 refresh_ms 打印最新值。
+# regions 的顺序就是子图从上到下的顺序；metric.region 选择它所在的显示区域。
+# metric.enabled 和 region.enabled 都只影响可视化，不会改变 SuperLIO 的输出。
+
+display:
+  enabled: true
+  title: "SuperLIO online metrics"
+  figure_size: [11, 7]
+  share_x: true
+  x_label: "Sensor time since session start (s)"
+
+# 时间轴与采样窗口。
+time:
+  axis: "header.stamp"   # 消息中作为横轴时间戳的字段
+  scan_id: "scan_id"     # 可选；帧号回退时清空当前话题的曲线，null 关闭
+  history: 2000          # 每个话题最多保留的时间点数量
+  window_s: 30.0         # 滑动显示窗口，秒；0 显示全部保留样本
+  refresh_ms: 100        # 曲线刷新间隔
+
+# 显示区域。ylim 使用 [min, max]，null 表示自动范围。
+regions:
+  - id: observations
+    enabled: true
+    title: "Point-to-plane observations"
+    ylabel: "Count"
+    ylim: [0, null]
+    threshold: null
+    grid: true
+    legend: true
+
+  - id: dalio
+    enabled: true
+    title: "DALIO observability"
+    ylabel: "Minimum eigenvalue"
+    ylim: [0, null]
+    threshold:
+      value: 200.0        # 与所运行的 lio.dalio.min_eigenvalue 保持一致
+      label: "DALIO threshold"
+      color: "tab:red"
+      linestyle: ":"
+    grid: true
+    legend: true
+
+# 每个曲线指定话题、消息类型、字段、显示区域和是否启用。
+metrics:
+  - name: observation_count
+    enabled: true
+    region: observations
+    topic: /lio/observation/count
+    type: super_lio_slam/msg/ObservationCount
+    field: observation_count
+    label: "Valid point-to-plane observations"
+    color: "tab:blue"
+    linestyle: "-"
+    marker: "."
+    markersize: 3
+    linewidth: 1.0
+    alpha: 1.0
+
+  - name: input_points
+    enabled: true
+    region: observations
+    topic: /lio/observation/count
+    type: super_lio_slam/msg/ObservationCount
+    field: input_points
+    label: "Input points"
+    color: "tab:gray"
+    linestyle: "--"
+    marker: null
+    linewidth: 1.0
+    alpha: 0.7
+
+  - name: dalio_min_eigenvalue
+    enabled: true
+    region: dalio
+    topic: /lio/observation/count
+    type: super_lio_slam/msg/ObservationCount
+    field: min_eigenvalue
+    label: "DALIO min eigenvalue"
+    color: "tab:orange"
+    linestyle: "-"
+    marker: "."
+    markersize: 3
+    linewidth: 1.0
+    alpha: 1.0

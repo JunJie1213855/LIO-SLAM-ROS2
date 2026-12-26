@@ -15,7 +15,9 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 ```text
 - tools/
   - core/                    # 应用实现和共享模块
+  - configs/metrics.yaml     # 在线指标曲线的显示配置
   - nclt_se3_publisher.py    # 发布 NCLT 数据
+  - online_view_metrics.py   # 在线观测数量和 DALIO 最小特征值曲线
   - rpgo_offline_gui.py      # 离线 RPGO GUI
   - view_global_map.py       # 全局地图查看
   - README.md
@@ -26,6 +28,7 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 | 脚本 | 功能 | 输入 → 输出 |
 | --- | --- | --- |
 | [view_global_map.py](view_global_map.py) | 统一选择 Open3D、Iridescence、Rerun 或 RViz 查看地图 | 全局 PCD、可选位姿 → 地图窗口；Rerun 可保存 `.rrd` |
+| [online_view_metrics.py](online_view_metrics.py) | 按 YAML 配置实时查看 SuperLIO 的有效观测数和 DALIO 最小特征值 | 配置 + 消息话题 → 时间轴曲线窗口 |
 | [rpgo_offline_gui.py](rpgo_offline_gui.py) | 选择 Session、框选补检帧、调整阈值并运行离线 RPGO | 原 Session → 配置/选区快照及新优化结果 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 发布 NCLT 原始雷达包、MS25 IMU 和仿真时钟 | `velodyne_hits.bin`、`ms25.csv` → ROS 2 话题 |
 
@@ -174,6 +177,39 @@ python3 tools/view_global_map.py "$MAP" --viewer rviz
 RViz 配置帧率为 5 FPS；关闭窗口会停止该工具启动的点云发布器。
 地图查看器读取保存的全局地图，不受前端局部累积窗口或 RPGO 在线地图显示帧数上限影响。
 
+## 在线观测指标：online_view_metrics.py
+
+SuperLIO 运行时，在另一个已加载工作区的终端中执行：
+
+```bash
+source install/setup.bash
+python3 tools/online_view_metrics.py
+```
+
+默认读取 [configs/metrics.yaml](configs/metrics.yaml)。当前配置订阅 `/lio/observation/count`，每个接收样本对应一次 ESKF 迭代：上图为有效点到面观测数（DALIO 下为方向投影前的关联数）和输入点数，下图为 DALIO 最小特征值。普通 `Observe()` 路径发布 `NaN`，因此关闭 DALIO 时下方曲线留空。当前配置的 DALIO 参考线为 60，应与实际使用的 `lio.dalio.min_eigenvalue` 保持一致。
+
+配置分为四部分：
+
+| 配置段 | 主要字段 | 含义 |
+| --- | --- | --- |
+| `display` | `enabled`、`title`、`figure_size`、`share_x`、`x_label` | 是否打开曲线窗口、标题、尺寸和共享横轴 |
+| `time` | `axis`、`scan_id`、`history`、`window_s`、`refresh_ms` | 时间戳字段、回退判断字段、保留时间点数量、滑动窗口秒数和刷新间隔 |
+| `regions` | `id`、`enabled`、`title`、`ylabel`、`ylim`、`threshold`、`grid`、`legend` | 子图区域；列表顺序即从上到下的显示顺序 |
+| `metrics` | `name`、`enabled`、`region`、`topic`、`type`、`field`、`label`、颜色和线型 | 每条曲线对应的消息话题、字段和显示区域 |
+
+`display.enabled: false` 不打开 matplotlib 窗口，改为按 `refresh_ms` 在终端打印最新值；`regions[].enabled` 和 `metrics[].enabled` 分别关闭整个子图或单条曲线。阈值线由所在区域的 `threshold.value` 控制，设置为 `null` 或 0 可隐藏。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--config` | `tools/configs/metrics.yaml` | 配置文件路径 |
+| `--topic` | 配置值 | 覆盖所有曲线的单一消息类型话题 |
+| `--history` | 配置值 | 覆盖 `time.history` |
+| `--window` | 配置值 | 覆盖 `time.window_s`；0 显示全部保留样本 |
+| `--refresh-ms` | 配置值 | 覆盖 `time.refresh_ms` |
+| `--eigen-threshold` | 配置值 | 覆盖所有已配置区域的阈值；0 隐藏阈值线 |
+
+同一话题内的多条曲线共享时间起点；不同话题各自从本话题的首个样本计时。时间戳或 `scan_id` 回退时会清空当前话题的曲线并重置时间起点。脚本需要 `rclpy`、matplotlib、PyYAML；交互窗口还需要可用的图形后端。修改消息后须重新构建并 source 工作区，修改 YAML 后重新启动脚本即可。
+
 ## 离线补检：rpgo_offline_gui.py
 
 ```bash
@@ -249,7 +285,7 @@ HBA 和 BALM2 已支持通过 `session_dir` 原生读取 `Scans/` 与 `optimized
 [HBA README](../src/BA/HBA/README.md)、[BALM2 README](../src/BA/BALM/README.md)。
 多会话对齐、动态点移除与 BA 串联流程使用 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。
 
-四个可运行入口均支持 `python3 tools/<脚本名>.py --help`；内部模块由入口自动加载。
+各可运行入口均支持 `python3 tools/<脚本名>.py --help`；内部模块由入口自动加载。
 
 ### R3LIVE 兼容回放
 

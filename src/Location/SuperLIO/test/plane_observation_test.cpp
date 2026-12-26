@@ -1,5 +1,6 @@
 #include "lio/super_lio.h"
 #include <Eigen/Eigenvalues>
+#include <cmath>
 #include <iostream>
 #include <cstring>
 #include <stdexcept>
@@ -97,13 +98,19 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iteratio
               count.header.frame_id == "world", "increment count lost scan time/frame");
       require(count.input_points == scan.size() && count.observation_count <= scan.size(),
               "incorrect input/effective observation count");
+#ifdef SUPERLIO_TEST_DALIO
+      require(std::isfinite(count.min_eigenvalue),
+              "DALIO increment lost its minimum pose-information eigenvalue");
+#else
+      require(std::isnan(count.min_eigenvalue),
+              "regular Observe() published a DALIO eigenvalue");
+#endif
       if (result.planes == 0) require(count.observation_count == 0, "rejected points counted as observations");
     }
     require(counts.back().observation_count == result.planes, "last iteration count differs from accumulated residuals");
     if (map.empty()) require(counts.size() == 2, "early convergence published nonexistent iterations");
   }
 
-#ifndef SUPERLIO_TEST_DALIO
   require(cloud && metrics, "observation diagnostics were not published");
   require(cloud->width * cloud->height == result.planes, "diagnostic plane count differs from ESKF");
   require(metrics->data.size() == 17 && metrics->data[2] == result.planes && metrics->data[3] == 0,
@@ -114,7 +121,6 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iteratio
     std::memcpy(&rgb, cloud->data.data() + i * cloud->point_step + 12, sizeof(rgb));
     require(kind == 1 && rgb == 0x0000ffU, "diagnostics contain non-plane or non-blue points");
   }
-#endif
   require(result.after.allFinite() && result.pose.matrix().allFinite(), "ESKF became non-finite");
   require((result.after-result.after.transpose()).norm()<1e-6, "covariance lost symmetry");
   Eigen::SelfAdjointEigenSolver<ESKF::COV> eig(result.after);

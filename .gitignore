@@ -70,7 +70,7 @@ logs/
 /src/Location/SuperLIO/test/results/
 /src/Location/SuperLIO/test/output/
 /src/Location/SuperLIO/test/artifacts/
-
+/tools/play_r3live.py
 # CTest / coverage output
 Testing/
 .coverage

@@ -44,9 +44,9 @@
     lio.downsample.adaptive.d_gain_max: 5.0e-07
 
     # extrinsic
-    lio.extrinsic.lidar_imu: [-0.018, -0.12, -0.09, 
-                              1.0, 0.0, 0.0, 
-                              0.0, 1.0, 0.0, 
+    lio.extrinsic.lidar_imu: [-0.018, -0.12, -0.09,
+                              1.0, 0.0, 0.0,
+                              0.0, 1.0, 0.0,
                               0.0, 0.0, 1.0]
     lio.extrinsic.odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
@@ -73,6 +73,6 @@
 
     # Experimental DALIO: unweighted pose H^T H minimum-eigenvalue criterion only.
     lio.dalio.enable: true
-    lio.dalio.min_eigenvalue: 20.0
-    lio.dalio.batch_size: 256
+    lio.dalio.min_eigenvalue: 60.0
+    lio.dalio.batch_size: 1000
     lio.dalio.dense_max_points: 8000
