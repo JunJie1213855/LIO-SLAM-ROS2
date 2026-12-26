@@ -147,26 +147,33 @@ Outputs:
 ```text
 static_map_point.pcd
 static_map_voxel.pcd
+dynamic_points.pcd         # one representative point per dynamic FreeDOM subvoxel
 freedom_offline.yaml       # frame count, runtime, point counts, used files
 freedom_config.yaml        # copied input parameters
 optimized_poses.txt        # copied from the Session for viewing
 times.txt                  # copied from the Session
 ```
 
-The input Session is not modified. The static map is in the Session pose frame
-(`map` for an optimized Session). View it with:
+The input Session is not modified. Both maps are in the Session pose frame
+(`map` for an optimized Session). View them with:
 
 ```bash
 python3 "$WS_DIR/tools/view_global_map.py" \
   "$WS_DIR/maps/urbannav/freedom_offline/static_map_point.pcd"
 ```
 
+When `dynamic_points.pcd` exists beside the main PCD, `view_global_map.py`
+loads it as a separate red dynamic layer. Open3D and Iridescence show separate
+Static/Dynamic checkboxes; Rerun exposes them as separate entities, and RViz
+creates a second `Dynamic points (red)` display. Use `--no-dynamic` to ignore
+the sibling file or `--dynamic-pcd PATH` to choose another dynamic layer.
+
 FreeDOM removes dynamic points using free-space observations across frames. A
 Session stores keyframes, for example about 2.4 Hz for the UrbanNav Session,
 while the raw bag is about 10 Hz. Fewer frames provide fewer observations for
 free-space clearing, so the result can differ from online processing of the raw
-10 Hz stream. This tool writes FreeDOM's native static map and does not export a
-filtered Session or BA `stable_frames`.
+10 Hz stream. This tool writes FreeDOM's native static and dynamic layers and
+does not export a filtered Session or BA `stable_frames`.
 
 ## 4. Evaluation
 Generate ground truth:

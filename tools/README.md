@@ -83,6 +83,8 @@ python3 tools/view_global_map.py "$MAP" \
 | `pcd` | 必填 | 全局地图 PCD 路径 |
 | `--viewer` | `open3d` | `open3d`、`iridescence`、`rerun` 或 `rviz` |
 | `--color-by` | `intensity` | 按 `intensity` 或 `height` 着色；无强度字段时使用 `height` |
+| `--dynamic-pcd FILE` | 自动查找 | 动态点图层 PCD；未指定时自动读取主 PCD 同目录的 `dynamic_points.pcd` |
+| `--no-dynamic` | 关闭 | 不加载同目录的 `dynamic_points.pcd` |
 | `--point-size` | `1.0` | 桌面查看器的点尺寸，按屏幕直径设置；抗锯齿与 DPI 可能造成视觉差异 |
 | `--alpha` | `1.0` | 点云不透明度，范围 0–1；Rerun 写入 RGBA 颜色 |
 | `--poses FILE` | 自动查找 | 指定与地图同坐标系的位姿文件 |
@@ -100,6 +102,27 @@ python3 tools/view_global_map.py "$MAP" \
 
 强度色标由低到高为蓝、青、绿、黄、红，按 2%–98% 分位数拉伸，原始强度不变。
 只有显式设置 `--voxel-size` 或 `--max-points` 时才生成采样预览，缓存位于地图旁的 `view_cache/`。
+
+### 静态 / 动态图层
+
+FreeDOM 离线结果同时保存 `static_map_point.pcd` 和 `dynamic_points.pcd`。
+查看静态地图时，只要动态文件在同一目录，`view_global_map.py` 会自动加载它：
+
+```bash
+python3 tools/view_global_map.py \
+  maps/urbannav/freedom_offline/static_map_point.pcd
+```
+
+动态点固定显示为红色，静态点继续按强度或高度着色。Open3D 和 Iridescence
+面板提供 `Static points` / `Dynamic points (red)` 独立显示开关；Rerun 在实体树中
+提供 `world/map` 和 `world/dynamic`；RViz 增加 `Dynamic points (red)` 点云显示。
+可显式指定动态图层，或用 `--no-dynamic` 只查看世界/静态地图：
+
+```bash
+python3 tools/view_global_map.py "$MAP" \
+  --dynamic-pcd /absolute/path/to/dynamic_points.pcd
+python3 tools/view_global_map.py "$MAP" --no-dynamic
+```
 
 ### Open3D 交互 LOD
 

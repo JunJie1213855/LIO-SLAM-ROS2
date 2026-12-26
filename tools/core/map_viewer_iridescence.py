@@ -19,7 +19,7 @@ def screen_points(glk, buffer):
     return ScreenPoints()
 
 
-def show_map(cloud, channels, args, poses):
+def show_map(cloud, channels, args, poses, dynamic_cloud=None):
     try:
         from pyridescence import glk, guik, imgui
     except ImportError as exc:
@@ -44,6 +44,25 @@ def show_map(cloud, channels, args, poses):
     material.add('point_size_offset', args.point_size)
     map_drawable = screen_points(glk, buffer)
     viewer.update_drawable('map', map_drawable, material)
+    dynamic_points = None
+    dynamic_buffer = None
+    dynamic_drawable = None
+    dynamic_material = None
+    dynamic_rgba = None
+    if dynamic_cloud is not None and not dynamic_cloud.is_empty():
+        dynamic_points = np.asarray(dynamic_cloud.points, dtype=np.float32)
+        dynamic_rgba = np.empty((len(dynamic_points), 4), dtype=np.float32)
+        colors = np.asarray(dynamic_cloud.colors)
+        dynamic_rgba[:, :3] = colors if len(colors) == len(dynamic_points) else [1., .15, .15]
+        dynamic_rgba[:, 3] = args.alpha
+        dynamic_buffer = glk.PointCloudBuffer(dynamic_points)
+        dynamic_buffer.add_color(dynamic_rgba)
+        dynamic_material = guik.VertexColor()
+        dynamic_material.set_alpha(args.alpha)
+        dynamic_material.set_point_scale(0.)
+        dynamic_material.add('point_size_offset', args.point_size)
+        dynamic_drawable = screen_points(glk, dynamic_buffer)
+        viewer.update_drawable('dynamic', dynamic_drawable, dynamic_material)
     positions = np.asarray(poses.positions, dtype=np.float32) if poses else np.empty((0,3), np.float32)
     if len(positions):
         mesh = pose_spheres(positions, args.pose_radius)
@@ -57,7 +76,7 @@ def show_map(cloud, channels, args, poses):
             viewer.update_drawable('trajectory', path_buffer, guik.FlatColor(.22, .75, .48, 1.))
     labels = guik.HoveredDrawings(viewer)
     label_draw = labels.create_callback()
-    state = dict(cloud=True, poses=True, trajectory=True, numbers=True,
+    state = dict(cloud=True, dynamic=True, poses=True, trajectory=True, numbers=True,
                  size=args.point_size, alpha=args.alpha, step=args.label_step)
     def make_labels():
         labels.clear()
@@ -67,6 +86,9 @@ def show_map(cloud, channels, args, poses):
     viewer.register_ui_callback('pose_numbers', lambda: label_draw() if state['numbers'] and state['poses'] else None)
     viewer.register_drawable_filter('visibility', lambda name: state.get(name if name != 'map' else 'cloud', True))
     lower, upper = points.min(axis=0), points.max(axis=0)
+    if dynamic_points is not None and len(dynamic_points):
+        lower = np.minimum(lower, dynamic_points.min(axis=0))
+        upper = np.maximum(upper, dynamic_points.max(axis=0))
     if len(positions):
         lower = np.minimum(lower, positions.min(axis=0)); upper = np.maximum(upper, positions.max(axis=0))
     center = (lower+upper)*.5
@@ -86,21 +108,34 @@ def show_map(cloud, channels, args, poses):
         visible, _ = imgui.begin('Map & trajectory')
         if visible:
             imgui.text(f'Cloud: {len(points):,} points')
+            if dynamic_points is not None:
+                imgui.text(f'Dynamic: {len(dynamic_points):,} points (red)')
             imgui.text(f'Poses: {len(positions):,} (IDs start at 0)')
             changed, state['size'] = imgui.slider_float('Point size (px)', state['size'], .5, 10.)
             if changed:
                 material.add('point_size_offset', state['size'])
                 viewer.update_drawable('map', map_drawable, material)
+                if dynamic_material is not None:
+                    dynamic_material.add('point_size_offset', state['size'])
+                    viewer.update_drawable('dynamic', dynamic_drawable, dynamic_material)
             changed, state['alpha'] = imgui.slider_float('Opacity (alpha)', state['alpha'], 0., 1.)
             if changed:
                 rgba[:,3] = state['alpha']; buffer.add_color(rgba)
                 material.set_alpha(state['alpha']); viewer.update_drawable('map', map_drawable, material)
+                if dynamic_buffer is not None:
+                    dynamic_rgba[:,3] = state['alpha']; dynamic_buffer.add_color(dynamic_rgba)
+                    dynamic_material.set_alpha(state['alpha'])
+                    viewer.update_drawable('dynamic', dynamic_drawable, dynamic_material)
             changed, mode = imgui.combo('Color', mode, modes)
             if changed:
                 set_cloud_colors(cloud, channels, modes[mode])
                 rgba[:,:3] = np.asarray(cloud.colors); buffer.add_color(rgba)
-            for key, name in [('cloud','Point cloud'), ('poses','Pose spheres'),
-                              ('trajectory','Trajectory'), ('numbers','Pose numbers')]:
+            visibility = [('cloud', 'Static points' if dynamic_points is not None else 'Point cloud')]
+            if dynamic_points is not None:
+                visibility.append(('dynamic', 'Dynamic points (red)'))
+            visibility += [('poses', 'Pose spheres'),
+                           ('trajectory', 'Trajectory'), ('numbers', 'Pose numbers')]
+            for key, name in visibility:
                 _, state[key] = imgui.checkbox(name, state[key])
             changed, step = imgui.input_int('Number every N', state['step'])
             if changed:
@@ -112,7 +147,10 @@ def show_map(cloud, channels, args, poses):
             if imgui.button('Close'): viewer.close()
         imgui.end()
     viewer.register_ui_callback('map_controls', panel)
-    print(json.dumps({'viewer':'iridescence', 'backend_prepare_seconds':round(time.monotonic()-started,3)}), flush=True)
+    status = {'viewer':'iridescence', 'backend_prepare_seconds':round(time.monotonic()-started,3)}
+    if dynamic_points is not None:
+        status['dynamic_points'] = len(dynamic_points)
+    print(json.dumps(status), flush=True)
     try:
         while viewer.spin_once():
             pass

@@ -142,11 +142,10 @@ void FreeDOM::pointcloud_integrate(const pcl::PointCloud<pcl::PointXYZ>& cloud, 
     ++ scan_seq;
 }
 
-bool FreeDOM::save_map(const std::string save_map_path)
+void FreeDOM::collect_map_points(bool select_static,
+                                 pcl::PointCloud<pcl::PointXYZ>& pointcloud_point,
+                                 pcl::PointCloud<pcl::PointXYZ>& pointcloud_voxel) const
 {
-    pcl::PointCloud<pcl::PointXYZ> pointcloud_voxel;
-    pcl::PointCloud<pcl::PointXYZ> pointcloud_point;
-
     unsigned int block_idx_size = map.getVoxel2blockMultiples();
     unsigned int voxel_idx_size = map.getSubvoxel2voxelMultiples();
     unsigned int voxel_num = map.getVoxel2blockMultiplesCubed();
@@ -171,14 +170,20 @@ bool FreeDOM::save_map(const std::string save_map_path)
                 continue;
             }
 
-            const StaticVoxel& static_voxel = block_pair.second.getStaticVoxel(i);
-
+            const StaticVoxel& static_voxel = static_block.getStaticVoxel(i);
             PointBias voxel_bias = voxel_size * local_voxel_idx.cast<double>();
 
             Index local_subvoxel_idx(0,0,0);
             for(unsigned int j = 0; j < sub_voxel_num; ++j)
             {
-                if(static_voxel.scan_in_subvoxel[j] == StaticVoxel::NOT_A_SCAN || static_voxel.dynamic_level[j] > DynamicLevel::STATIC)
+                if(static_voxel.scan_in_subvoxel[j] == StaticVoxel::NOT_A_SCAN)
+                {
+                    incrementIdx(local_subvoxel_idx,voxel_idx_size);
+                    continue;
+                }
+
+                const bool is_static = static_voxel.dynamic_level[j] == DynamicLevel::STATIC;
+                if(is_static != select_static)
                 {
                     incrementIdx(local_subvoxel_idx,voxel_idx_size);
                     continue;
@@ -195,6 +200,13 @@ bool FreeDOM::save_map(const std::string save_map_path)
             incrementIdx(local_voxel_idx,block_idx_size);
         }
     }
+}
+
+bool FreeDOM::save_map(const std::string save_map_path)
+{
+    pcl::PointCloud<pcl::PointXYZ> pointcloud_voxel;
+    pcl::PointCloud<pcl::PointXYZ> pointcloud_point;
+    collect_map_points(true, pointcloud_point, pointcloud_voxel);
 
     if(pointcloud_voxel.empty() || pointcloud_point.empty())
         return false;
@@ -206,6 +218,21 @@ bool FreeDOM::save_map(const std::string save_map_path)
     pointcloud_point.width = pointcloud_point.points.size();
     pointcloud_point.height = 1;
     pcl::io::savePCDFileASCII(save_map_path + "static_map_point.pcd", pointcloud_point);
+    return true;
+}
+
+bool FreeDOM::save_dynamic_map(const std::string save_map_path)
+{
+    pcl::PointCloud<pcl::PointXYZ> pointcloud_voxel;
+    pcl::PointCloud<pcl::PointXYZ> pointcloud_point;
+    collect_map_points(false, pointcloud_point, pointcloud_voxel);
+
+    if(pointcloud_point.empty())
+        return false;
+
+    pointcloud_point.width = pointcloud_point.points.size();
+    pointcloud_point.height = 1;
+    pcl::io::savePCDFileASCII(save_map_path + "dynamic_points.pcd", pointcloud_point);
     return true;
 }
 }

@@ -463,9 +463,11 @@ int main(int argc, char** argv)
 
         if (!freedom.save_map(withTrailingSeparator(output)))
             throw std::runtime_error("FreeDOM did not produce any static map points");
+        const bool dynamic_saved = freedom.save_dynamic_map(withTrailingSeparator(output));
 
         const fs::path point_map = output / "static_map_point.pcd";
         const fs::path voxel_map = output / "static_map_voxel.pcd";
+        const fs::path dynamic_map = output / "dynamic_points.pcd";
         const double runtime_seconds = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - started).count();
 
@@ -487,6 +489,8 @@ int main(int argc, char** argv)
         report["static_map_point_points"] = pcdPointCount(point_map);
         report["static_map_voxel"] = voxel_map.filename().string();
         report["static_map_voxel_points"] = pcdPointCount(voxel_map);
+        report["dynamic_points"] = dynamic_saved ? dynamic_map.filename().string() : "";
+        report["dynamic_points_count"] = dynamic_saved ? pcdPointCount(dynamic_map) : 0;
         report["pose_convention"] = "parent_from_sensor";
         std::ofstream report_file(output / "freedom_offline.yaml");
         if (!report_file)
@@ -495,10 +499,12 @@ int main(int argc, char** argv)
         report_file.close();
 
         std::cout << "Saved " << report["static_map_point_points"].as<std::size_t>()
-                  << " static points and " << report["static_map_voxel_points"].as<std::size_t>()
-                  << " voxel points in " << runtime_seconds << " s.\n"
+                  << " static points and " << report["dynamic_points_count"].as<std::size_t>()
+                  << " dynamic points in " << runtime_seconds << " s.\n"
                   << "  " << point_map.string() << "\n"
                   << "  " << voxel_map.string() << "\n";
+        if (dynamic_saved)
+            std::cout << "  " << dynamic_map.string() << "\n";
         return 0;
     }
     catch (const std::exception& error)

@@ -83,7 +83,7 @@ class FreedomOfflineTest(unittest.TestCase):
         result = self.run_tool(session, output)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
-        for name in ('static_map_point.pcd', 'static_map_voxel.pcd',
+        for name in ('static_map_point.pcd', 'static_map_voxel.pcd', 'dynamic_points.pcd',
                      'freedom_offline.yaml', 'freedom_config.yaml',
                      'optimized_poses.txt', 'times.txt'):
             self.assertTrue((output / name).is_file(), name)
@@ -91,12 +91,17 @@ class FreedomOfflineTest(unittest.TestCase):
         self.assertEqual(report['keyframes'], 5)
         self.assertEqual(report['processed_frames'], 5)
         self.assertGreater(report['static_map_point_points'], 0)
+        self.assertEqual(report['dynamic_points'], 'dynamic_points.pcd')
 
         points = read_ascii_pcd(output / 'static_map_point.pcd')
         self.assertGreater(len(points), 0)
         # Cubes at x=5 and x=6 are freed by later scans; the wall at x=20 remains.
         self.assertFalse(np.any(points[:, 0] < 6.9))
         self.assertGreater(np.sum(points[:, 0] > 19.0), 800)
+        dynamic = read_ascii_pcd(output / 'dynamic_points.pcd')
+        self.assertEqual(report['dynamic_points_count'], len(dynamic))
+        self.assertGreater(len(dynamic), 0)
+        self.assertTrue(np.all(dynamic[:, 0] < 6.9))
 
         after = {path.relative_to(session): path.read_bytes()
                  for path in session.rglob('*') if path.is_file()}

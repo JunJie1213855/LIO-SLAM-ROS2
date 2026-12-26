@@ -6,7 +6,7 @@ import uuid
 import numpy as np
 
 
-def show_map(cloud, channels, args, poses):
+def show_map(cloud, channels, args, poses, dynamic_cloud=None):
     try:
         import rerun as rr
         import rerun.blueprint as rrb
@@ -17,7 +17,17 @@ def show_map(cloud, channels, args, poses):
     colors = np.empty((len(points),4), dtype=np.uint8)
     colors[:,:3] = np.rint(np.asarray(cloud.colors)*255).astype(np.uint8)
     colors[:,3] = round(args.alpha*255)
+    dynamic_points = None
+    dynamic_colors = None
+    if dynamic_cloud is not None and not dynamic_cloud.is_empty():
+        dynamic_points = np.asarray(dynamic_cloud.points, dtype=np.float32)
+        dynamic_colors = np.empty((len(dynamic_points), 4), dtype=np.uint8)
+        dynamic_colors[:, :3] = np.rint(np.asarray(dynamic_cloud.colors) * 255).astype(np.uint8)
+        dynamic_colors[:, 3] = round(args.alpha * 255)
     lower, upper = points.min(axis=0), points.max(axis=0)
+    if dynamic_points is not None:
+        lower = np.minimum(lower, dynamic_points.min(axis=0))
+        upper = np.maximum(upper, dynamic_points.max(axis=0))
     if poses:
         lower = np.minimum(lower, poses.positions.min(axis=0)); upper = np.maximum(upper, poses.positions.max(axis=0))
     center = (lower+upper)*.5
@@ -43,6 +53,9 @@ def show_map(cloud, channels, args, poses):
         rr.send_blueprint(blueprint)
     rr.log('world', rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
     rr.log('world/map', rr.Points3D(points, colors=colors, radii=rr.Radius.ui_points(args.point_size*.5)), static=True)
+    if dynamic_points is not None:
+        rr.log('world/dynamic', rr.Points3D(dynamic_points, colors=dynamic_colors,
+                                           radii=rr.Radius.ui_points(args.point_size*.5)), static=True)
     if poses:
         positions = np.asarray(poses.positions, dtype=np.float32)
         rr.log('world/poses', rr.Ellipsoids3D(centers=positions,

@@ -54,8 +54,9 @@ def pose_spheres(positions, radius):
 
 
 class MapWindow:
-    def __init__(self, cloud, channels, args, poses, recolor):
+    def __init__(self, cloud, channels, args, poses, recolor, dynamic_cloud=None):
         self.cloud, self.channels, self.args = cloud, channels, args
+        self.dynamic_cloud = dynamic_cloud
         self.poses, self.recolor = poses, recolor
         self.alpha, self.point_size, self.radius = args.alpha, args.point_size, args.pose_radius
         self.labels = []
@@ -100,6 +101,8 @@ class MapWindow:
         # Never create the renderer's automatic reduced copy of a large cloud.
         if not cloud.is_empty():
             self.scene.scene.add_geometry('map', cloud, self.point_material, False)
+        if self.dynamic_cloud is not None and not self.dynamic_cloud.is_empty():
+            self.scene.scene.add_geometry('map_dynamic', self.dynamic_cloud, self.point_material, False)
         self.lod_cloud = None
         self.lod_active = False
         self.lod_camera = None
@@ -110,6 +113,14 @@ class MapWindow:
         self.pose_material.base_color = [0.05, 1.0, 0.65, 1]
         self.pose_material.base_roughness = 0.7
         bounds = None if cloud.is_empty() else cloud.get_axis_aligned_bounding_box()
+        if self.dynamic_cloud is not None and not self.dynamic_cloud.is_empty():
+            dynamic_bounds = self.dynamic_cloud.get_axis_aligned_bounding_box()
+            if bounds is None:
+                bounds = dynamic_bounds
+            else:
+                bounds = o3d.geometry.AxisAlignedBoundingBox(
+                    np.minimum(bounds.min_bound, dynamic_bounds.min_bound),
+                    np.maximum(bounds.max_bound, dynamic_bounds.max_bound))
         if poses is not None:
             positions = poses.positions
             bounds = o3d.geometry.AxisAlignedBoundingBox(
@@ -139,8 +150,13 @@ class MapWindow:
         panel = gui.Vert(0.35*em, gui.Margins(em, em, em, em))
         panel.background_color = gui.Color(0.07, 0.08, 0.10, 0.95)
         panel.add_child(gui.Label('Map & trajectory'))
-        self.cloud_count_label = gui.Label(f'Cloud: {len(self.cloud.points):,} points')
+        static_name = 'Static' if self.dynamic_cloud is not None else 'Cloud'
+        self.cloud_count_label = gui.Label(f'{static_name}: {len(self.cloud.points):,} points')
         panel.add_child(self.cloud_count_label)
+        self.dynamic_count_label = None
+        if self.dynamic_cloud is not None:
+            self.dynamic_count_label = gui.Label(f'Dynamic: {len(self.dynamic_cloud.points):,} points')
+            panel.add_child(self.dynamic_count_label)
         count = len(self.poses.matrices) if self.poses else 0
         self.pose_count_label = gui.Label(f'Poses: {count:,} (IDs start at 0)')
         panel.add_child(self.pose_count_label)
@@ -159,9 +175,14 @@ class MapWindow:
         self.alpha_slider.double_value = self.alpha
         self.alpha_slider.set_on_value_changed(self.set_alpha)
         panel.add_child(self.alpha_slider)
-        self.cloud_toggle = self.add_checkbox(panel, 'Point cloud')
+        self.cloud_toggle = self.add_checkbox(
+            panel, 'Static points' if self.dynamic_cloud is not None else 'Point cloud')
         self.cloud_toggle.checked = True
         self.cloud_toggle.set_on_checked(lambda _: self.update_point_material())
+        if self.dynamic_cloud is not None:
+            self.dynamic_toggle = self.add_checkbox(panel, 'Dynamic points (red)')
+            self.dynamic_toggle.checked = True
+            self.dynamic_toggle.set_on_checked(lambda _: self._toggle_dynamic())
         self.lod_toggle = self.add_checkbox(panel, 'Interaction LOD (full when idle)')
         self.lod_toggle.checked = self.lod_enabled
         self.lod_toggle.set_on_checked(self.set_lod_enabled)
@@ -316,6 +337,8 @@ class MapWindow:
             self.scene.scene.modify_geometry_material('map', self.point_material)
             if self.scene.scene.has_geometry('map_lod'):
                 self.scene.scene.modify_geometry_material('map_lod', self.point_material)
+            if self.scene.scene.has_geometry('map_dynamic'):
+                self.scene.scene.modify_geometry_material('map_dynamic', self.point_material)
             self._show_map_level()
             self.redraw()
 
@@ -331,6 +354,13 @@ class MapWindow:
         for name, active in [('map', not self.lod_active), ('map_lod', self.lod_active)]:
             if self.scene.scene.has_geometry(name):
                 self.scene.scene.show_geometry(name, visible and active)
+        if self.scene.scene.has_geometry('map_dynamic'):
+            dynamic_visible = self.dynamic_toggle.checked and self.alpha > 0
+            self.scene.scene.show_geometry('map_dynamic', dynamic_visible)
+
+    def _toggle_dynamic(self):
+        self._show_map_level()
+        self.redraw()
 
     def _update_lod_status(self):
         if not hasattr(self, 'lod_status'):
@@ -505,10 +535,10 @@ class MapWindow:
         return gui.Widget.EventCallbackResult.IGNORED
 
 
-def show_map(cloud, channels, args, poses, recolor):
+def show_map(cloud, channels, args, poses, recolor, dynamic_cloud=None):
     app = gui.Application.instance
     app.initialize()
-    view = MapWindow(cloud, channels, args, poses, recolor)
+    view = MapWindow(cloud, channels, args, poses, recolor, dynamic_cloud)
     if args.screenshot is not None:
         ticks = 0
 

@@ -5,11 +5,31 @@ import unittest
 
 import numpy as np
 
-from tools.core.global_map import (load_display_cloud, scalar_colors, set_cloud_colors,
-                                   load_pose_track, read_pose_matrices)
+from tools.core.global_map import (find_dynamic_layer, load_display_cloud, pcd_field_names,
+                                   scalar_colors, set_cloud_colors, load_pose_track,
+                                   read_pose_matrices)
 
 
 class GlobalMapDisplayTest(unittest.TestCase):
+    def test_dynamic_layer_auto_detection_and_explicit_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            static = root / 'static_map_point.pcd'
+            dynamic = root / 'dynamic_points.pcd'
+            static.write_text('POINTS 0\n')
+            self.assertIsNone(find_dynamic_layer(static))
+            dynamic.write_text('POINTS 0\n')
+            self.assertEqual(find_dynamic_layer(static), dynamic.resolve())
+            self.assertIsNone(find_dynamic_layer(static, disabled=True))
+            other = root / 'other.pcd'
+            other.write_text('POINTS 0\n')
+            self.assertEqual(find_dynamic_layer(static, explicit=other), other.resolve())
+            with self.assertRaisesRegex(ValueError, 'differ'):
+                find_dynamic_layer(static, explicit=static)
+            fields = root / 'fields.pcd'
+            fields.write_text('VERSION 0.7\nFIELDS x y z intensity\nDATA binary\n')
+            self.assertEqual(pcd_field_names(fields), ['x', 'y', 'z', 'intensity'])
+
     def test_lod_keeps_coordinates_colors_and_full_source_unchanged(self):
         import open3d as o3d
         from tools.core.map_viewer_gui import lod_indices

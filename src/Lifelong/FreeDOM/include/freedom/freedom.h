@@ -76,8 +76,12 @@ public:
 
     void pointcloud_integrate(const pcl::PointCloud<pcl::PointXYZ>& cloud, const Eigen::Isometry3d& transform);
     bool save_map(const std::string save_map_path);
+    bool save_dynamic_map(const std::string save_map_path);
 
 private:
+    void collect_map_points(bool select_static, pcl::PointCloud<pcl::PointXYZ>& pointcloud_point,
+                            pcl::PointCloud<pcl::PointXYZ>& pointcloud_voxel) const;
+
     // params
     bool enable_raycast_enhancement;
 

@@ -4,9 +4,11 @@
 Displays all finite points by default, without voxel sampling or a point limit.
 Optional sampling creates an intensity-preserving cache; the original PCD is not modified.
 The three desktop viewers share the same point loading, colors and pose reader.
+An optional sibling dynamic_points.pcd is shown as a separate red layer.
 RViz remains available via --viewer.
 """
 import argparse
+import copy
 from dataclasses import dataclass
 import json
 import os
@@ -18,6 +20,9 @@ import time
 
 import numpy as np
 import yaml
+
+
+DYNAMIC_COLOR = np.array([1.0, 0.15, 0.15])
 
 
 def cloud_bounds(path):
@@ -149,6 +154,34 @@ def load_display_cloud(path):
     return cloud, channels
 
 
+def find_dynamic_layer(source, explicit=None, disabled=False):
+    """Resolve an optional dynamic-point layer beside the static/main map."""
+    if disabled:
+        return None
+    if explicit is not None:
+        path = explicit.expanduser().resolve(strict=True)
+        if path == source.resolve():
+            raise ValueError('Dynamic layer must differ from the main point cloud')
+        return path
+    candidate = source.with_name('dynamic_points.pcd')
+    if candidate.is_file() and candidate.resolve() != source.resolve():
+        return candidate.resolve()
+    return None
+
+
+def pcd_field_names(path):
+    with path.open('rb') as stream:
+        for line in stream:
+            words = line.decode('ascii', errors='ignore').strip().split()
+            if not words or words[0].startswith('#'):
+                continue
+            if words[0] == 'FIELDS':
+                return words[1:]
+            if words[0] == 'DATA':
+                break
+    return []
+
+
 def scalar_colors(values):
     """Blue/cyan/green/yellow/red, with robust limits for isolated outliers."""
     finite = np.isfinite(values)
@@ -243,9 +276,9 @@ def load_pose_track(source, explicit=None, pose_format='auto', disabled=False):
     return PoseTrack(path, matrices)
 
 
-def show_open3d(cloud, channels, args, poses=None):
+def show_open3d(cloud, channels, args, poses=None, dynamic_cloud=None):
     from .map_viewer_gui import show_map
-    show_map(cloud, channels, args, poses, set_cloud_colors)
+    show_map(cloud, channels, args, poses, set_cloud_colors, dynamic_cloud)
 
 
 def main():
@@ -254,6 +287,10 @@ def main():
     parser.add_argument('--viewer', choices=['open3d', 'iridescence', 'rerun', 'rviz'], default='open3d')
     parser.add_argument('--color-by', choices=['intensity', 'height'], default='intensity',
                         help='Scalar coloring for the desktop viewers')
+    parser.add_argument('--dynamic-pcd', type=Path,
+                        help='Optional dynamic-point layer; defaults to dynamic_points.pcd beside the main PCD')
+    parser.add_argument('--no-dynamic', action='store_true',
+                        help='Do not auto-load a sibling dynamic_points.pcd')
     parser.add_argument('--check-only', action='store_true', help='Load the display cloud without opening a window')
     parser.add_argument('--screenshot', type=Path, help='Open3D: render one PNG and exit')
     parser.add_argument('--frame', default='map')
@@ -290,20 +327,43 @@ def main():
         parser.error('--screenshot requires --viewer open3d without --check-only')
     if args.rerun_save and (args.viewer != 'rerun' or args.check_only):
         parser.error('--rerun-save requires --viewer rerun without --check-only')
+    if args.dynamic_pcd is not None and args.no_dynamic:
+        parser.error('--dynamic-pcd and --no-dynamic are mutually exclusive')
     started = time.monotonic()
     source = args.pcd.resolve(strict=True)
     count, lower, upper = cloud_bounds(source)
     preview, displayed_points, actual_voxel = prepare_preview(source, count, args.voxel_size, args.max_points)
+    dynamic_source = find_dynamic_layer(source, args.dynamic_pcd, args.no_dynamic)
+    dynamic = None
+    view_lower, view_upper = lower, upper
+    if dynamic_source is not None:
+        dynamic_count, dynamic_lower, dynamic_upper = cloud_bounds(dynamic_source)
+        dynamic_preview, dynamic_displayed, dynamic_voxel = prepare_preview(
+            dynamic_source, dynamic_count, args.voxel_size, args.max_points)
+        dynamic = {'source': str(dynamic_source), 'points': dynamic_count,
+                   'display_source': str(dynamic_preview), 'display_points': dynamic_displayed,
+                   'preview_voxel_size': dynamic_voxel,
+                   'bounds': [dynamic_lower.tolist(), dynamic_upper.tolist()]}
+        view_lower = np.minimum(lower, dynamic_lower)
+        view_upper = np.maximum(upper, dynamic_upper)
     if args.viewer != 'rviz':
         poses = load_pose_track(source, args.poses, args.pose_format, args.no_poses)
         cloud, channels = load_display_cloud(preview)
+        if args.color_by == 'intensity' and 'intensity' not in channels:
+            args.color_by = 'height'
         limits = set_cloud_colors(cloud, channels, args.color_by)
+        dynamic_cloud = None
+        if dynamic is not None:
+            dynamic_cloud, _ = load_display_cloud(dynamic['display_source'])
+            dynamic_cloud.paint_uniform_color(DYNAMIC_COLOR)
+            dynamic['display_points'] = len(dynamic_cloud.points)
         print(json.dumps({'viewer': args.viewer, 'source': str(source), 'points': count,
             'bounds': [lower.tolist(), upper.tolist()], 'display_source': str(preview),
             'display_points': len(cloud.points), 'preview_voxel_size': actual_voxel,
             'color_by': args.color_by, 'color_range': limits, 'alpha': args.alpha,
             'pose_source': str(poses.path) if poses else None,
             'pose_count': len(poses.matrices) if poses else 0,
+            'dynamic_layer': dynamic,
             'interaction_lod': args.lod,
             'load_seconds': round(time.monotonic()-started, 3)}), flush=True)
         if not args.check_only:
@@ -311,14 +371,14 @@ def main():
             if not os.environ.get('DISPLAY') and not args.rerun_save:
                 raise RuntimeError('A desktop DISPLAY is required to open the viewer')
             if args.viewer == 'open3d':
-                show_open3d(cloud, channels, args, poses)
+                show_open3d(cloud, channels, args, poses, dynamic_cloud)
             else:
                 from . import map_viewer_iridescence, map_viewer_rerun
                 backend = map_viewer_iridescence if args.viewer == 'iridescence' else map_viewer_rerun
-                backend.show_map(cloud, channels, args, poses)
+                backend.show_map(cloud, channels, args, poses, dynamic_cloud)
         return
-    center = (lower + upper) / 2
-    distance = max(10., float(np.linalg.norm(upper - lower)) * 1.8)
+    center = (view_lower + view_upper) / 2
+    distance = max(10., float(np.linalg.norm(view_upper - view_lower)) * 1.8)
     root = Path(__file__).resolve().parents[2]
     config = yaml.safe_load((root / 'src/RPGO/ros2/rviz/global_map.rviz').read_text())
     manager = config['Visualization Manager']
@@ -326,9 +386,24 @@ def main():
     view = manager['Views']['Current']
     view['Distance'] = distance
     view['Focal Point'] = dict(zip(['X', 'Y', 'Z'], map(float, center)))
+    static_fields = pcd_field_names(source)
     for display in manager['Displays']:
         if display['Class'] == 'rviz_default_plugins/PointCloud2':
             display['Size (Pixels)'] = args.point_size
+            if 'intensity' not in static_fields:
+                display['Color Transformer'] = 'FlatColor'
+                display['Color'] = '200; 200; 200'
+                display['Use rainbow'] = False
+            if dynamic is not None:
+                dynamic_display = copy.deepcopy(display)
+                dynamic_display['Name'] = 'Dynamic points (red)'
+                dynamic_display['Topic'] = dict(display['Topic'], Value='/saved_map_dynamic')
+                dynamic_display['Color Transformer'] = 'FlatColor'
+                dynamic_display['Color'] = '255; 38; 38'
+                dynamic_display['Use rainbow'] = False
+                dynamic_display['Enabled'] = True
+                manager['Displays'].append(dynamic_display)
+            break
     output = Path(tempfile.mkdtemp(prefix='se3_global_map_'))
     configuration = output / 'map.rviz'
     configuration.write_text(yaml.safe_dump(config, sort_keys=False))
@@ -336,6 +411,8 @@ def main():
               'display_source': str(preview), 'display_points': displayed_points,
               'preview_voxel_size': actual_voxel, 'camera_distance': distance,
               'configuration': str(configuration), 'supervisor_pid': os.getpid()}
+    if dynamic is not None:
+        status['dynamic_layer'] = dynamic
     print(json.dumps(status, ensure_ascii=False), flush=True)
     if args.check_only:
         return
@@ -360,6 +437,11 @@ def main():
                 '-p', 'file_name:=' + str(preview), '-p', 'tf_frame:=' + args.frame,
                 '-p', f'interval_ms:={args.interval_ms}']),
         ]
+        if dynamic is not None:
+            commands.append(('dynamic_publisher', ['ros2', 'run', 'pcl_ros', 'pcd_to_pointcloud', '--ros-args',
+                '-r', '__node:=saved_map_dynamic_publisher', '-r', 'cloud_pcd:=/saved_map_dynamic',
+                '-p', 'file_name:=' + dynamic['display_source'], '-p', 'tf_frame:=' + args.frame,
+                '-p', f'interval_ms:={args.interval_ms}']))
         for name, command in commands:
             handle = (output / f'{name}.log').open('w'); handles.append(handle)
             process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
@@ -368,8 +450,9 @@ def main():
         print('Status and logs:', output, flush=True)
         while not interrupted and all(p.poll() is None for p in processes):
             time.sleep(0.2)
-        if processes[1].poll() not in (None, 0):
-            raise RuntimeError(f'PCD publisher failed; see {output / "publisher.log"}')
+        for (name, _), process in zip(commands, processes):
+            if name != 'rviz' and process.poll() not in (None, 0):
+                raise RuntimeError(f'{name} failed; see {output / (name + ".log")}')
     finally:
         for process in reversed(processes):
             if process.poll() is None:
@@ -381,5 +464,3 @@ def main():
                     process.wait(timeout=10)
         for handle in handles:
             handle.close()
-
-
