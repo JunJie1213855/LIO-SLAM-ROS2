@@ -19,6 +19,24 @@ struct Result
 class Harness : public SuperLIO
 {
 public:
+#ifdef SUPERLIO_TEST_DALIO
+  void checkDenseFallback()
+  {
+    map_undistort_.reset(new PointCloudType(*ds_undistort_));
+    ds_undistort_->resize(4);
+    Observe();
+    require(plane_observation_count_ > 4, "DALIO did not replace exhausted coarse pool with dense points");
+    require(kf_->GetCov().allFinite(), "dense fallback corrupted covariance");
+    const auto before_pose=kf_->GetSE3();
+    const auto before_cov=kf_->GetCov();
+    dalio_min_eigenvalue_=1e12; // Force every pose direction into the weak subspace.
+    Observe();
+    require((kf_->GetSE3().matrix()-before_pose.matrix()).norm()<1e-5,
+            "all-weak measurements moved the state");
+    require((kf_->GetCov()-before_cov).norm()<1e-5,
+            "all-weak measurements falsely reduced covariance");
+  }
+#endif
   Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iterations)
   {
     ESKF::Options options; options.num_iterations_=5; options.quit_eps_=all_iterations ? 0.0 : 1e-6;
@@ -41,6 +59,9 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iteratio
   rclcpp::NodeOptions options;
   options.use_intra_process_comms(true);
   options.parameter_overrides({
+#ifdef SUPERLIO_TEST_DALIO
+    {"lio.dalio.enable",true},
+#endif
     {"lio.sensor.voxel_fliter_size",.25},
     {"lio.hash_map.vox_resolution",.5}, {"lio.hash_map.hash_capacity",10000},
     {"lio.output.pub_step",1}, {"slam.keyframe.enable",false},
@@ -81,6 +102,8 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iteratio
     require(counts.back().observation_count == result.planes, "last iteration count differs from accumulated residuals");
     if (map.empty()) require(counts.size() == 2, "early convergence published nonexistent iterations");
   }
+
+#ifndef SUPERLIO_TEST_DALIO
   require(cloud && metrics, "observation diagnostics were not published");
   require(cloud->width * cloud->height == result.planes, "diagnostic plane count differs from ESKF");
   require(metrics->data.size() == 17 && metrics->data[2] == result.planes && metrics->data[3] == 0,
@@ -91,10 +114,14 @@ Result run(const VV3 &map, const VV3 &scan, const V3 &initial, bool all_iteratio
     std::memcpy(&rgb, cloud->data.data() + i * cloud->point_step + 12, sizeof(rgb));
     require(kind == 1 && rgb == 0x0000ffU, "diagnostics contain non-plane or non-blue points");
   }
+#endif
   require(result.after.allFinite() && result.pose.matrix().allFinite(), "ESKF became non-finite");
   require((result.after-result.after.transpose()).norm()<1e-6, "covariance lost symmetry");
   Eigen::SelfAdjointEigenSolver<ESKF::COV> eig(result.after);
   require(eig.info()==Eigen::Success && eig.eigenvalues().minCoeff()>-1e-6, "covariance lost positive semidefiniteness");
+#ifdef SUPERLIO_TEST_DALIO
+  if (all_iterations && result.planes > 0) lio.checkDenseFallback();
+#endif
   return result;
 }
 

@@ -69,3 +69,9 @@
     lio.output.pub_step: 1
 
     lio.eva.timer: true
+
+    # Experimental DALIO: unweighted pose H^T H minimum-eigenvalue criterion only.
+    lio.dalio.enable: false
+    lio.dalio.min_eigenvalue: 20.0
+    lio.dalio.batch_size: 256
+    lio.dalio.dense_max_points: 8000

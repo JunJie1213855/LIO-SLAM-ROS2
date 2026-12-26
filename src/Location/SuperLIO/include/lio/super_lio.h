@@ -54,6 +54,7 @@ namespace LI2Sup
     void Propagation_Undistort();
     void DownSample();
     void Observe();
+    void ObserveDalio();
     virtual void UpdateMap();
     virtual void Output();
     void caceData();
@@ -69,6 +70,9 @@ namespace LI2Sup
     OctVoxMapType::Ptr ivox_;
     double last_local_map_stamp_ = -1.0;
     VoxelGridClosest<BASIC::PointType> voxel_grid_fliter_;
+    bool dalio_enable_ = false;
+    int dalio_batch_size_ = 256, dalio_dense_budget_ = 8000;
+    double dalio_min_eigenvalue_ = 20.0;
     bool adaptive_downsample_ = false;
     std::unique_ptr<AdaptiveVoxelFilter> adaptive_voxel_filter_;
     AdaptiveVoxelStats adaptive_voxel_stats_;

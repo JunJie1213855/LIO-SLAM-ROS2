@@ -243,3 +243,32 @@ ros2 launch super_lio_slam relocation.launch.py \
 此模式的零偏和初速度从 `relocation.initial_gyro_bias_rad_s`、`relocation.initial_accel_bias_m_s2`、`relocation.initial_velocity_local_m_s` 读取，默认零值。初速度在局部 S 系，零偏在 IMU 系。已知标定和初速度时应填写实际值，运动中启动的精度受这些初值影响。参考地图重力对齐提供目标坐标系的重力方向，当前 IMU 姿态由消息提供。
 
 没有有效姿态消息时，默认模式显示 `WAITING_FOR_IMU_ORIENTATION`。加载有效初值后进入 `LOCAL_TRACKING`。显式选择 `stationary` 时可使用静止样本估计姿态与陀螺仪零偏。
+
+## 实验：GenZ 采样 + DALIO 批选择与方向抑制
+
+仅 SuperLIO 前端支持此实验分支，默认关闭。现成的 [vlp16_narrowide_dalio.yaml](config/common/vlp16_narrowide_dalio.yaml) 开启实验模式；普通 `vlp16_narrowide.yaml` 保持关闭。工作区根目录运行：
+
+```bash
+source install/setup.sh
+ros2 launch super_lio_slam lio.launch.py \
+  sensor_config:="$PWD/src/Location/SuperLIO/config/common/vlp16_narrowide_dalio.yaml" \
+  use_sim_time:=true rviz:=true
+```
+
+在其他传感器 YAML 的 `ros__parameters` 下同样可以添加：
+
+```yaml
+lio.downsample.mode: adaptive
+lio.dalio.enable: true
+lio.dalio.min_eigenvalue: 20.0
+lio.dalio.batch_size: 256
+lio.dalio.dense_max_points: 8000
+```
+
+使用未加权 6×6 位姿 `H^T H` 的最小特征值决定是否继续处理候选批次；不使用条件数、特征值比例或其他退化判据。256 是每批候选点数，不是有效残差数。固定种子打乱候选顺序，以减轻体素哈希遍历顺序偏置。
+
+初次线性化信息不足时，用更密的 d/2 入图点云替换候选池（最多 8000 点），重新选择，不重复累计两个分辨率。后续迭代若选中前缀信息下降，先使用池中全部候选，再按同一特征值门限投影雅可比；被移除的敏感度通过传播先验协方差膨胀逐行噪声。整个扫描仅调用一次迭代 ESKF；地图仍使用原有完整视场入图云。此处逐行噪声模型是实验近似，不保证长期退化下不漂移。
+
+日志 `DALIO` 输出候选池大小、已选候选数、有效平面数、是否切换密集池、最小特征值和弱方向数。`/lio/observation/count` 持续输出每轮关联有效平面数（投影前），不是可靠方向数。实验分支暂不发布逐点残差诊断和旧 metrics；请使用 count 和 DALIO 日志。关闭 `lio.dalio.enable` 恢复原有路径。修改启动参数后须重启；阈值 20 是复现实验起点，尚未通过真实数据标定。
+
+首版批内关联采用串行实现，目的是先验证选点与抑制的正确性；尚未优化批内并行，不能据此预先承诺运行时间下降。真实数据对比请由用户运行，并同时检查轨迹误差、弱方向持续时间和处理耗时。

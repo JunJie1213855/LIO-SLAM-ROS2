@@ -2,6 +2,8 @@
 #include "lio/super_lio.h"
 
 #include <sys/resource.h>
+#include <Eigen/Eigenvalues>
+#include <random>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -112,6 +114,12 @@ namespace LI2Sup
                 mode.c_str(), g_voxel_fliter_size,
                 adaptive_downsample_ ? " estimation=d mapping=d/2 (GenZ-LIO)" : " estimation=mapping");
 
+    dalio_enable_ = data_wrapper_->declare_parameter<bool>("lio.dalio.enable", false, startup_only);
+    dalio_batch_size_ = data_wrapper_->declare_parameter<int>("lio.dalio.batch_size", 256, startup_only);
+    dalio_dense_budget_ = data_wrapper_->declare_parameter<int>("lio.dalio.dense_max_points", 8000, startup_only);
+    dalio_min_eigenvalue_ = data_wrapper_->declare_parameter<double>("lio.dalio.min_eigenvalue", 20.0, startup_only);
+    if (dalio_batch_size_ < 1 || dalio_dense_budget_ < 1 || !std::isfinite(dalio_min_eigenvalue_) || dalio_min_eigenvalue_ <= 0)
+      throw std::invalid_argument("Invalid lio.dalio parameters");
     RCLCPP_INFO(data_wrapper_->get_logger(), "LIO observation: point_to_plane");
     // 有诊断订阅者时才复制残差/雅可比，不修改 ESKF 的门限或权重。
     observation_points_pub_ = data_wrapper_->create_publisher<sensor_msgs::msg::PointCloud2>(
@@ -586,6 +594,7 @@ namespace LI2Sup
 
   void SuperLIO::Observe()
   {
+    if (dalio_enable_) { ObserveDalio(); return; }
     const uint64_t scan_id = ++observation_scan_id_;
     // 观测只直接约束 6 维位姿；速度、零偏和重力通过 ESKF 的交叉协方差间接得到修正。
     size_t ptsize = ds_undistort_->size();
@@ -730,6 +739,145 @@ namespace LI2Sup
 
     if (capture) PublishObservationDiagnostics(prior_pose);
     frame_num_++;
+  }
+
+
+  void SuperLIO::ObserveDalio()
+  {
+    // Experimental DALIO path: select measurements first, then ONE iterated update.
+    struct Row { V3 point; std::array<double,4> plane; V6d J; double residual; };
+    const auto scan_id = ++observation_scan_id_;
+    const SE3 prior_pose = kf_->GetSE3();
+    const auto prior_cov = kf_->GetCov();
+    BASIC::CloudPtr pool = ds_undistort_;
+    std::vector<std::size_t> selected;
+    std::vector<Row> rows;
+    auto associate = [&](const SE3 &pose, const PointType &pt, Row &row) {
+      row.point = pt.getVector3fMap();
+      const V3 world = pose * row.point;
+      KNNHeapType neighbors;
+      ivox_->getTopK(world, neighbors);
+      if (neighbors.count < 4 || !calc_plane_coeff(neighbors.count, neighbors.points_, row.plane)) return false;
+      scalar error;
+      if (!compute_error(row.plane, world, row.point.norm(), error)) return false;
+      V3d normal(row.plane[0], row.plane[1], row.plane[2]);
+      row.J.head<3>() = row.point.cast<double>().cross(pose.R_.transpose().cast<double>() * normal);
+      row.J.tail<3>() = normal;
+      row.residual = error;
+      return row.J.allFinite() && std::isfinite(row.residual);
+    };
+    auto select = [&](const SE3 &selection_pose) {
+      selected.clear(); rows.clear();
+      std::vector<std::size_t> order(pool->size());
+      std::iota(order.begin(), order.end(), 0);
+      std::mt19937 rng(47); // Reproducible spatial mixing rather than hash iteration prefixes.
+      std::shuffle(order.begin(), order.end(), rng);
+      M6d information = M6d::Zero();
+      for (std::size_t start=0; start<order.size(); start+=dalio_batch_size_) {
+        const auto end=std::min(order.size(), start+static_cast<std::size_t>(dalio_batch_size_));
+        for (auto k=start;k<end;++k) {
+          Row row;
+          selected.push_back(order[k]);
+          if (associate(selection_pose, (*pool)[order[k]], row)) {
+            information.noalias() += row.J * row.J.transpose();
+            rows.push_back(row);
+          }
+        }
+        Eigen::SelfAdjointEigenSolver<M6d> eig(information);
+        if (eig.info()==Eigen::Success && eig.eigenvalues()[0]>=dalio_min_eigenvalue_) return true;
+      }
+      return false;
+    };
+    ivox_->reset_max_group();
+    bool sufficient=select(prior_pose);
+    bool dense=false;
+    // Replace the coarse candidate pool: never accumulate overlapping resolutions twice.
+    if (!sufficient && map_undistort_ && map_undistort_->size()>pool->size()) {
+      pool.reset(new PointCloudType(*map_undistort_));
+      if (pool->size()>static_cast<std::size_t>(dalio_dense_budget_)) {
+        std::mt19937 rng(47);
+        std::shuffle(pool->points.begin(),pool->points.end(),rng);
+        pool->resize(dalio_dense_budget_);
+      }
+      if (pool->size()>ds_undistort_->size()) { dense=true; sufficient=select(prior_pose); }
+      else { pool=ds_undistort_; sufficient=select(prior_pose); }
+    }
+    if (pool->empty()) { plane_observation_count_=0; return; }
+    uint32_t iteration=0;
+    double weakest=0;
+    int weak_dimensions=6;
+    kf_->UpdateObserve([&](const ESKF::KFState &state, M6 &A, V6 &b) {
+      // First linearization reuses selection associations; subsequent ones re-associate.
+      if (iteration) {
+        rows.clear();
+        for (auto index:selected) {
+          Row row;
+          if (associate(state.pose,(*pool)[index],row)) rows.push_back(row);
+        }
+      }
+      M6d geometry=M6d::Zero();
+      for (const auto &row:rows) geometry.noalias()+=row.J*row.J.transpose();
+      Eigen::SelfAdjointEigenSolver<M6d> eig(geometry);
+      // A prefix may lose information after relinearization: exhaust the pool
+      // before suppressing any direction. All rows are rebuilt, never appended twice.
+      if (eig.info()==Eigen::Success && eig.eigenvalues()[0]<dalio_min_eigenvalue_ && selected.size()<pool->size()) {
+        selected.resize(pool->size()); std::iota(selected.begin(),selected.end(),0);
+        rows.clear(); geometry.setZero();
+        for (auto index:selected) { Row row;
+          if (associate(state.pose,(*pool)[index],row)) {
+            geometry.noalias()+=row.J*row.J.transpose(); rows.push_back(row);
+          }
+        }
+        eig.compute(geometry);
+      }
+      if (!dense && eig.info()==Eigen::Success && eig.eigenvalues()[0]<dalio_min_eigenvalue_ &&
+          map_undistort_ && map_undistort_->size()>pool->size() &&
+          static_cast<std::size_t>(dalio_dense_budget_)>pool->size()) {
+        pool.reset(new PointCloudType(*map_undistort_));
+        if (pool->size()>static_cast<std::size_t>(dalio_dense_budget_)) {
+          std::mt19937 rng(47); std::shuffle(pool->points.begin(),pool->points.end(),rng);
+          pool->resize(dalio_dense_budget_);
+        }
+        dense=true; select(state.pose);
+        geometry.setZero();
+        for (const auto &row:rows) geometry.noalias()+=row.J*row.J.transpose();
+        eig.compute(geometry);
+      }
+      M6d projector=M6d::Zero();
+      weak_dimensions=0;
+      if (eig.info()==Eigen::Success) {
+        weakest=eig.eigenvalues()[0];
+        for(int i=0;i<6;++i) {
+          if(eig.eigenvalues()[i]>=dalio_min_eigenvalue_)
+            projector.noalias()+=eig.eigenvectors().col(i)*eig.eigenvectors().col(i).transpose();
+          else ++weak_dimensions;
+        }
+      } else { weakest=0; weak_dimensions=6; }
+      // Transport the original propagated covariance to the current iteration chart.
+      ESKF::COV transport=ESKF::COV::Identity();
+      const V3 angle=(SO3(prior_pose.R_).inverse()*SO3(state.pose.R_)).log_vee();
+      transport.template block<3,3>(0,0)=M3::Identity()-0.5*SO3::hat(angle);
+      const M6d pose_cov=(transport*prior_cov*transport.transpose()).template topLeftCorner<6,6>().cast<double>();
+      M6d sum=M6d::Zero(); V6d gradient=V6d::Zero();
+      for(const auto &row:rows) {
+        const V6d projected=projector*row.J;
+        const V6d removed=row.J-projected;
+        const double variance=0.001+std::max(0.0,removed.dot(pose_cov*removed));
+        sum.noalias()+=projected*projected.transpose()/variance;
+        gradient.noalias()-=projected*row.residual/variance;
+      }
+      A=sum.cast<scalar>(); b=gradient.cast<scalar>();
+      plane_observation_count_=rows.size();
+      super_lio_slam::msg::ObservationCount count;
+      count.header.stamp=rclcpp::Time(static_cast<int64_t>(std::llround(measures_.lidar.end_time*1e9)));
+      count.header.frame_id="world"; count.scan_id=scan_id; count.iteration=++iteration;
+      count.input_points=pool->size(); count.observation_count=rows.size();
+      observation_count_pub_->publish(count);
+    });
+    RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(),*data_wrapper_->get_clock(),2000,
+      "DALIO: pool=%zu selected=%zu valid=%zu dense=%d lambda_min=%.6f weak=%d threshold=%.3f",
+      pool->size(),selected.size(),rows.size(),dense,weakest,weak_dimensions,dalio_min_eigenvalue_);
+    ++frame_num_;
   }
 
   void SuperLIO::PublishObservationDiagnostics(const SE3 &prior_pose)
