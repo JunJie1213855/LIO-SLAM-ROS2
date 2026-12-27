@@ -5,6 +5,7 @@
 #include <Eigen/Eigenvalues>
 #include <random>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -275,13 +276,21 @@ namespace LI2Sup
     if (g_time_eva)
     {
       time_record_.Evaluate([this]()
-                            { Propagation_Undistort(); }, "[Undistort]");
+                            {
+                              time_record_.Evaluate([this]()
+                                                    { Propagation_Undistort(); }, "[undistort]");
+                              time_record_.Evaluate([this]()
+                                                    { DownSample(); }, "[downsample_avg]");
+                              time_record_.Evaluate([this]()
+                                                    { Observe(); }, "[Observe]");
+                              time_record_.Evaluate([this]()
+                                                    { UpdateMap(); }, "[map_update]");
+                            }, "[StateProcess]");
       time_record_.Evaluate([this]()
-                            { DownSample(); }, "[DownSample]");
-      time_record_.Evaluate([this]()
-                            { Observe(); }, "[Observe]");
-      time_record_.Evaluate([this]()
-                            { UpdateMap(); }, "[UpdateMap]");
+                            {
+                              Output();
+                              caceData();
+                            }, "[Output]");
     }
     else
     {
@@ -289,9 +298,9 @@ namespace LI2Sup
       DownSample();
       Observe();
       UpdateMap();
+      Output();
+      caceData();
     }
-    Output();
-    caceData();
   }
 
   void SuperLIO::caceData()
@@ -634,6 +643,9 @@ namespace LI2Sup
     uint32_t iteration = 0;
     const SE3 prior_pose = kf_->GetSE3();
 
+    std::chrono::steady_clock::time_point update_start;
+    if (g_time_eva)
+      update_start = std::chrono::steady_clock::now();
     kf_->UpdateObserve([&, this](const ESKF::KFState &kf_state, M6 &HTVH, V6 &HTVr)
                        {
     const SE3 pose = kf_state.pose;
@@ -738,6 +750,11 @@ namespace LI2Sup
     effect_knn_num_ = _effect_knn_num;
 
     });
+    if (g_time_eva)
+      time_record_.AddSample(
+          "[state_estimation]",
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - update_start).count());
 
     if (capture) PublishObservationDiagnostics(prior_pose);
     frame_num_++;
@@ -767,6 +784,8 @@ namespace LI2Sup
     BASIC::CloudPtr pool = ds_undistort_;
     std::vector<std::size_t> selected;
     std::vector<Row> rows;
+
+    // 使用位姿和平面法向量计算雅克比矩阵
     auto associate = [&](const SE3 &pose, const PointType &pt, Row &row) {
       row.point = pt.getVector3fMap();
       const V3 world = pose * row.point;
@@ -775,16 +794,43 @@ namespace LI2Sup
       if (neighbors.count < 4 || !calc_plane_coeff(neighbors.count, neighbors.points_, row.plane)) return false;
       scalar error;
       if (!compute_error(row.plane, world, row.point.norm(), error)) return false;
-      int nearest = 0;
-      for (int k = 1; k < neighbors.count; ++k)
-        if (neighbors.dist2_[k] < neighbors.dist2_[nearest]) nearest = k;
-      row.nearest = neighbors.points_[nearest];
+      if (capture) {
+        int nearest = 0;
+        for (int k = 1; k < neighbors.count; ++k)
+          if (neighbors.dist2_[k] < neighbors.dist2_[nearest]) nearest = k;
+        row.nearest = neighbors.points_[nearest];
+      }
       V3d normal(row.plane[0], row.plane[1], row.plane[2]);
       row.J.head<3>() = row.point.cast<double>().cross(pose.R_.transpose().cast<double>() * normal);
       row.J.tail<3>() = normal;
       row.residual = error;
       return row.J.allFinite() && std::isfinite(row.residual);
     };
+    std::vector<Row> batch_rows;
+    std::vector<uint8_t> batch_valid;
+    // Compute associations in parallel, then merge in the original batch order so
+    // the deterministic shuffled order and the early-stop threshold are preserved.
+    auto associate_indices = [&](const SE3 &pose, const std::vector<std::size_t> &indices,
+                                 std::size_t begin, std::size_t end) {
+      const std::size_t count = end - begin;
+      batch_rows.resize(count);
+      batch_valid.assign(count, 0);
+      if (count == 0)
+        return;
+      tbb::parallel_for(tbb::blocked_range<std::size_t>(0, count),
+                        [&](const tbb::blocked_range<std::size_t> &range) {
+        for (std::size_t i = range.begin(); i < range.end(); ++i) {
+          Row row;
+          row.source = indices[begin + i];
+          if (associate(pose, (*pool)[row.source], row)) {
+            batch_rows[i] = std::move(row);
+            batch_valid[i] = 1;
+          }
+        }
+      });
+    };
+
+    // 利用现在的位姿，计算观测矩阵和特征值，分批次计算特征值，直到大于阈值
     auto select = [&](const SE3 &selection_pose) {
       selected.clear(); rows.clear();
       std::vector<std::size_t> order(pool->size());
@@ -792,21 +838,27 @@ namespace LI2Sup
       std::mt19937 rng(47); // Reproducible spatial mixing rather than hash iteration prefixes.
       std::shuffle(order.begin(), order.end(), rng);
       M6d information = M6d::Zero();
-      for (std::size_t start=0; start<order.size(); start+=dalio_batch_size_) {
+
+      // 计算
+      for (std::size_t start=0; start<order.size(); start+=dalio_batch_size_)
+      { // 批次循环，并且判断阈值
         const auto end=std::min(order.size(), start+static_cast<std::size_t>(dalio_batch_size_));
-        for (auto k=start;k<end;++k) {
-          Row row; row.source = order[k];
-          selected.push_back(order[k]);
-          if (associate(selection_pose, (*pool)[order[k]], row)) {
-            information.noalias() += row.J * row.J.transpose();
-            rows.push_back(row);
-          }
+        associate_indices(selection_pose, order, start, end);
+        for (std::size_t k=0;k<batch_rows.size();++k) {
+          selected.push_back(order[start + k]);
+          if (!batch_valid[k])
+            continue;
+          information.noalias() += batch_rows[k].J * batch_rows[k].J.transpose();
+          rows.push_back(std::move(batch_rows[k]));
         }
         Eigen::SelfAdjointEigenSolver<M6d> eig(information);
         if (eig.info()==Eigen::Success && eig.eigenvalues()[0]>=dalio_min_eigenvalue_) return true;
       }
       return false;
     };
+    std::chrono::steady_clock::time_point select_start;
+    if (g_time_eva)
+      select_start = std::chrono::steady_clock::now();
     ivox_->reset_max_group();
     bool sufficient=select(prior_pose);
     bool dense=false;
@@ -821,6 +873,11 @@ namespace LI2Sup
       if (pool->size()>ds_undistort_->size()) { dense=true; sufficient=select(prior_pose); }
       else { pool=ds_undistort_; sufficient=select(prior_pose); }
     }
+    if (g_time_eva)
+      time_record_.AddSample(
+          "[batch_select]",
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - select_start).count());
     if (pool->empty()) {
       plane_observation_count_ = 0;
       if (capture) PublishObservationDiagnostics(kf_->GetSE3());
@@ -829,14 +886,16 @@ namespace LI2Sup
     uint32_t iteration=0;
     double weakest=0;
     int weak_dimensions=6;
+    std::chrono::steady_clock::time_point update_start;
+    if (g_time_eva)
+      update_start = std::chrono::steady_clock::now();
     kf_->UpdateObserve([&](const ESKF::KFState &state, M6 &A, V6 &b) {
       // First linearization reuses selection associations; subsequent ones re-associate.
       if (iteration) {
         rows.clear();
-        for (auto index:selected) {
-          Row row; row.source = index;
-          if (associate(state.pose,(*pool)[index],row)) rows.push_back(row);
-        }
+        associate_indices(state.pose, selected, 0, selected.size());
+        for (std::size_t i=0;i<batch_rows.size();++i)
+          if (batch_valid[i]) rows.push_back(std::move(batch_rows[i]));
       }
       M6d geometry=M6d::Zero();
       for (const auto &row:rows) geometry.noalias()+=row.J*row.J.transpose();
@@ -846,10 +905,12 @@ namespace LI2Sup
       if (eig.info()==Eigen::Success && eig.eigenvalues()[0]<dalio_min_eigenvalue_ && selected.size()<pool->size()) {
         selected.resize(pool->size()); std::iota(selected.begin(),selected.end(),0);
         rows.clear(); geometry.setZero();
-        for (auto index:selected) { Row row; row.source = index;
-          if (associate(state.pose,(*pool)[index],row)) {
-            geometry.noalias()+=row.J*row.J.transpose(); rows.push_back(row);
-          }
+        associate_indices(state.pose, selected, 0, selected.size());
+        for (std::size_t i=0;i<batch_rows.size();++i) {
+          if (!batch_valid[i])
+            continue;
+          geometry.noalias() += batch_rows[i].J * batch_rows[i].J.transpose();
+          rows.push_back(std::move(batch_rows[i]));
         }
         eig.compute(geometry);
       }
@@ -888,18 +949,29 @@ namespace LI2Sup
         observation_samples_.assign(pool->size(), ObservationSample{});
       }
       M6d sum=M6d::Zero(); V6d gradient=V6d::Zero();
-      for(const auto &row:rows) {
-        const V6d projected=projector*row.J;
-        const V6d removed=row.J-projected;
-        const double variance=0.001+std::max(0.0,removed.dot(pose_cov*removed));
-        sum.noalias()+=projected*projected.transpose()/variance;
-        gradient.noalias()-=projected*row.residual/variance;
-        if (capture) {
-          observation_samples_[row.source] = ObservationSample{1, row.residual, 1.0 / variance, projected};
-          points_body_v3_[row.source] = row.point;
-          abcd_vec_[row.source] = row.plane;
-          diagnostic_nearest_targets_[row.source] = row.nearest;
+      tbb::enumerable_thread_specific<ThreadACC> tls_acc;
+      tbb::parallel_for(
+        tbb::blocked_range<std::size_t>(0, rows.size()),
+        [&](const tbb::blocked_range<std::size_t> &range) {
+        auto &local_acc = tls_acc.local();
+        for (std::size_t i=range.begin(); i<range.end(); ++i) {
+          const auto &row=rows[i];
+          const V6d projected=projector*row.J;
+          const V6d removed=row.J-projected;
+          const double variance=0.001+std::max(0.0,removed.dot(pose_cov*removed));
+          local_acc.HTVH.noalias()+=projected*projected.transpose()/variance;
+          local_acc.HTVr.noalias()-=projected*row.residual/variance;
+          if (capture) {
+            observation_samples_[row.source] = ObservationSample{1, row.residual, 1.0 / variance, projected};
+            points_body_v3_[row.source] = row.point;
+            abcd_vec_[row.source] = row.plane;
+            diagnostic_nearest_targets_[row.source] = row.nearest;
+          }
         }
+      });
+      for (const auto &local_acc : tls_acc) {
+        sum += local_acc.HTVH;
+        gradient += local_acc.HTVr;
       }
       A=sum.cast<scalar>(); b=gradient.cast<scalar>();
       plane_observation_count_=rows.size();
@@ -910,6 +982,11 @@ namespace LI2Sup
       count.min_eigenvalue=weakest;
       observation_count_pub_->publish(count);
     });
+    if (g_time_eva)
+      time_record_.AddSample(
+          "[state_estimation]",
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - update_start).count());
     if (capture) PublishObservationDiagnostics(prior_pose);
     RCLCPP_INFO_THROTTLE(data_wrapper_->get_logger(),*data_wrapper_->get_clock(),2000,
       "DALIO: pool=%zu selected=%zu valid=%zu dense=%d lambda_min=%.6f weak=%d threshold=%.3f",

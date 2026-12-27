@@ -2,11 +2,14 @@
 #define TIMER_H_
 
 #include <glog/logging.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <numeric>
 #include <string>
+#include <vector>
 
 class Timer {
  public:
@@ -22,13 +25,17 @@ class Timer {
 
   template <class F>
   void Evaluate(F&& func, const std::string& func_name) {
-    auto t1 = std::chrono::high_resolution_clock::now();
+    auto t1 = std::chrono::steady_clock::now();
     std::forward<F>(func)();
-    auto t2 = std::chrono::high_resolution_clock::now();
+    auto t2 = std::chrono::steady_clock::now();
     auto time_used =
         std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1)
             .count() *
         1000;
+    AddSample(func_name, time_used);
+  }
+
+  void AddSample(const std::string& func_name, double time_used) {
     if (records_.find(func_name) != records_.end()) {
       records_[func_name].time_usage_in_ms_.emplace_back(time_used);
     } else {
@@ -39,12 +46,26 @@ class Timer {
   void PrintAll() {
     LOG(INFO) << ">>> ===== Printing run time =====";
     for (const auto& r : records_) {
-      double time_temp = std::accumulate(r.second.time_usage_in_ms_.begin(),
-                                        r.second.time_usage_in_ms_.end(),
-                                        0.0) /
-                        double(r.second.time_usage_in_ms_.size());
-      LOG(INFO) << "> [ " << r.first << " ] average time usage: " << time_temp
-                << " ms , called times: " << r.second.time_usage_in_ms_.size();
+      const auto& samples = r.second.time_usage_in_ms_;
+      if (samples.empty())
+        continue;
+      const double total = std::accumulate(samples.begin(), samples.end(), 0.0);
+      auto sorted = samples;
+      std::sort(sorted.begin(), sorted.end());
+      const double median = sorted.size() % 2
+                                ? sorted[sorted.size() / 2]
+                                : 0.5 * (sorted[sorted.size() / 2 - 1] +
+                                         sorted[sorted.size() / 2]);
+      const auto p95_index = std::min(
+          sorted.size() - 1,
+          static_cast<std::size_t>(std::ceil(0.95 * sorted.size())) - 1);
+      LOG(INFO) << "> [ " << r.first << " ] average time usage: "
+                << total / double(samples.size())
+                << " ms , called times: " << samples.size();
+      LOG(INFO) << "> [ " << r.first << " ] median: " << median
+                << " ms, p95: " << sorted[p95_index]
+                << " ms, max: " << sorted.back()
+                << " ms, total: " << total << " ms";
     }
   }
 
