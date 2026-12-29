@@ -1,5 +1,4 @@
 #include "OfflineSession.hpp"
-#include "Scancontext.h"
 #include "rpgo/core/Backend.hpp"
 #include "StageTiming.hpp"
 #include "rpgo/core/CoarseRegistration.hpp"
@@ -52,7 +51,7 @@ YAML::Node parameters(const fs::path &p) {
 Settings settings(const fs::path &root, YAML::Node provenance) {
   Settings s;
   auto b = parameters(root / "backend/nclt.yaml"), r = parameters(root / "registration/nclt.yaml"),
-       a = parameters(root / "adapter/se3_lio_nclt.yaml"),
+       a = parameters(root / "adapter/nclt.yaml"),
        d = parameters(root / "descriptor/nclt.yaml");
   provenance["backend"] = YAML::Clone(b);
   provenance["registration"] = YAML::Clone(r);
@@ -119,12 +118,6 @@ Settings settings(const fs::path &root, YAML::Node provenance) {
 #undef R
 #define D(member, name) field(d, name, s.member)
   D(descriptor, "descriptor");
-  D(sc_num_rings, "sc_num_rings");
-  D(sc_num_sectors, "sc_num_sectors");
-  D(sc_max_radius, "sc_max_radius");
-  D(sc_lidar_height, "sc_lidar_height");
-  D(sc_candidate_count, "sc_candidate_count");
-  D(sc_distance_threshold, "sc_distance_threshold");
   D(solid_candidate_count, "solid_candidate_count");
   D(solid_min_similarity, "solid_min_similarity");
   D(solid_num_range, "solid_num_range");
@@ -338,7 +331,7 @@ void saveSessionData(const fs::path &session, const fs::path &output, size_t cou
                      const YAML::Node &source_manifest, const Settings &s, bool incremental) {
   if (!incremental) {
     for (const auto &[directory, extension] :
-         {std::pair{"Scans", ".pcd"}, std::pair{"SCs", ".scd"}, std::pair{"SOLiDs", ".txt"}}) {
+         {std::pair{"Scans", ".pcd"}, std::pair{"SOLiDs", ".txt"}}) {
       const auto input = session / directory;
       if (input.filename() != "Scans" && !fs::exists(input))
         continue;
@@ -461,28 +454,23 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
     report["timestamp_policy"] = "record_only";
     report["time_filter_enabled"] = false;
     report["submap_time_limit_enabled"] = false;
-    if (args.count("--descriptor"))
-      s.descriptor = args.at("--descriptor");
     if (args.count("--coarse-registration-method"))
       s.registration.coarse_registration_method = args.at("--coarse-registration-method");
     validateRegistrationSettings(s.registration);
     // KISS-Matcher uses OpenMP in the calling worker. Keep its thread budget
     // aligned with the configured CPU registration threads.
     omp_set_num_threads(s.registration.num_threads);
-    require(s.descriptor == "solid" || s.descriptor == "sc", "Descriptor must be solid or sc");
+    require(s.descriptor == "solid", "RPGO slim supports only the SOLiD descriptor");
     require(s.target_window == "past" || s.target_window == "auto", "Invalid target window");
     require(s.submap.max_frames > 0 && s.submap.max_travel > 0 &&
                 s.registration_top_k > 0 && s.registration_budget_ms > 0 &&
                 s.loop_min_interval >= 0 && s.candidate_radius_m > 0,
             "Invalid query/window limits");
-    require(s.sc_candidate_count > 0 && s.solid_candidate_count > 0 && s.sc_num_rings > 0 &&
-                s.sc_num_rings <= 1000 && s.sc_num_sectors > 0 && s.sc_num_sectors <= 1000 &&
-                s.solid_num_range > 0 && s.solid_num_angle > 0 && s.solid_num_height > 0 &&
-                std::isfinite(s.solid_min_similarity) && s.solid_min_similarity >= 0 &&
-                s.solid_min_similarity <= 1 && s.sc_distance_threshold > 0 &&
-                s.sc_distance_threshold <= 2 && std::isfinite(s.candidate_radius_m) &&
-                std::isfinite(s.loop_min_time_separation_s),
-            "Invalid descriptor retrieval parameters");
+    require(s.solid_candidate_count > 0 && s.solid_num_range > 0 && s.solid_num_angle > 0 &&
+                s.solid_num_height > 0 && std::isfinite(s.solid_min_similarity) &&
+                s.solid_min_similarity >= 0 && s.solid_min_similarity <= 1 &&
+                std::isfinite(s.candidate_radius_m) && std::isfinite(s.loop_min_time_separation_s),
+            "Invalid SOLiD retrieval parameters");
     for (double sigma :
          {s.prior_translation_sigma, s.prior_rotation_sigma, s.odom_translation_sigma,
           s.odom_rotation_sigma, s.loop_translation_sigma, s.loop_rotation_sigma})
@@ -541,21 +529,14 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
                   std::abs(manifest[group][key].as<double>() - expected) < 1e-6,
               "Cached descriptor geometry mismatch: " + std::string(group) + "/" + key);
     };
-    if (s.descriptor == "solid") {
-      geometry("solid", "num_range", s.solid_num_range);
-      geometry("solid", "num_angle", s.solid_num_angle);
-      geometry("solid", "num_height", s.solid_num_height);
-      geometry("solid", "fov_up", s.solid_fov_up);
-      geometry("solid", "fov_down", s.solid_fov_down);
-      geometry("solid", "min_range", s.solid_min_range);
-      geometry("solid", "max_range", s.solid_max_range);
-      geometry("solid", "voxel_size", s.solid_voxel_size);
-    } else {
-      geometry("scan_context", "num_rings", s.sc_num_rings);
-      geometry("scan_context", "num_sectors", s.sc_num_sectors);
-      geometry("scan_context", "max_radius", s.sc_max_radius);
-      geometry("scan_context", "lidar_height", s.sc_lidar_height);
-    }
+    geometry("solid", "num_range", s.solid_num_range);
+    geometry("solid", "num_angle", s.solid_num_angle);
+    geometry("solid", "num_height", s.solid_num_height);
+    geometry("solid", "fov_up", s.solid_fov_up);
+    geometry("solid", "fov_down", s.solid_fov_down);
+    geometry("solid", "min_range", s.solid_min_range);
+    geometry("solid", "max_range", s.solid_max_range);
+    geometry("solid", "voxel_size", s.solid_voxel_size);
     size_t begin = args.count("--query-begin") ? std::stoull(args.at("--query-begin")) : 0,
            end = args.count("--query-end") ? std::stoull(args.at("--query-end")) : n - 1;
     require(begin <= end && end < n, "Invalid inclusive query range");
@@ -581,7 +562,6 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         query_ids.insert(q);
     const double map_voxel = args.count("--map-voxel") ? std::stod(args.at("--map-voxel")) : .2;
     require(std::isfinite(map_voxel) && map_voxel >= 0, "Invalid map voxel");
-    SCManager sc(s.sc_num_rings, s.sc_num_sectors, s.sc_max_radius, s.sc_lidar_height);
     std::vector<double> descriptor_load_ms(n);
     const bool reused_descriptors = state.descriptor_cache.contains(s.descriptor);
     if (!reused_descriptors) {
@@ -592,24 +572,12 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         require(fs::is_regular_file(session / "Scans" / (stem(i) + ".pcd")),
                 "Missing scan " + stem(i));
         auto &d = descriptors[i];
-        if (s.descriptor == "solid") {
-          auto r = rows(session / "SOLiDs" / (stem(i) + ".txt"));
-          require(r.size() == 2 && r[0].size() == size_t(s.solid_num_range) &&
-                      r[1].size() == size_t(s.solid_num_angle),
-                  "Invalid cached SOLiD shape");
-          d.key = Eigen::Map<Eigen::VectorXd>(r[0].data(), r[0].size());
-          d.context = Eigen::Map<Eigen::VectorXd>(r[1].data(), r[1].size());
-        } else {
-          auto r = rows(session / "SCs" / (stem(i) + ".scd"));
-          require(r.size() == size_t(s.sc_num_rings), "Invalid cached SC rows");
-          d.context.resize(s.sc_num_rings, s.sc_num_sectors);
-          for (int j = 0; j < s.sc_num_rings; ++j) {
-            require(r[j].size() == size_t(s.sc_num_sectors), "Invalid cached SC columns");
-            for (int k = 0; k < s.sc_num_sectors; ++k)
-              d.context(j, k) = r[j][k];
-          }
-          d.key = sc.makeRingkeyFromScancontext(d.context);
-        }
+        auto r = rows(session / "SOLiDs" / (stem(i) + ".txt"));
+        require(r.size() == 2 && r[0].size() == size_t(s.solid_num_range) &&
+                    r[1].size() == size_t(s.solid_num_angle),
+                "Invalid cached SOLiD shape");
+        d.key = Eigen::Map<Eigen::VectorXd>(r[0].data(), r[0].size());
+        d.context = Eigen::Map<Eigen::VectorXd>(r[1].data(), r[1].size());
         descriptor_load_ms[i] = elapsed(load_begin);
       }
       state.descriptor_cache.emplace(s.descriptor, std::move(descriptors));
@@ -809,8 +777,7 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
       };
       std::vector<Match> matches;
       auto &query = descriptors[q];
-      if (query.context.squaredNorm() == 0 ||
-          (s.descriptor == "solid" && query.key.squaredNorm() == 0)) {
+      if (query.context.squaredNorm() == 0 || query.key.squaredNorm() == 0) {
         record_query(q, "empty_query_descriptor", started);
         continue;
       }
@@ -824,7 +791,7 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         if (measurements.count({h, q}))
           continue;
         has_unused_pair = true;
-        if ((s.descriptor == "solid" && !(descriptors[h].key.squaredNorm() > 0)) ||
+        if (!(descriptors[h].key.squaredNorm() > 0) ||
             !(descriptors[h].context.squaredNorm() > 0))
           continue;
         matches.push_back({h, (descriptors[h].key - query.key).squaredNorm(), 0, 0});
@@ -845,28 +812,18 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         return std::pair{a.key, a.h} < std::pair{b.key, b.h};
       };
       std::sort(matches.begin(), matches.end(), less);
-      matches.resize(std::min(
-          matches.size(),
-          size_t(s.descriptor == "solid" ? s.solid_candidate_count : s.sc_candidate_count)));
+      matches.resize(std::min(matches.size(), size_t(s.solid_candidate_count)));
       for (auto &m : matches) {
-        if (s.descriptor == "solid") {
-          m.score = 1 - solid::Extractor::loop_similarity(query.key, descriptors[m.h].key);
-          m.yaw = std::remainder(
-                      solid::Extractor::pose_yaw_deg(query.context, descriptors[m.h].context) -
-                          360. / s.solid_num_angle,
-                      360.) *
-                  std::acos(-1.) / 180;
-        } else {
-          auto [distance, shift] =
-              sc.distanceBtnScanContext(descriptors[m.h].context, query.context);
-          m.score = distance;
-          m.yaw = shift * (2 * std::acos(-1.) / s.sc_num_sectors);
-        }
+        m.score = 1 - solid::Extractor::loop_similarity(query.key, descriptors[m.h].key);
+        m.yaw = std::remainder(
+                    solid::Extractor::pose_yaw_deg(query.context, descriptors[m.h].context) -
+                        360. / s.solid_num_angle,
+                    360.) *
+                std::acos(-1.) / 180;
       }
       std::erase_if(matches, [&](const Match &m) {
         return !std::isfinite(m.score) || !std::isfinite(m.yaw) ||
-               (s.descriptor == "solid" ? m.score > 1 - s.solid_min_similarity
-                                        : m.score >= s.sc_distance_threshold);
+               m.score > 1 - s.solid_min_similarity;
       });
       std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
         return std::pair{a.score, a.h} < std::pair{b.score, b.h};
@@ -925,7 +882,7 @@ std::vector<double> OfflineSession::run(const std::map<std::string, std::string>
         message("Stage registration");
         a.result = registerLoopCandidate(source, target, current, s.registration,
                                          (raw[m.h].inverse() * raw[q]).matrix(), m.yaw,
-                                         s.descriptor == "solid", s.body_from_sensor, cb);
+                                         s.body_from_sensor, cb);
         checkpoint();
         if (a.result.accepted) {
           passed_registration = true;

@@ -7,7 +7,7 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
                                          const RegistrationCloud::ConstPtr &target,
                                          const RegistrationCloud::ConstPtr &current,
                                          const RegistrationSettings &s, const Eigen::Matrix4d &odom,
-                                         double yaw, bool solid, const Eigen::Isometry3d &ext,
+                                         double yaw, const Eigen::Isometry3d &ext,
                                          const LoopRegistrationCallbacks &callbacks) {
   const auto timed_fine = [&](RegistrationResult result) {
     if (callbacks.fine_timing)
@@ -38,9 +38,9 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
     return (ext * guess * ext.inverse()).matrix().eval();
   };
   auto initial_pose = with_yaw(yaw);
-  const char *initial = solid ? "solid_yaw" : "sc_yaw";
+  const char *initial = "solid_yaw";
   auto result = timed_fine(registerSubmaps(source, target, current, s, initial_pose));
-  if (solid && !result.accepted && result.reason != "few_gicp_points") {
+  if (!result.accepted && result.reason != "few_gicp_points") {
     const auto reversed = with_yaw(-yaw);
     if ((reversed - initial_pose).norm() > 1e-6) {
       initial = "solid_reverse_yaw";

@@ -1,1 +1,0 @@
-# Optional Python bindings are built separately; the ROS 2 pipeline uses C++.

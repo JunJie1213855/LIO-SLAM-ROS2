@@ -37,7 +37,6 @@ STATUS_COLORS = {'success': (.38, .86, .59), 'info': (.58, .77, .98),
 # section, YAML group, key, label, type, lower bound / choices, upper bound
 PARAMETERS = [
     ('Registration', 'registration', 'registration_algorithm', 'Algorithm', 'choice', ['gicp', 'gicp_st', 'vgicp'], None),
-    ('Registration', 'descriptor', 'descriptor', 'Descriptor', 'choice', ['solid', 'sc'], None),
     ('Registration', 'backend', 'enable_pcm', 'Enable PCM', 'bool', None, None),
     ('Registration', 'registration', 'coarse_registration_method', 'Coarse registration', 'choice',
      ['none', 'kiss_matcher'], None),
@@ -67,8 +66,6 @@ PARAMETERS = [
     ('Retrieval / PCM', 'backend', 'pcm_odom_threshold', 'PCM odom (-1 off)', 'float', -1, 10000),
     ('Retrieval / PCM', 'descriptor', 'solid_min_similarity', 'SOLiD similarity >=', 'float', 0, 1),
     ('Retrieval / PCM', 'descriptor', 'solid_candidate_count', 'SOLiD shortlist', 'int', 1, 100),
-    ('Retrieval / PCM', 'descriptor', 'sc_distance_threshold', 'SC distance <', 'float', .001, 2),
-    ('Retrieval / PCM', 'descriptor', 'sc_candidate_count', 'SC shortlist', 'int', 1, 100),
     ('KISS-Matcher', 'registration', 'kiss_matcher_voxel_size_m', 'KISS voxel (m)', 'float', .005, 10),
     ('KISS-Matcher', 'registration', 'kiss_matcher_max_correspondences', 'Correspondence cap', 'int', 3, 10000),
     ('Coarse quality', 'registration', 'coarse_residual_threshold_m', 'Coarse radius (m)', 'float', .001, 100),
@@ -280,7 +277,7 @@ class OfflineRPGOWindow(MapWindow):
         io = self.section('Input / output', False)
         io.add_child(gui.Label('Sensor-to-body adapter YAML:'))
         self.adapter_edit = gui.TextEdit()
-        self.adapter_edit.text_value = str(self.config_root / 'adapter/se3_lio_nclt.yaml')
+        self.adapter_edit.text_value = str(self.config_root / 'adapter/nclt.yaml')
         io.add_child(self.adapter_edit)
         button = gui.Button('Choose adapter YAML')
         button.set_on_clicked(lambda: self.file_dialog(False, 'Choose adapter', self.adapter_edit.text_value,
@@ -1034,10 +1031,6 @@ class OfflineRPGOWindow(MapWindow):
                 self.frame_progress.text = ''
                 self.progress_label.text = ''
                 self.loop_log = LoopLog(); self.log_dirty = True
-                self.fields[('descriptor','descriptor')][0].clear_items()
-                for descriptor in info.descriptors: self.fields[('descriptor','descriptor')][0].add_item(descriptor)
-                default = info.manifest.get('loop_descriptor', info.descriptors[0])
-                self.fields[('descriptor','descriptor')][0].selected_text = default if default in info.descriptors else info.descriptors[0]
                 self.id_begin.set_limits(0, len(info.poses)-1); self.id_end.set_limits(0, len(info.poses)-1)
                 self.id_begin.int_value = 0; self.id_end.int_value = len(info.poses)-1
                 cloud, channels, poses = data

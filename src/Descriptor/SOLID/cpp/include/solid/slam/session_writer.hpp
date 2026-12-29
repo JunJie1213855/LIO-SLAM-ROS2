@@ -1,15 +1,14 @@
-// Writes a keyframe session in the SC-LIO-SAM layout, so the output of a
+// Writes a keyframe session in the SOLiD layout, so the output of a
 // SOLiD front-end can go straight into multi-session SLAM:
 //
 //   <dir>/Scans/000000.pcd               keyframe cloud, sensor frame (binary PCD, x y z intensity)
-//   <dir>/SCDs/000000.scd                Scan Context (20 x 60)
 //   <dir>/SOLiDs/000000.txt              SOLiD descriptor (line 1: R-SOLiD, line 2: A-SOLiD)
 //   <dir>/singlesession_posegraph.g2o    keyframe poses + odometry edges (+ verified loops)
 //   <dir>/optimized_poses.txt            KITTI poses after loop closing (if enabled)
 //   <dir>/odom_poses.txt, times.txt      KITTI-format poses and keyframe stamps
 //   <dir>/keyframes.txt, loops.csv       TUM poses and SOLiD loop candidates
 //
-// No PCL needed: the PCD and SCD files are written by hand.
+// No PCL needed: the PCD files are written by hand.
 #ifndef SOLID_SLAM_SESSION_WRITER_HPP
 #define SOLID_SLAM_SESSION_WRITER_HPP
 
@@ -31,29 +30,6 @@
 namespace solid {
 namespace slam {
 
-// Scan Context as in SC-LIO-SAM: max height (+ lidar_height) per ring x sector bin.
-inline Eigen::MatrixXd make_scan_context(const std::vector<Eigen::Vector3f>& pts,
-                                         int num_ring = 20, int num_sector = 60,
-                                         double max_radius = 80.0, double lidar_height = 2.0) {
-  constexpr double kNoPoint = -1000.0;
-  Eigen::MatrixXd desc = Eigen::MatrixXd::Constant(num_ring, num_sector, kNoPoint);
-  for (const auto& p : pts) {
-    const double z = p.z() + lidar_height;
-    const double r = std::hypot(p.x(), p.y());
-    if (r > max_radius) continue;
-    double theta = std::atan2(p.y(), p.x()) * 180.0 / M_PI;
-    if (theta < 0.0) theta += 360.0;
-    const int ring = std::max(std::min(num_ring, static_cast<int>(std::ceil(r / max_radius * num_ring))), 1);
-    const int sector =
-        std::max(std::min(num_sector, static_cast<int>(std::ceil(theta / 360.0 * num_sector))), 1);
-    double& bin = desc(ring - 1, sector - 1);
-    if (bin < z) bin = z;
-  }
-  for (int i = 0; i < desc.size(); ++i)
-    if (desc.data()[i] == kNoPoint) desc.data()[i] = 0.0;
-  return desc;
-}
-
 // A loop that the back-end verified: pose of keyframe `to` in keyframe `from`.
 struct VerifiedLoop {
   std::size_t from = 0, to = 0;
@@ -66,7 +42,7 @@ class SessionWriter {
   explicit SessionWriter(std::string dir) : dir_(std::move(dir)) {
     if (dir_.empty()) return;
     namespace fs = std::filesystem;
-    for (const char* sub : {"Scans", "SCDs", "SOLiDs"}) fs::create_directories(fs::path(dir_) / sub);
+    for (const char* sub : {"Scans", "SOLiDs"}) fs::create_directories(fs::path(dir_) / sub);
   }
 
   bool enabled() const { return !dir_.empty(); }
@@ -78,10 +54,6 @@ class SessionWriter {
     if (!enabled()) return;
     const std::string name = index_name(id);
     write_pcd(dir_ + "/Scans/" + name + ".pcd", pts, intensity);
-
-    std::ofstream scd(dir_ + "/SCDs/" + name + ".scd");
-    const Eigen::IOFormat fmt(3, Eigen::DontAlignCols, " ", "\n");
-    scd << make_scan_context(pts).format(fmt);
 
     std::ofstream sd(dir_ + "/SOLiDs/" + name + ".txt");
     sd << std::setprecision(9);

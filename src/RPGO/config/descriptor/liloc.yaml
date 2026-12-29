@@ -2,12 +2,6 @@
 loop_backend_node:
   ros__parameters:
     descriptor: solid
-    sc_num_rings: 20
-    sc_num_sectors: 60
-    sc_max_radius: 80.0
-    sc_lidar_height: 2.0
-    sc_candidate_count: 10
-    sc_distance_threshold: 0.2
     solid_num_range: 40
     solid_num_angle: 60
     solid_num_height: 32

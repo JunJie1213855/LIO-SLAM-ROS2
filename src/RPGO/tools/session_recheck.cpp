@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
       if (k == "--help") {
         std::cout
             << "rpgo_session_recheck --session DIR --output NEW_DIR --config-root RPGO/config "
-               "[--query-begin ID --query-end ID | --query-ids FILE] [--descriptor solid|sc] "
+               "[--query-begin ID --query-end ID | --query-ids FILE] "
                "[--coarse-registration-method none|kiss_matcher] "
                "[--save-map] [--map-voxel M] [--incremental-output]\n"
                "Reuses saved descriptors, raw odometry "
@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
         continue;
       }
       requireOption(k == "--session" || k == "--output" || k == "--config-root" || k == "--query-begin" ||
-                  k == "--query-end" || k == "--descriptor" ||
+                  k == "--query-end" ||
                   k == "--map-voxel" || k == "--query-ids" || k == "--coarse-registration-method",
               "Unknown option: " + k);
       requireOption(i + 1 < argc, "Missing value for " + k);

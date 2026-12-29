@@ -76,7 +76,7 @@ void testKissMatcher() {
     stages.emplace_back(std::string(initial) + " fine");
   };
   const auto fine = registerLoopCandidate(source, target, source, registration, truth.matrix(), .35,
-                                          false, Eigen::Isometry3d::Identity(), registration_callbacks);
+                                          Eigen::Isometry3d::Identity(), registration_callbacks);
   check(fine.accepted && (fine.transform - truth.matrix()).norm() < .05,
         "KISS-Matcher did not initialize shared GICP refinement");
   check(stages == std::vector<std::string>{"kiss_matcher coarse", "kiss_matcher fine"},
@@ -87,15 +87,15 @@ void testKissMatcher() {
   strict.coarse_min_inliers = 10000;
   stages.clear();
   const auto rejected = registerLoopCandidate(source, target, source, strict, truth.matrix(), .35,
-                                              false, Eigen::Isometry3d::Identity(), registration_callbacks);
+                                              Eigen::Isometry3d::Identity(), registration_callbacks);
   check(!rejected.accepted && rejected.reason == "few_kiss_matcher_pairs" &&
             stages == std::vector<std::string>{"kiss_matcher coarse"} && rejected.fine_ms == 0,
         "Rejected KISS-Matcher result must skip GICP and retain the rejection reason");
   // Exercise the actual async backend and graph commit path.
   Settings settings;settings.registration=registration;settings.submap.max_frames=1;
-  settings.graph_solver="isam2";settings.candidate_radius_m=25;
+  settings.graph_solver="isam2";settings.candidate_radius_m=25;settings.descriptor="solid";settings.solid_min_similarity=0;
   settings.loop_min_time_separation_s=0;settings.loop_min_interval=0;
-  settings.sc_distance_threshold=2;settings.registration_budget_ms=5000;
+  settings.registration_budget_ms=5000;
   settings.cloud_voxel_size=.1;
   std::atomic<bool> logged_coarse=false, logged_initial=false;
   Callbacks callbacks;callbacks.log=[&](LogLevel,const std::string &line){
@@ -113,7 +113,6 @@ void testKissMatcher() {
   check(logged_coarse && logged_initial && !backend.snapshot().loops.empty(),
         "KISS-Matcher -> GICP did not reach graph commit");
   settings.target_window="auto";settings.submap.max_frames=2;
-  settings.sc_distance_threshold=.3;
   settings.loop_translation_sigma=.01;
   settings.odom_translation_sigma=100;
   std::atomic<bool> forward_anchor=false;

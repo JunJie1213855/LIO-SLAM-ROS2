@@ -37,7 +37,7 @@ ZH = {
     'Optimized pose radius (m)': '优化轨迹检索半径 (m)', 'Time separation (s)': '最小时间间隔 (s)',
     'Loop cooldown (frames)': '回环冷却间隔 (帧)', 'PCM loop threshold': 'PCM 回环阈值',
     'PCM odom (-1 off)': 'PCM 里程计阈值 (-1 关闭)', 'SOLiD similarity >=': 'SOLiD 相似度 ≥',
-    'SOLiD shortlist': 'SOLiD 初筛数量', 'SC distance <': 'SC 描述子距离 <', 'SC shortlist': 'SC 初筛数量',
+    'SOLiD shortlist': 'SOLiD 初筛数量',
     'Normal radius (m)': '法线估计半径 (m)', 'FPFH radius (m)': 'FPFH 特征半径 (m)',
     'FPFH matching': 'FPFH 匹配方式', 'FPFH distance ratio': 'FPFH 距离比阈值',
     'Correspondence cap': '对应点数量上限', 'Noise bound (m)': '噪声边界 (m)',

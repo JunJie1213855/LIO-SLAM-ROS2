@@ -1,8 +1,8 @@
 loop_backend_node:
   ros__parameters:
-    # 以下描述子字段保留给旧命令；新命令用 descriptor_config:=<config目录>/descriptor/solid_unitree.yaml。
-    # 独立描述子文件后加载，同名参数覆盖这里的值。
-    descriptor: sc
+    # SOLiD geometry for the legacy Unitree profile. New commands should pass
+    # descriptor_config:=<config>/descriptor/solid_unitree.yaml instead.
+    descriptor: solid
     solid_fov_up: 90.0
     solid_fov_down: 0.0
     solid_min_range: 0.5
@@ -17,8 +17,6 @@ loop_backend_node:
     # Pose graph, corrected map, and repeated-loop suppression.
     loop_min_interval: 20
     loop_candidate_radius_m: 15.0  # maximum candidate distance in the optimized map frame
-    sc_candidate_count: 10  # eligible ring-key neighbors to compare
-    sc_distance_threshold: 0.13  # strict upper bound on Scan Context distance
     loop_min_time_separation_s: 30.0  # candidate stamp gap must be strictly greater
     graph_prior_translation_sigma: 0.001
     graph_prior_rotation_sigma: 0.001

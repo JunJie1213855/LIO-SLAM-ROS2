@@ -1,7 +1,7 @@
 loop_backend_node:
   ros__parameters:
-    # 描述子选项放在 config/descriptor/*.yaml，通过 descriptor_config:= 加载。
-    # 未提供该参数时，仍使用节点默认的 SC 及原有几何设置。
+    # SOLiD-only slim backend. Descriptor geometry is supplied by descriptor_config.
+    # Without it the node uses SOLiD defaults.
     enable_loop_closing: true
     session_dir: ""
     graph_solver: "kimera_pcm"  # 在线 PCM3D + iSAM2；isam2 使用 Huber + iSAM2

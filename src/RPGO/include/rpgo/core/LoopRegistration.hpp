@@ -17,6 +17,6 @@ RegistrationResult registerLoopCandidate(const RegistrationCloud::ConstPtr &sour
                                          const RegistrationCloud::ConstPtr &current,
                                          const RegistrationSettings &settings,
                                          const Eigen::Matrix4d &odom, double descriptor_yaw,
-                                         bool solid, const Eigen::Isometry3d &body_from_sensor,
+                                         const Eigen::Isometry3d &body_from_sensor,
                                          const LoopRegistrationCallbacks &callbacks = {});
 } // namespace rpgo

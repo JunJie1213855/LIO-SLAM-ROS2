@@ -40,12 +40,12 @@ int main() {
     result.overlap = .99;
     result.current_overlap = .98;
     result.information_ratio = .2;
-    context.initial = "sc_yaw";
+    context.initial = "solid_yaw";
     line = rpgo::detail::formatRegistrationLog(context, result, settings);
     check(line.find(green + "Accept" + reset) != line.npos, "Accept status lacks green color");
     check(line.find(green + "Overlap=") != line.npos && line.find(green + "CurrentOverlap=") != line.npos,
           "Accepted coverage lacks green color");
-    check(line.find(red) == line.npos && line.find("Initial=SCYaw") != line.npos,
+    check(line.find(red) == line.npos && line.find("Initial=SolidYaw") != line.npos,
           "Accepted result has false failure or wrong initial label");
     std::cout << line << '\n';
 

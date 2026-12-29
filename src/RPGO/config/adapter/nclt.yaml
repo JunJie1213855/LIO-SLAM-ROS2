@@ -1,4 +1,4 @@
-# LiLOC School. Extrinsic follows SE3LIO config/mid360.yaml.
+# NCLT LiDAR-to-IMU calibration used by the retained offline recheck fixture.
 loop_backend_node:
   ros__parameters:
     input_mode: topics
@@ -8,16 +8,11 @@ loop_backend_node:
     map_frame_id: map
     odom_frame_id: world
     body_frame_id: base_link
-    body_from_sensor:
-    - 0.04165
-    - 0.02326
-    - -0.0284
-    - 0.0
-    - 0.0
-    - 0.0
+    sensor_frame_id: nclt_lidar
+    # Actual LiDAR pose in the z-up IMU frame; meters and RPY degrees.
+    body_from_sensor: [0.112, -0.176, 0.247, 0.807, -0.166, 90.703]
     sync_tolerance_s: 0.05
     sync_queue_size: 200
     keyframe_distance_m: 1.5
     keyframe_angle_deg: 10.0
     keyframe_max_interval_s: 3.0
-    sensor_frame_id: livox_frame

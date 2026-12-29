@@ -1,5 +1,5 @@
 # LiLOC School: raw IMU acceleration in g (sample norm 0.993).
-# Extrinsic follows existing SE3LIO mid360.yaml, not a new calibration.
+# Extrinsic follows the existing mid360 calibration, not a new measurement.
 /**:
   ros__parameters:
     lio.map.save_map: false

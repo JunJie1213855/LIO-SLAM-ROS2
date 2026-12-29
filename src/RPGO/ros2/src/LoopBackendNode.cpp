@@ -34,14 +34,6 @@ namespace rpgo_ros
 
     // 基础参数设置
     settings.candidate_radius_m = positive("loop_candidate_radius_m", 15.0);
-    settings.sc_candidate_count = bounded("sc_candidate_count", 10, 1, 100);
-    settings.sc_distance_threshold = positive("sc_distance_threshold", 0.13);
-    settings.sc_num_rings = declare_parameter<int>("sc_num_rings", 20);
-    settings.sc_num_sectors = declare_parameter<int>("sc_num_sectors", 60);
-    settings.sc_max_radius = positive("sc_max_radius", 80.0);
-    settings.sc_lidar_height = declare_parameter<double>("sc_lidar_height", 2.0);
-    if (settings.sc_distance_threshold > 2.0)
-      throw std::invalid_argument("sc_distance_threshold must be <= 2");
     settings.submap.max_frames =
         bounded("registration_submap_max_keyframes", 4, 1, 20);
     settings.submap.max_duration =
@@ -213,7 +205,7 @@ namespace rpgo_ros
          Eigen::AngleAxisd(extrinsic[3] * M_PI / 180, Eigen::Vector3d::UnitX()))
             .toRotationMatrix();
     settings.body_from_sensor = body_from_sensor_;
-    settings.descriptor = declare_parameter<std::string>("descriptor", "sc");
+    settings.descriptor = declare_parameter<std::string>("descriptor", "solid");
     settings.enable_loop_closing = declare_parameter<bool>("enable_loop_closing", true);
     settings.session_dir = declare_parameter<std::string>("session_dir", "");
     settings.timing_dir = declare_parameter<std::string>("timing_dir", "");
@@ -228,10 +220,7 @@ namespace rpgo_ros
     settings.solid_max_range = declare_parameter<double>("solid_max_range", 80.0);
     settings.solid_voxel_size = declare_parameter<double>("solid_voxel_size", 0.4);
     RCLCPP_INFO(get_logger(),
-        "Descriptor geometry (sensor frame): SC=%dx%d radius=%.2f height=%.2f; "
-        "SOLiD=%dx%dx%d FOV=[%.2f,%.2f] range=[%.2f,%.2f] voxel=%.2f",
-        settings.sc_num_rings, settings.sc_num_sectors,
-        settings.sc_max_radius, settings.sc_lidar_height,
+        "SOLiD geometry (sensor frame): %dx%dx%d FOV=[%.2f,%.2f] range=[%.2f,%.2f] voxel=%.2f",
         settings.solid_num_range, settings.solid_num_angle, settings.solid_num_height,
         settings.solid_fov_down, settings.solid_fov_up,
         settings.solid_min_range, settings.solid_max_range, settings.solid_voxel_size);
@@ -342,8 +331,7 @@ namespace rpgo_ros
     map_thread_ = std::thread(&LoopBackendNode::mapWorker, this);
     RCLCPP_INFO(
         get_logger(),
-        "Loop backend ready: RPGO %s + small_gicp + %s; input=%s; session=%s",
-        settings.descriptor == "solid" ? "SOLiD" : "Scan Context",
+        "Loop backend ready: RPGO SOLiD + small_gicp + %s; input=%s; session=%s",
         settings.graph_solver.c_str(), input_mode_.c_str(),
         session_dir_.empty() ? "off" : session_dir_.c_str());
   }

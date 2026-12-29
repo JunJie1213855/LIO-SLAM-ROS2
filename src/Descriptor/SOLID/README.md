@@ -2,13 +2,10 @@
 
 本工作区仅保留 ROS 2 接口和共享 C++ 算法。ROS 1、macOS 脚本及 pip/pybind11 包装已移除。Python 编写的 ROS 2 launch 和消息适配脚本仍保留。
 
-工作区位置为 `src/Descriptor/SOLID`，ROS 包仍为 `solid_ros`、`solid_multi_session`。这个目录提供 SOLiD 描述子核心及独立 ROS 2 节点。主流程由 RPGO 做在线 SOLiD 检索和录制，由 SessionAlign 调用 SOLiD 多会话算法。
+工作区位置为 `src/Descriptor/SOLID`，ROS 包为 `solid_ros`、`solid_multi_session`。这个目录提供 SOLiD 描述子核心、独立录制节点和 SOLiD 多会话地图合并节点。RPGO 复用 `cpp/` 核心做在线 SOLiD 检索和录制；`solid_multi_session` 独立完成地图合并。
 
-OpenLMM 的 SOLiD 插件也编译复用 `cpp/src/extractor.cpp`，由本目录统一提供提取、相似度和 yaw 匹配算法。OpenLMM 自己保留 JSON 参数转换、yaw 约定转换和插件动态库构建，见 [共享描述子说明](../../Lifelong/uni-mapper/README.md#shared-descriptor-algorithms)。
-
-- [Unitree 双 Session 录制与统一对齐](../../../docs/quickstart.md#二unitree-四阶段流程)
-- [将同一批 session 交给 SessionAlign 进行对齐、更新或 BA](../../Lifelong/SessionAlign/README.md)
-- [SOLiD 对齐结果转 HBA / BALM2](../../../docs/quickstart.md#已有合并结果直接运行-ba)
+- [工作区最简架构与构建说明](../../../README_CN.md)
+- [RPGO 的 SOLiD 在线回环与 Session 录制](../../RPGO/README.md)
 
 ## 目录
 
@@ -20,13 +17,13 @@ OpenLMM 的 SOLiD 插件也编译复用 `cpp/src/extractor.cpp`，由本目录�
 
 ## 构建与运行
 
-`solid_multi_session` 随工作区默认构建。需要用 `solid_ros` 独立录制时，在工作区根目录安装依赖后执行以下命令。
+`solid_ros` 和 `solid_multi_session` 均随工作区默认构建。只重建这两个包时，在工作区根目录执行：
 
 ```bash
 WS_DIR="$(git rev-parse --show-toplevel)"
 cd "$WS_DIR"
 source "${ROS_SETUP:-/opt/ros/humble/setup.bash}"
-colcon build --executor sequential --packages-select solid_ros solid_multi_session --packages-skip
+colcon build --executor sequential --packages-select solid_ros solid_multi_session
 source "$WS_DIR/install/setup.bash"
 ```
 
@@ -45,7 +42,7 @@ ros2 launch solid_ros solid.launch.py \
   save_dir:="$SESSION_DIR" use_sim_time:=true rviz:=true
 ```
 
-分别录制参考、查询会话，每段正常退出后保存位姿图。已有会话可直接对齐。旧版 launch 通过空格拆分输入列表，因此下列会话路径不能含空格。需要统一清单或含空格路径时，用 [SessionAlign](../../Lifelong/SessionAlign/README.md)。
+分别录制参考、查询会话，每段正常退出后保存位姿图。已有会话可直接对齐。`solid_multi_session` 的 launch 通过空格拆分输入列表，因此会话路径本身不能含空格。
 
 ```bash
 REFERENCE="/path/to/reference_session"
@@ -65,7 +62,7 @@ ros2 launch solid_multi_session align.launch.py \
 
 Session 保存 `Scans/` 局部坐标点云、`SOLiDs/`、`singlesession_posegraph.g2o` 和时间戳。运行时逐帧保存点云与描述子，正常 Ctrl-C 退出时补齐位姿图。合并不会自动清除动态点或过期地图点。
 
-兼容导出还包含 `SCDs/`，保留 SC 格式。SOLiD 对齐消费原始 session，原始数据保留。SOLiD 对齐保存 KITTI/TUM 轨迹和匹配 CSV，合并点云通过 `/solid_ms/map` 发布，当前不自动写出 `merged.pcd`。
+slim 分支只写出 `SOLiDs/`，不生成 Scan Context 的 `SCDs/` 文件。SOLiD 对齐消费原始 session，原始数据保留。SOLiD 对齐保存 KITTI/TUM 轨迹和匹配 CSV，合并点云通过 `/solid_ms/map` 发布，当前不自动写出 `merged.pcd`。
 
 录制时选择与传感器匹配的 profile。`unitree_l1_no_loop` 保留 session、关闭在线图优化；`unitree_l1` 和 `urbannav` 开启在线闭环。同一 TF 树中不要同时运行 SOLiD 与 RPGO 校正后端。
 
@@ -83,7 +80,7 @@ Session 保存 `Scans/` 局部坐标点云、`SOLiDs/`、`singlesession_posegrap
 ## 执行参数说明
 
 上文“独立录制与对齐”给出两个包的完整命令。独立运行与 RPGO 在线模式任选一条；
-统一四阶段流程的在线录制使用 RPGO，离线用 SessionAlign 的 `method: solid`。
+主流程的在线录制使用 RPGO；多会话地图合并直接运行 `solid_multi_session align.launch.py`。
 
 | 入口与 Launch 参数 | 默认值 | 含义 |
 | --- | --- | --- |

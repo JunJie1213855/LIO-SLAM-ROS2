@@ -1,6 +1,5 @@
 #include "SessionRecorder.hpp"
 #include "rpgo/core/MapWriter.hpp"
-#include "Scancontext.h"
 
 #include <fstream>
 #include <iomanip>
@@ -24,12 +23,6 @@ namespace rpgo
     cfg.max_range = s.solid_max_range;
     cfg.voxel_size = s.solid_voxel_size;
     return cfg;
-  }
-
-  SCManager scanContext(const Settings &s)
-  {
-    return SCManager(s.sc_num_rings, s.sc_num_sectors,
-                     s.sc_max_radius, s.sc_lidar_height);
   }
 
   solid::Descriptor describeSolid(const solid::Extractor &extractor, const Cloud &cloud)
@@ -76,9 +69,8 @@ namespace rpgo
     if (!fs::create_directory(directory_))
       throw std::runtime_error("Session output directory already exists: " + directory_.string());
     output(directory_ / "session.incomplete").close();
-    for (const auto *name : {"Scans", "SCs", "SOLiDs"})
+    for (const auto *name : {"Scans", "SOLiDs"})
       fs::create_directory(directory_ / name);
-    fs::create_directory_symlink("SCs", directory_ / "SCDs");
     fs::create_symlink("posegraph.g2o", directory_ / "singlesession_posegraph.g2o");
   }
 
@@ -92,10 +84,6 @@ namespace rpgo
         settings_.body_from_sensor.inverse().matrix().cast<float>().eval());
     if (pcl::io::savePCDFileBinary((directory_ / "Scans" / (stem + ".pcd")).string(), cloud) != 0)
       throw std::runtime_error("Cannot save session scan " + stem);
-    auto sc = scanContext(settings_);
-    auto scd = output(directory_ / "SCs" / (stem + ".scd"));
-    scd << sc.makeScancontext(cloud).format(Eigen::IOFormat(9, Eigen::DontAlignCols)) << '\n';
-    scd.close();
     const auto descriptor = describeSolid(extractor_, cloud);
     auto sd = output(directory_ / "SOLiDs" / (stem + ".txt"));
     sd << descriptor.rsolid.transpose() << '\n' << descriptor.asolid.transpose() << '\n';
@@ -151,11 +139,6 @@ namespace rpgo
              << "\nscan_frame: sensor\nscan_kind: single\npose_convention: parent_from_sensor"
              << "\nloop_descriptor: " << settings_.descriptor
              << "\ndescriptor_frame: sensor"
-             << "\nscan_context:"
-             << "\n  num_rings: " << settings_.sc_num_rings
-             << "\n  num_sectors: " << settings_.sc_num_sectors
-             << "\n  max_radius: " << settings_.sc_max_radius
-             << "\n  lidar_height: " << settings_.sc_lidar_height
              << "\nsolid:"
              << "\n  num_range: " << settings_.solid_num_range
              << "\n  num_angle: " << settings_.solid_num_angle

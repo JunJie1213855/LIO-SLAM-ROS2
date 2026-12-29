@@ -1,5 +1,4 @@
 #include "rpgo/core/Backend.hpp"
-#include "Scancontext.h"
 #include "solid/extractor.hpp"
 #include <filesystem>
 #include <fstream>
@@ -16,22 +15,6 @@ namespace fs = std::filesystem;
 void require(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
 }
-Eigen::MatrixXd matrix(const fs::path &path, int rows, int cols) {
-  std::ifstream stream(path);
-  Eigen::MatrixXd result(rows, cols);
-  for (int r = 0; r < rows; ++r) {
-    std::string line;
-    require(bool(std::getline(stream, line)), "Missing descriptor row");
-    std::istringstream values(line);
-    for (int c = 0; c < cols; ++c)
-      require(bool(values >> result(r, c)), "Missing descriptor column");
-    double extra;
-    require(!(values >> extra), "Unexpected descriptor column");
-  }
-  std::string extra;
-  require(!std::getline(stream, extra), "Unexpected descriptor row");
-  return result;
-}
 rpgo::Cloud::Ptr scene() {
   rpgo::Cloud::Ptr cloud(new rpgo::Cloud);
   std::mt19937 gen(37);
@@ -44,12 +27,10 @@ rpgo::Cloud::Ptr scene() {
     }
   return cloud;
 }
-void run(const fs::path &root, const std::string &model, bool empty_sc = false) {
+void run(const fs::path &root) {
   rpgo::Settings s;
-  s.descriptor = model;
-  s.session_dir = (root / (empty_sc ? "sc_empty" : model)).string();
-  s.sc_num_rings = 7; s.sc_num_sectors = 18;
-  s.sc_max_radius = empty_sc ? 0.01 : 8.0; s.sc_lidar_height = 1.25;
+  s.descriptor = "solid";
+  s.session_dir = (root / "solid").string();
   s.solid_num_range = 9; s.solid_num_angle = 18; s.solid_num_height = 7;
   s.solid_min_range = 0; s.solid_max_range = 8;
   s.solid_fov_down = -60; s.solid_fov_up = 60; s.solid_voxel_size = 0;
@@ -72,19 +53,16 @@ void run(const fs::path &root, const std::string &model, bool empty_sc = false) 
     require(backend.ingest(f).accepted, "Synthetic keyframe rejected");
     backend.wait();
   }
-  require(backend.snapshot().loops.empty() == empty_sc,
-          "Online descriptor ignored sensor frame or configured SC radius");
+  require(!backend.snapshot().loops.empty(), "SOLiD/GICP loop was not accepted");
   backend.finishSession();
   const fs::path session(s.session_dir);
   require(!fs::exists(session / "session.incomplete"), "Session not finalized");
+  require(!fs::exists(session / "SCs") && !fs::exists(session / "SCDs"),
+          "Slim Session must not contain Scan Context data");
   rpgo::Cloud saved;
   require(pcl::io::loadPCDFile((session / "Scans/000000.pcd").string(), saved) == 0,
           "Missing sensor scan");
   require(saved[0].getVector3fMap().norm() < 8, "Saved scan is still in body frame");
-  SCManager sc(s.sc_num_rings, s.sc_num_sectors, s.sc_max_radius, s.sc_lidar_height);
-  const auto expected = sc.makeScancontext(saved);
-  const auto actual = matrix(session / "SCDs/000000.scd", 7, 18);
-  require((actual - expected).norm() < 1e-6, "Exported SC differs from saved-scan geometry");
   solid::Config cfg;
   cfg.num_range = 9; cfg.num_angle = 18; cfg.num_height = 7;
   cfg.min_range = 0; cfg.max_range = 8; cfg.voxel_size = 0;
@@ -107,31 +85,30 @@ void run(const fs::path &root, const std::string &model, bool empty_sc = false) 
   }
   std::ifstream meta_stream(session / "session.yaml");
   std::string meta((std::istreambuf_iterator<char>(meta_stream)), {});
-  for (const auto *field : {"version: 1", "descriptor_frame: sensor", "num_rings: 7",
-                            "num_sectors: 18", "num_range: 9", "num_angle: 18", "num_height: 7"})
-    require(meta.find(field) != std::string::npos, "Missing descriptor metadata");
+  for (const auto *field : {"version: 1", "descriptor_frame: sensor", "num_range: 9",
+                            "num_angle: 18", "num_height: 7", "loop_descriptor: solid"})
+    require(meta.find(field) != std::string::npos, "Missing SOLiD descriptor metadata");
+  require(meta.find("scan_context:") == std::string::npos,
+          "Slim Session manifest must not contain Scan Context geometry");
 }
 int main() {
   const auto root = fs::temp_directory_path() / ("rpgo-descriptor-" + std::to_string(getpid()));
   try {
     fs::create_directories(root);
-    run(root, "sc");
-    run(root, "solid");
-    run(root, "sc", true);
-    for (int kind = 0; kind < 5; ++kind) {
+    run(root);
+    for (int kind = 0; kind < 4; ++kind) {
       rpgo::Settings s;
-      if (kind == 0) s.sc_num_rings = 0;
-      if (kind == 1) s.sc_num_sectors = -1;
-      if (kind == 2) s.sc_max_radius = std::numeric_limits<double>::infinity();
-      if (kind == 3) s.sc_lidar_height = std::numeric_limits<double>::quiet_NaN();
-      if (kind == 4) s.solid_num_height = 0;
+      if (kind == 0) s.descriptor = "sc";
+      if (kind == 1) s.solid_num_height = 0;
+      if (kind == 2) s.solid_min_similarity = std::numeric_limits<double>::quiet_NaN();
+      if (kind == 3) s.solid_max_range = s.solid_min_range;
       bool rejected = false;
       try { rpgo::Backend backend(s); }
       catch (const std::invalid_argument &) { rejected = true; }
-      require(rejected, "Invalid descriptor geometry accepted");
+      require(rejected, "Invalid SOLiD configuration accepted");
     }
     fs::remove_all(root);
-    std::cout << "PASS descriptor geometry: online SC/SOLiD, sensor frame, session export, range gate, validation\n";
+    std::cout << "PASS SOLiD geometry: online loop, sensor frame, session export, validation\n";
     return 0;
   } catch (const std::exception &e) {
     fs::remove_all(root);

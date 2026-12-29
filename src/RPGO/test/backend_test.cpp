@@ -147,7 +147,7 @@ int main() {
     auto snapshot = backend.snapshot();
     check(snapshot.frames.size() == 5,
           "Lost graph nodes for noncontiguous external IDs");
-    check(!snapshot.loops.empty(), "No Scan Context/GICP loop accepted");
+    check(!snapshot.loops.empty(), "No SOLiD/GICP loop accepted");
     check(snapshot.frames.back().map_pose.translation().norm() < 0.5,
           "PGO did not reduce 1m drift");
     check((snapshot.frames[1].map_pose.translation() -

@@ -1,4 +1,4 @@
-# Raw NCLT input from tools/nclt_se3_publisher.py (point time in seconds).
+# Raw NCLT input with per-point time in seconds.
 /**:
   ros__parameters:
     lio.map.save_map: false

@@ -1,5 +1,4 @@
 #include "rpgo/core/Backend.hpp"
-#include "Scancontext.h"
 #include "SessionRecorder.hpp"
 #include "StageTiming.hpp"
 #include "rpgo/core/GraphOptimizer.hpp"
@@ -38,10 +37,7 @@ namespace rpgo
       validateRegistrationSettings(s.registration);
       if (s.target_window != "past" && s.target_window != "auto")
         throw std::invalid_argument("registration_target_window must be past or auto");
-      if ((s.descriptor != "sc" && s.descriptor != "solid") ||
-          s.sc_num_rings < 1 || s.sc_num_sectors < 1 ||
-          !std::isfinite(s.sc_max_radius) || s.sc_max_radius <= 0 ||
-          !std::isfinite(s.sc_lidar_height) ||
+      if (s.descriptor != "solid" ||
           s.solid_num_range < 1 || s.solid_num_angle < 1 || s.solid_num_height < 1 ||
           s.solid_candidate_count < 1 || !std::isfinite(s.solid_min_similarity) ||
           s.solid_min_similarity < 0 || s.solid_min_similarity > 1 ||
@@ -53,7 +49,7 @@ namespace rpgo
           !validRigidTransform(s.body_from_sensor.matrix()))
         throw std::invalid_argument("Invalid descriptor or sensor extrinsic settings");
       for (double value :
-           {s.candidate_radius_m, s.sc_distance_threshold, s.registration_budget_ms,
+           {s.candidate_radius_m, s.registration_budget_ms,
             s.prior_translation_sigma, s.prior_rotation_sigma,
             s.odom_translation_sigma, s.odom_rotation_sigma,
             s.loop_translation_sigma, s.loop_rotation_sigma, s.loop_huber_k})
@@ -62,8 +58,7 @@ namespace rpgo
               "RPGO scales/noise must be finite and positive");
       if (!std::isfinite(s.loop_min_time_separation_s) ||
           s.loop_min_time_separation_s < 0 || !std::isfinite(s.cloud_voxel_size) ||
-          s.cloud_voxel_size < 0 || s.sc_distance_threshold > 2 ||
-          s.sc_candidate_count < 1 || s.registration_top_k < 1 ||
+          s.cloud_voxel_size < 0 || s.registration_top_k < 1 ||
           s.loop_min_interval < 0 || s.registration_queue_capacity < 1 ||
           s.submap.max_frames < 1 || !std::isfinite(s.submap.max_duration) ||
           s.submap.max_duration <= 0 || !std::isfinite(s.submap.max_travel) ||
@@ -328,30 +323,20 @@ namespace rpgo
       task.cloud = cloud;
       task.source = source;
       const auto descriptor_begin = Clock::now();
-      const bool use_solid = settings_.descriptor == "solid";
-      auto sc = scanContext(settings_);
       Descriptor descriptor;
       if (settings_.enable_loop_closing)
       {
         Cloud sensor_cloud;
         pcl::transformPointCloud(*cloud, sensor_cloud,
             settings_.body_from_sensor.inverse().matrix().cast<float>().eval());
-        if (use_solid)
-        {
-          auto solid = describeSolid(extractor_, sensor_cloud);
-          descriptor.context = std::move(solid.asolid);
-          descriptor.key = std::move(solid.rsolid);
-        }
-        else
-        {
-          descriptor.context = sc.makeScancontext(sensor_cloud);
-          descriptor.key = sc.makeRingkeyFromScancontext(descriptor.context);
-        }
+        auto solid = describeSolid(extractor_, sensor_cloud);
+        descriptor.context = std::move(solid.asolid);
+        descriptor.key = std::move(solid.rsolid);
       }
       const double descriptor_ms = milliseconds(descriptor_begin);
       const auto search_begin = Clock::now();
       const bool searched = cooled && descriptor.context.squaredNorm() > 0 &&
-                            (!use_solid || descriptor.key.squaredNorm() > 0);
+                            descriptor.key.squaredNorm() > 0;
       if (searched)
       {
         struct Match
@@ -368,40 +353,30 @@ namespace rpgo
           for (std::size_t h = 0; h + 1 < index; ++h)
             if (eligible(input.stamp_ns, query_in_map, h) &&
                 descriptors_[h].context.squaredNorm() > 0 &&
-                (!use_solid || descriptors_[h].key.squaredNorm() > 0))
+                descriptors_[h].key.squaredNorm() > 0)
               matches.push_back({(descriptors_[h].key - descriptor.key).squaredNorm(), h});
         }
         auto less = [](const Match &a, const Match &b)
         {
           return std::pair{a.score, a.index} < std::pair{b.score, b.index};
         };
-        const auto limit = use_solid ? settings_.solid_candidate_count : settings_.sc_candidate_count;
+        const auto limit = settings_.solid_candidate_count;
         const auto count = std::min(matches.size(), static_cast<std::size_t>(limit));
         std::partial_sort(matches.begin(), matches.begin() + count, matches.end(), less);
         matches.resize(count);
         for (auto &m : matches)
         {
           auto &past = descriptors_[m.index];
-          if (use_solid)
-          {
-            m.score = 1.0 - solid::Extractor::loop_similarity(descriptor.key, past.key);
-            // SOLiD's upstream API reports the winning sector one-based.
-            // RPGO needs the zero-based rotation from query into target.
-            const double sector = 360.0 / descriptor.context.size();
-            const double degrees = solid::Extractor::pose_yaw_deg(descriptor.context, past.context) - sector;
-            m.yaw = std::remainder(degrees, 360.0) * (std::acos(-1.0) / 180.0);
-          }
-          else
-          {
-            const auto [distance, shift] = sc.distanceBtnScanContext(past.context, descriptor.context);
-            m.score = distance;
-            m.yaw = shift * (2 * std::acos(-1.0) / sc.PC_NUM_SECTOR);
-          }
+          m.score = 1.0 - solid::Extractor::loop_similarity(descriptor.key, past.key);
+          // SOLiD's upstream API reports the winning sector one-based.
+          // RPGO needs the zero-based rotation from query into target.
+          const double sector = 360.0 / descriptor.context.size();
+          const double degrees = solid::Extractor::pose_yaw_deg(descriptor.context, past.context) - sector;
+          m.yaw = std::remainder(degrees, 360.0) * (std::acos(-1.0) / 180.0);
         }
         std::erase_if(matches, [&](const Match &m)
                       { return !std::isfinite(m.score) || !std::isfinite(m.yaw) ||
-                               (use_solid ? m.score > 1.0 - settings_.solid_min_similarity
-                                          : m.score >= settings_.sc_distance_threshold); });
+                               m.score > 1.0 - settings_.solid_min_similarity; });
         std::sort(matches.begin(), matches.end(), less);
         std::lock_guard<std::mutex> lock(graph_mutex_);
         const Eigen::Vector3d query_in_map =
@@ -449,10 +424,9 @@ namespace rpgo
             continue;
           task.candidates.push_back({m.index, std::move(target), m.yaw, anchor, forward});
           log(LogLevel::Info,
-              "%s %zu -> %zu matched: %s=%.4f yaw=%.1f deg "
+              "SOLiD %zu -> %zu matched: solid_distance=%.4f yaw=%.1f deg "
               "time_gap=%.3f s map_distance=%.2f m",
-              use_solid ? "SOLiD" : "SC", m.index, index,
-              use_solid ? "solid_distance" : "sc_distance", m.score,
+              m.index, index, m.score,
               m.yaw * 180 / std::acos(-1.0),
               (input.stamp_ns - snapshot_.frames[m.index].stamp_ns) * 1e-9,
               (query_in_map - snapshot_.frames[m.index].map_pose.translation()).norm());
@@ -607,7 +581,7 @@ namespace rpgo
             coarse.coarse_ms, coarse.reason.c_str(), c.forward ? "Forward" : "Past", c.target.entries().size());
       };
       const auto result = registerLoopCandidate(source, target, current, s, odom, c.yaw,
-          settings_.descriptor == "solid", settings_.body_from_sensor, callbacks);
+          settings_.body_from_sensor, callbacks);
       // 没有接受该回环直接返回 nullopt
       if (!result.accepted)
         return std::nullopt;

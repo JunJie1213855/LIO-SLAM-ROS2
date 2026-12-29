@@ -21,21 +21,25 @@ class SessionRecheckTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.session = self.root / 'session'
         self.config = self.root / 'config'
-        for name in ['Scans', 'SCs']:
+        for name in ['Scans', 'SOLiDs']:
             (self.session / name).mkdir(parents=True)
         for name in ['backend', 'registration', 'descriptor', 'adapter']:
             (self.config / name).mkdir(parents=True)
         configs = {
             'backend/nclt.yaml': {},
             'registration/nclt.yaml': {'coarse_registration_method': 'none'},
-            'descriptor/nclt.yaml': {'descriptor': 'sc', 'sc_num_rings': 2, 'sc_num_sectors': 4},
-            'adapter/se3_lio_nclt.yaml': {'body_from_sensor': [0.] * 6},
+            'descriptor/nclt.yaml': {'descriptor': 'solid', 'solid_num_range': 2,
+                'solid_num_angle': 2, 'solid_num_height': 2, 'solid_fov_up': 60.,
+                'solid_fov_down': -60., 'solid_min_range': 0., 'solid_max_range': 10.,
+                'solid_voxel_size': 0.},
+            'adapter/nclt.yaml': {'body_from_sensor': [0.] * 6},
         }
         for name, params in configs.items():
             (self.config / name).write_text(yaml.safe_dump({'loop_backend_node': {'ros__parameters': params}}))
         manifest = {'keyframes': 3, 'scan_frame': 'sensor', 'descriptor_frame': 'sensor',
-                    'pose_convention': 'parent_from_sensor', 'loop_descriptor': 'sc',
-                    'scan_context': {'num_rings': 2, 'num_sectors': 4, 'max_radius': 80., 'lidar_height': 2.}}
+                    'pose_convention': 'parent_from_sensor', 'loop_descriptor': 'solid',
+                    'solid': {'num_range': 2, 'num_angle': 2, 'num_height': 2, 'fov_up': 60.,
+                              'fov_down': -60., 'min_range': 0., 'max_range': 10., 'voxel_size': 0.}}
         (self.session / 'session.yaml').write_text(yaml.safe_dump(manifest))
         poses = '\n'.join(f'1 0 0 {i} 0 1 0 0 0 0 1 0' for i in range(3)) + '\n'
         for name in ['odom_poses.txt', 'optimized_poses.txt']:
@@ -49,7 +53,7 @@ class SessionRecheckTest(unittest.TestCase):
         header = b'VERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\nWIDTH 20\nHEIGHT 1\nPOINTS 20\nDATA binary\n'
         for i in range(3):
             (self.session / 'Scans' / f'{i:06d}.pcd').write_bytes(header + payload)
-            (self.session / 'SCs' / f'{i:06d}.scd').write_text('1 2 3 4\n4 3 2 1\n')
+            (self.session / 'SOLiDs' / f'{i:06d}.txt').write_text('1 0\n1 0\n')
 
     def run_tool(self, output, *extra, query=0):
         return subprocess.run([str(BINARY), '--session', str(self.session), '--output', str(output),
@@ -161,7 +165,7 @@ class SessionRecheckTest(unittest.TestCase):
         resident.commit(str(first))
         # After publishing, the static descriptor files must be served from
         # memory. The selected loop must also already be present in the graph.
-        for descriptor in (first / 'SCs').glob('*'):
+        for descriptor in (first / 'SOLiDs').glob('*'):
             descriptor.unlink()
         args.update({'--session': str(first), '--output': str(second)})
         resident.run(args, False, True, log.append, lambda: False)
@@ -194,7 +198,7 @@ class SessionRecheckTest(unittest.TestCase):
             'A':dict(session_dir=str(self.root/'A'),keyframes=2,aligned=True,first_keyframe=0),
             'B':dict(session_dir=str(self.root/'B'),keyframes=2,aligned=True,first_keyframe=2)}
         (self.session/'session.yaml').write_text(yaml.safe_dump(meta,sort_keys=False))
-        for folder,extension in [('Scans','pcd'),('SCs','scd')]:
+        for folder,extension in [('Scans','pcd'),('SOLiDs','txt')]:
             shutil.copyfile(self.session/folder/f'000002.{extension}',self.session/folder/f'000003.{extension}')
         for filename,positions in [('odom_poses.txt',[0,1,0,1]),('optimized_poses.txt',[0,1,10,11])]:
             (self.session/filename).write_text(''.join(f'1 0 0 {x} 0 1 0 0 0 0 1 0\n' for x in positions))
@@ -309,10 +313,6 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual(row['current_overlap'], '')
 
     def test_saved_descriptors_map_export_and_original_inputs_unchanged(self):
-        solid = self.session / 'SOLiDs'
-        solid.mkdir()
-        for i in range(3):
-            (solid / f'{i:06d}.txt').write_text('1 0\n1 0\n')
         originals = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.session.rglob('*') if p.is_file()}
         output = self.root / 'result'
         result = self.run_tool(output, '--save-map', '--map-voxel', '0')
@@ -332,7 +332,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual(manifest['version'], 1)
         self.assertEqual(manifest['keyframes'], 3)
         self.assertEqual(manifest['pose_convention'], 'parent_from_sensor')
-        for directory in ('Scans', 'SCs', 'SOLiDs'):
+        for directory in ('Scans', 'SOLiDs'):
             for item in (self.session / directory).iterdir():
                 exported = output / directory / item.name
                 self.assertEqual(exported.read_bytes(), item.read_bytes())
@@ -371,7 +371,8 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertEqual(written.count('EDGE_SE3:QUAT 0 2 '), 1)
         self.assertEqual(graph.read_text(), original)
         self.assertFalse((output / 'optimized_map.pcd').exists())
-        self.assertFalse((output / 'SOLiDs').exists())
+        self.assertFalse((output / 'SCs').exists())
+        self.assertFalse((output / 'SCDs').exists())
         replay = self.root / 'recheck_again'
         result = subprocess.run([str(BINARY), '--session', str(output), '--output', str(replay),
                                  '--config-root', str(self.config), '--query-end', '0'],
@@ -411,7 +412,7 @@ class SessionRecheckTest(unittest.TestCase):
         self.assertIn('not finalized', self.run_tool(output).stderr)
         marker.unlink()
         manifest = yaml.safe_load((self.session / 'session.yaml').read_text())
-        manifest['scan_context']['num_rings'] = 3
+        manifest['solid']['num_range'] = 3
         (self.session / 'session.yaml').write_text(yaml.safe_dump(manifest))
         result = self.run_tool(output)
         self.assertNotEqual(result.returncode, 0)

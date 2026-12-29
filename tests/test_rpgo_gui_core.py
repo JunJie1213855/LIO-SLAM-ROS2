@@ -65,7 +65,7 @@ class GUIJobTest(unittest.TestCase):
         self.assertNotIn('--query-begin', command)
         self.assertEqual(self.profiles, before)
         descriptor = yaml.safe_load((run/'config/descriptor/nclt.yaml').read_text())['loop_backend_node']['ros__parameters']
-        self.assertEqual(descriptor['sc_num_rings'],2)
+        self.assertEqual(descriptor['solid_num_range'],2)
         self.assertFalse((run/'result').exists())
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

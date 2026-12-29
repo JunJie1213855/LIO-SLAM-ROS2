@@ -44,7 +44,7 @@ ros2 bag play "$BAG_DIR" --clock
 
 接实时传感器时设 `use_sim_time:=false`。回环配置和运行见 [RPGO](../../RPGO/README.md)。算法与数据流见 [前端和回环实现](../../../docs/1.lio_loop_rpgo.md)。 `downsample_mode` 可用 `fixed` 或 `adaptive`。
 
-Unitree L1 使用 `config/common/unitree_l1.yaml`，UrbanNav 使用 `config/common/urbannav.yaml`。联用 RPGO 时，在前端设置 `rviz:=false`，由 RPGO 打开 `superlio.rviz`。 [Unitree 示例](../../../docs/quickstart.md#二unitree-四阶段流程) · [UrbanNav 示例](../../../docs/quickstart.md#三urbannav-在线回环与地图保存)
+Unitree L1 使用 `config/common/unitree_l1.yaml`，UrbanNav 使用 `config/common/urbannav.yaml`。联用 RPGO 时，在前端设置 `rviz:=false`，由 RPGO 打开 `superlio.rviz`。RPGO 启动示例见 [RPGO README](../../RPGO/README.md)。
 
 ## 输入输出
 
@@ -168,7 +168,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 
 当前 YAML 将 `relocation.visualize_reference_before_alignment` 设为 `true`，可提前显示参考地图。参考地图按 Transient Local QoS 发布，晚打开 RViz 也能收到。
 
-[重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；[完整运行流程](../../../docs/quickstart.md)。
+[重定位实现](../../../docs/5.relocation.md)及[协方差推导](../../../docs/relocation_math.md)；入口与参数见本 README。
 
 <a id="parameters"></a>
 ## 执行入口与参数说明
@@ -216,7 +216,7 @@ ros2 launch super_lio_slam relocation.launch.py \
 该参数按帧数限制地图，时间跨度取决于成功跟踪帧率。
 
 动态初始化参数放在重定位 YAML 的 `ros__parameters` 下。MCD 示例见
-[配置](config/relocation/mcd_dynamic.yaml) 和 [Quickstart](../../../docs/quickstart.md#mcd-运动片段动态初始化与窗口重定位)。
+[配置](config/relocation/mcd_dynamic.yaml) 和 [重定位说明](../../../docs/5.relocation.md)。
 
 | YAML 参数 | 默认值 | 含义 |
 |---|---|---|

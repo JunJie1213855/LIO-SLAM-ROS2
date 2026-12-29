@@ -20,7 +20,7 @@ from .global_map import load_display_cloud, read_pose_matrices
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_FILES = {'backend': 'backend/nclt.yaml', 'registration': 'registration/nclt.yaml',
-                'adapter': 'adapter/se3_lio_nclt.yaml', 'descriptor': 'descriptor/nclt.yaml'}
+                'adapter': 'adapter/nclt.yaml', 'descriptor': 'descriptor/nclt.yaml'}
 
 
 @dataclass
@@ -48,10 +48,9 @@ def inspect_session(path):
         raise ValueError('Session pose counts do not match the manifest.')
     if not (path / 'Scans').is_dir():
         raise ValueError('Missing Scans directory.')
-    descriptors = tuple(kind for kind, folder in [('solid', 'SOLiDs'), ('sc', 'SCs')]
-                        if (path / folder).is_dir())
+    descriptors = ('solid',) if (path / 'SOLiDs').is_dir() else ()
     if not descriptors:
-        raise ValueError('No cached SOLiDs or SCs found.')
+        raise ValueError('No cached SOLiD descriptors found.')
     map_path = path / 'optimized_map.pcd'
     return SessionInfo(path, manifest, poses, map_path if map_path.is_file() else None, descriptors)
 
@@ -271,12 +270,11 @@ def prepare_job(info, selected, profiles, output_root, binary, save_map=True, ma
     # Offline candidate/submap construction uses frame order, not sensor clocks.
     config['backend']['loop_min_time_separation_s'] = 0.
     config['registration']['registration_submap_max_duration_s'] = 0.
-    descriptor = config['descriptor'].get('descriptor', 'solid')
-    if descriptor not in info.descriptors:
-        raise ValueError('Selected descriptor cache is absent: ' + descriptor)
-    for group, prefix in [('scan_context', 'sc'), ('solid', 'solid')]:
-        for key, value in info.manifest.get(group, {}).items():
-            config['descriptor'][prefix + '_' + key] = value
+    if 'solid' not in info.descriptors:
+        raise ValueError('Selected SOLiD descriptor cache is absent.')
+    config['descriptor']['descriptor'] = 'solid'
+    for key, value in info.manifest.get('solid', {}).items():
+        config['descriptor']['solid_' + key] = value
     r = config['registration']
     coarse_method = r.setdefault('coarse_registration_method', 'none')
     if coarse_method not in ('none', 'kiss_matcher'):

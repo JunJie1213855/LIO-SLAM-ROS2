@@ -49,10 +49,6 @@ namespace rpgo
   struct Settings
   {
     double candidate_radius_m = 15.0;  // Distance gate in the optimized map frame.
-    int sc_candidate_count = 10;
-    double sc_distance_threshold = 0.13;
-    int sc_num_rings = 20, sc_num_sectors = 60;
-    double sc_max_radius = 80.0, sc_lidar_height = 2.0;
     double loop_min_time_separation_s = 30.0;
     int loop_min_interval = 20;
     SubmapLimits submap;
@@ -74,7 +70,7 @@ namespace rpgo
     std::string graph_solver = "kimera_pcm";  // Online: PCM3D + iSAM2 or Huber + iSAM2.
     double pcm_odom_threshold = -1.0;  // Negative disables raw-odometry consistency gate.
     double pcm_lc_threshold = 5.0;  // Mahalanobis distance, not meters/radians.
-    std::string descriptor = "sc";  // sc or solid
+    std::string descriptor = "solid";  // SOLiD only
     bool enable_loop_closing = true;
     int solid_candidate_count = 30;
     int solid_num_range = 40, solid_num_angle = 60, solid_num_height = 32;
