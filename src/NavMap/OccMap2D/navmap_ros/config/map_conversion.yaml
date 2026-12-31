@@ -1,0 +1,18 @@
+map_conversion:
+  ros__parameters:
+    map_frame: map
+    map_position_z: 0.0
+    # Minimum vertical free-space clearance, NOT an absolute Z clipping plane (m).
+    minimum_z: 0.6
+    # Current implementation fits Z (m) against grid indices: threshold is m/cell.
+    # threshold = resolution * tan(max physical slope angle).
+    # At resolution=0.2 m, 0.3 corresponds to about 56.3 degrees; see README.
+    max_slope_ugv: 0.3
+    slope_estimation_size: 2
+    minimum_occupancy: 10
+    # Full replacement also clears old 2D cells after RPGO moves past geometry.
+    partial_map_updates: false
+    subscriber_qos_reliable: true
+    subscriber_qos_transient_local: true
+    publisher_qos_reliable: true
+    publisher_qos_transient_local: true

@@ -11,6 +11,7 @@ Ubuntu 22.04 / ROS 2 Humble 的 LiDAR 定位、回环优化和长期地图维护
 | SOLiD 地图合并 | `src/Descriptor/SOLID/tools/multi-session-slam/ros2` / `solid_multi_session` | 跨会话检索、GICP 验证、会话变换共识和联合图优化 |
 | ELitePP | `src/Lifelong/ELitePP`（Python） | 顺序配准多个 Session、按体素统计清理动态点并累计长期地图 |
 | FreeDOM | `src/Lifelong/FreeDOM` / `freedom` | 在线或离线基于自由空间估计去除动态点 |
+| NavMap / OccMap2D | `src/NavMap` / `navmap_ros`（运行）、`mapconversion_msgs`（消息） | 将 LIO / RPGO 的逐帧扫描与位姿转为 OctoMap、二维导航地图和高度图 |
 
 `SE(3)-LIO`、Scan Context、HBA/BALM2、LAMM/M-detector、SessionAlign 和 OpenLMM 已从该分支移除。ELitePP、FreeDOM 和 SOLiD 多会话合并是并列的独立工具，不再有统一离线编排器。
 
@@ -77,6 +78,10 @@ python3 -m pip install -e src/Lifelong/ELitePP
 - ELitePP：`elitepp-run configs/<config>.yaml`。见 [ELitePP README](src/Lifelong/ELitePP/README.md)。
 - FreeDOM：`ros2 launch freedom run_freedom.launch.py`，或离线 `ros2 run freedom freedom_offline ...`。见 [FreeDOM README](src/Lifelong/FreeDOM/README.md)。
 - 查看与离线 RPGO 工具见 [tools/README.md](tools/README.md)。
+
+## 导航地图（Airy 示例）
+
+编译 NavMap 后，运行 `ros2 launch navmap_ros robosense_airy.launch.py mode:=lio`，或用 `mode:=rpgo` 启动回环优化地图；随后播放 Airy bag。同时输出 UGV 地图 `/map` 和 UAV 地图 `/mapUAV`；`map_view:=ugv/uav` 选择 RViz 初始显示。配置均放在各包的 `config/` 目录。完整命令和坐标系约定见 [NavMap 使用说明](src/NavMap/README.md)；分辨率、净空、坡度换算和调参顺序见 [关键参数说明](src/NavMap/navmap_ros/README.md#关键参数)。
 
 ## 验证
 

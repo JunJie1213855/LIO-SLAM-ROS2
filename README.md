@@ -11,6 +11,7 @@ A minimal Ubuntu 22.04 / ROS 2 Humble LiDAR-inertial SLAM workspace. The `slim` 
 | SOLiD map merging | `solid_multi_session` | Multi-session retrieval, GICP verification and joint pose-graph optimization |
 | ELitePP | `src/Lifelong/ELitePP` (Python) | Sequential session registration, voxel-ratio dynamic removal and lifelong map accumulation |
 | FreeDOM | `freedom`, `src/Lifelong/FreeDOM` | Online/offline free-space dynamic-point removal |
+| NavMap / OccMap2D | `navmap_ros` + `mapconversion_msgs`, `src/NavMap` | Pose-aware LIO/RPGO scans to OctoMap, 2D navigation and height maps |
 
 SE(3)-LIO, Scan Context, HBA/BALM2, LAMM/M-detector, SessionAlign and OpenLMM are not part of this branch. ELitePP, FreeDOM and SOLiD multi-session merging are independent tools; there is no unified offline orchestrator.
 
@@ -42,6 +43,8 @@ source install/setup.bash
 ```
 
 ELitePP is installed separately in its Python environment: `python3 -m pip install -e src/Lifelong/ELitePP`.
+
+For an Airy navigation map, launch `ros2 launch navmap_ros robosense_airy.launch.py mode:=lio` (or `mode:=rpgo`) before bag playback. Configuration and full instructions are in the [NavMap guide](src/NavMap/README.md).
 
 ## Entry points
 

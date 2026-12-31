@@ -1,0 +1,12 @@
+path_converter:
+  ros__parameters:
+    use_collision_sphere: false
+    collision_radius: 0.3
+    path_offset: 0.0
+    # Upstream parameter spelling is retained for compatibility.
+    path_smothing_length: 5
+    subscriber_qos_reliable: true
+    # /plan from a planner is normally volatile. Height and path share this QoS.
+    subscriber_qos_transient_local: false
+    publisher_qos_reliable: true
+    publisher_qos_transient_local: true

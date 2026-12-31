@@ -1,0 +1,39 @@
+navmap_octomap:
+  ros__parameters:
+    # Launch mode:=lio/rpgo selects odometry/optimized_path and world/map.
+    pose_source: odometry
+    map_frame: world
+    cloud_topic: /lio/cloud_world
+    odom_topic: /lio/odom
+    optimized_path_topic: /lio_slam/path
+    cloud_coordinates: odom  # odom, body or sensor; clouds must be deskewed scans
+    odom_frame: world
+    body_frame: imu
+    sensor_frame: rslidar
+    # T_imu_lidar: [x,y,z,roll,pitch,yaw], meters/degrees, Rz*Ry*Rx.
+    # Same matrix as SuperLIO config/common/robosense_airy.yaml.
+    body_from_sensor: [0.0, 0.0, 0.0, 180.0, 0.0, -90.0]
+    octomap_topic: /navmap/octomap_binary
+    resolution: 0.1
+    min_range: 1.0
+    # Longer returns clear rays up to max_range without adding false obstacles.
+    max_range: 20.0
+    point_stride: 1
+    publish_rate_hz: 1.0
+    sync_tolerance_s: 0.05
+    sync_queue_size: 200
+    subscriber_qos_reliable: true
+    # Match RPGO path_max_poses. Start all nodes BEFORE playing the bag.
+    max_keyframes: 10000
+    sensor_model.hit: 0.7
+    sensor_model.miss: 0.4
+    sensor_model.min: 0.12
+    sensor_model.max: 0.97
+
+super_lio_node:
+  ros__parameters:
+    # Overlay the existing Airy sensor calibration; finer scans for 2D mapping.
+    lio.output.map: true
+    lio.output.dense: false
+    lio.output.pub_step: 1
+    lio.sensor.voxel_fliter_size: 0.2
