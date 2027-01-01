@@ -205,7 +205,7 @@ def main():
 
     lidar_type = get_message(topics[lidar_topic][1])
     imu_type = get_message(topics[imu_topic][1])
-    rclpy.init()
+    rclpy.init(args=[])
     node = rclpy.create_node("lio_resource_benchmark")
     sensor_qos = QoSProfile(depth=2000, reliability=ReliabilityPolicy.BEST_EFFORT)
     output_qos = QoSProfile(depth=5000, reliability=ReliabilityPolicy.RELIABLE)

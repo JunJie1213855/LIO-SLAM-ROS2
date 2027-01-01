@@ -18,6 +18,9 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
   - configs/metrics.yaml     # 在线指标曲线的显示配置
   - nclt_se3_publisher.py    # 发布 NCLT 数据
   - online_view_metrics.py   # 在线观测数量和 DALIO 最小特征值曲线
+  - benchmark_lio_nodes.py   # 回放单个 LIO 节点并采集速度/内存/CPU
+  - evaluate_ntu_viral.py    # NTU-VIRAL 位置 ATE 评估
+  - summarize_ntu_viral.py   # 汇总 NTU-VIRAL 各方法结果
   - rpgo_offline_gui.py      # 离线 RPGO GUI
   - view_global_map.py       # 全局地图查看
   - README.md
@@ -31,6 +34,9 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 | [online_view_metrics.py](online_view_metrics.py) | 按 YAML 配置实时查看 SuperLIO 的有效观测数和 DALIO 最小特征值 | 配置 + 消息话题 → 时间轴曲线窗口 |
 | [rpgo_offline_gui.py](rpgo_offline_gui.py) | 选择 Session、框选补检帧、调整阈值并运行离线 RPGO | 原 Session → 配置/选区快照及新优化结果 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 发布 NCLT 原始雷达包、MS25 IMU 和仿真时钟 | `velodyne_hits.bin`、`ms25.csv` → ROS 2 话题 |
+| [benchmark_lio_nodes.py](benchmark_lio_nodes.py) | 回放只读 ROS 2 SQLite bag，启动一个 LIO 可执行文件并采样其速度、内存和 CPU | bag + 配置 + 可执行文件 → `summary.json`、`trajectory.tum`、`resources.csv` |
+| [evaluate_ntu_viral.py](evaluate_ntu_viral.py) | 用 LEICA 位置真值评估 NTU-VIRAL 轨迹 | trajectory TUM + `ground_truth.csv` → `evaluation.json` |
+| [summarize_ntu_viral.py](summarize_ntu_viral.py) | 汇总 NTU-VIRAL 各方法/序列的精度与资源结果 | 结果目录 → `summary.csv`、`summary.md` |
 
 内部模块，通过上面的入口使用，无独立命令入口：
 
@@ -277,6 +283,33 @@ python3 tools/nclt_se3_publisher.py \
 | `--startup-delay` | `3` | 发布开始前等待时间，秒 |
 
 发布器不启动 LIO 或 RPGO；完整前后端命令见 [Quickstart](../docs/quickstart.md)。
+
+## LIO 资源/精度基准：benchmark_lio_nodes.py
+
+`benchmark_lio_nodes.py` 以只读方式读取单个 SQLite ROS 2 bag，按时间戳回放选定的
+IMU/点云话题，启动一个独立 LIO 可执行文件，并采样该进程的 CPU、RSS/HWM 和线程数。
+节点日志、轨迹和资源曲线分别写入 `node.log`、`trajectory.tum`、`resources.csv`，
+汇总指标写入 `summary.json`。
+
+```bash
+source install/setup.bash
+python3 tools/benchmark_lio_nodes.py \
+  --executable install/super_lio_slam/lib/super_lio_slam/super_lio_node \
+  --bag /home/ros/dataset/NTU-VIRAL/eee_01/eee_01 \
+  --config src/Location/SuperLIO/config/common/NTU.yaml \
+  --odom-topic /lio/odom \
+  --extra-param lio.eva.timer:=true \
+  --extra-param lio.ros.reliable_lidar:=true \
+  --rate 1.0 --node-log-level warn \
+  --output test_results/ntu_viral/superlio_fixed/eee_01
+```
+
+SE(3)-LIO 使用 `/local/odometry`，并可用 `--extra-param lidar_reliable:=true
+--extra-param benchmark_timer:=true` 开启可靠点云订阅和 `StateProcess` 计时。
+WEG-LIO 使用 `/lio/odom`，其配置为 `config/common/NTU_adaptive_weg.yaml`。
+`evaluate_ntu_viral.py` 按 LEICA 位置真值计算位置 ATE；`summarize_ntu_viral.py`
+汇总各序列/方法到 `summary.csv`、`summary.md`。完整 NTU-VIRAL 实验见
+[实验报告](../docs/experient/ntu_viral_experiment.md)。
 
 ## HBA / BALM2 与多会话处理
 
