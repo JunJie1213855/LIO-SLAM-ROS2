@@ -1,5 +1,3 @@
-> 本工作区已将 `mapconversion` 的源码、启动和配置并入 `../navmap_ros`；此目录仅保留 `mapconversion_msgs` 消息包及上游历史。当前构建与运行命令见 [NavMap README](../README.md)。下文是上游原始说明，涉及 `mapconversion` 的旧命令不适用于合并后的工作区。
-
 ### 3D Voxel Map to 2D Occupancy Map Conversion Using Free Space Representation
 
 ##### This package is for ROS2. See the [ros](https://github.com/LTU-RAI/Map-Conversion-3D-Voxel-Map-to-2D-Occupancy-Map/tree/ros) branch for the ROS version.
