@@ -25,12 +25,12 @@ loop_backend_node:
     graph_loop_huber_k: 1.345
     graph_odom_covariance_mode: pose_marginals  # 可选 pose_marginals，缺失时使用上面的标准差
     registration_queue_capacity: 2
-    map_publish_stride: 100
+    map_publish_stride: 25
     save_map_path: map/optimized_map.pcd
     save_map_voxel_size: 0.2
     save_map_on_shutdown: false
     map_max_keyframes: 300
-    map_max_points_per_keyframe: 1000
-    map_voxel_size: 0.5
+    map_max_points_per_keyframe: 4000
+    map_voxel_size: 0.2
     path_max_poses: 10000
     tf_publish_rate_hz: 20.0
