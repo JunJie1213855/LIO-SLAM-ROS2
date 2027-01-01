@@ -1,0 +1,60 @@
+# Raw NCLT input from tools/nclt_se3_publisher.py (point time in seconds).
+/**:
+  ros__parameters:
+    lio:
+      map:
+        save_map: false
+        if_filter: false
+        save_map_dir: "map"
+        map_name: "map.pcd"
+        ds_size: 0.3
+        save_interval: 500
+
+      ros:
+        lidar_topic: "/nclt/velodyne_points"
+        imu_topic: "/nclt/imu"
+
+      sensor:
+        lidar_type: 4
+        blind: 2.0
+        maxrange: 150.0
+        filter_rate: 3
+        enable_downsample: true
+        voxel_fliter_size: 0.5
+        gravity_norm: 9.8
+        imu_type: 0
+        imu_na: 0.01
+        imu_ng: 0.01
+        imu_nba: 0.0001
+        imu_nbg: 0.0001
+
+      # IMU from LiDAR in the z-up raw publisher frames, translation then column-major rotation.
+      downsample:
+        mode: fixed             # fixed / adaptive (GenZ-LIO)
+      extrinsic:
+        lidar_imu: [0.112, -0.176, 0.247, -0.012269305293715671, 0.9999205319091498, 0.0028972425050461884,
+              -0.9998250461596709, -0.012308942481015828, 0.014084282261136283, 0.014118825001462157,
+              -0.0027239312624388204, 0.9998966141452106]
+        odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      hash_map:
+
+        hash_capacity: 2000000
+        vox_resolution: 0.5
+
+      kf:
+        kf_type: 0
+        kf_max_iterations: 4
+        kf_align_gravity: true
+        kf_quit_eps: 0.001
+
+      output:
+        robot: false
+        plan_env_world: false
+        plan_env_body: false
+        planner: false
+        map: true
+        dense: true
+        pub_step: 10
+
+      eva:
+        timer: false

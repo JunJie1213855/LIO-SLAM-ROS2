@@ -1,0 +1,37 @@
+super_lio_node:
+  ros__parameters:
+    lio.output.map: true
+    lio.output.dense: true
+    lio.output.pub_step: 1
+
+terrain_scan:
+  ros__parameters:
+    cloud_topic: /lio/cloud_world
+    odom_topic: /lio/odom
+    world_frame: world
+    body_frame: imu
+    # Airy IMU and virtual laser share an origin. IMU forward yaw offset (degrees).
+    yaw_offset_deg: 0.0
+    sensor_height: 0.8  # m, measure mounting height before driving
+    resolution: 0.2
+    min_range: 1.0
+    max_range: 15.0
+    scan_bins: 720
+    scan_time: 0.1
+    ground_sectors: 180
+    ground_model_deg: 40.0
+    seed_fit_error: 0.04
+    seed_radius: 2.5
+    seed_tolerance: 0.22
+    max_ground_gap: 0.6
+    max_step: 0.12
+    max_slope_deg: 22.0
+    obstacle_min: 0.14
+    clearance: 1.6
+    # Upward-facing Airy: when floor is unseen, use a near-horizontal slice for SLAM.
+    allow_height_slice: true
+    slice_min_z: -0.12
+    slice_max_z: 0.7
+    grid_rate_hz: 3.0
+    reliable_inputs: true
+    sync_queue_size: 30

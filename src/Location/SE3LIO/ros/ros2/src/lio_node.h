@@ -2,11 +2,13 @@
 
 // C++ standard library
 #include <iostream>
+#include <chrono>
 #include <mutex>
 #include <queue>
 #include <thread>
 #include <type_traits>
 #include <variant>
+#include <vector>
 
 // ROS
 #include <livox_ros_driver2/msg/custom_msg.hpp>
@@ -89,9 +91,12 @@ private:
     int lidar_point_filter_num_ = 1;
 
     bool keep_process_ = false;
+    bool benchmark_timer_ = false;
+    std::vector<double> process_times_ms_;
 
     void imuCallback(const IMU_MSG_TYPE::SharedPtr _msg);
     void lidarCallback(LIDAR_MSG_TYPE msg);
+    void printBenchmarkSummary();
 
     void pubOdometry(rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom,
                      const se3_lio::State &_state,

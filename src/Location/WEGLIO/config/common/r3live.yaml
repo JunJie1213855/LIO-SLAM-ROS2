@@ -1,0 +1,74 @@
+/**:
+  ros__parameters:
+    lio:
+      map:
+        save_map: false
+        if_filter: false
+        save_map_dir: "map"
+        map_name: "map.pcd"
+        ds_size: 0.3
+        save_interval: 500
+
+      ros:
+        lidar_topic: "/livox/lidar"
+        imu_topic: "/livox/imu"
+
+      sensor:
+        lidar_type: 1
+        blind: 2.0
+        maxrange: 100.0
+        filter_rate: 3
+        enable_downsample: true
+        # down sample
+        voxel_fliter_size: 0.5
+        gravity_norm: 9.7946
+        imu_type: 0         # Converted R3LIVE IMU acceleration is already in m/s^2.
+        imu_na: 0.1
+        imu_ng: 0.1
+        imu_nba: 0.0001
+        imu_nbg: 0.0001
+
+      downsample:
+        mode: adaptive             # fixed / adaptive (GenZ-LIO)
+        adaptive:
+          window_size: 5
+          scale_threshold_m: 30.0
+          setpoint_exponent: 2
+          min_points: 1000
+          max_points: 4000
+          min_leaf_size_m: 0.02
+          max_leaf_size_m: 0.3
+          error_sensitivity: 0.1
+          error_rate_sensitivity: 0.2
+          p_gain_min: 5.0e-06
+          p_gain_max: 5.0e-05
+          d_gain_min: 5.0e-08
+          d_gain_max: 5.0e-07
+
+
+      extrinsic:
+        lidar_imu: [0.04165, 0.02326, -0.0284, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      hash_map:
+
+        hash_capacity: 2000000
+        vox_resolution: 0.5
+
+      kf:
+        kf_type: 0
+        kf_max_iterations: 4
+        kf_align_gravity: true
+        kf_quit_eps: 0.001
+
+      output:
+        robot: true
+        plan_env_world: false
+        plan_env_body: false
+        ml_map: false
+        planner: false
+        map: true
+        dense: true
+        pub_step: 1
+
+      eva:
+        timer: true

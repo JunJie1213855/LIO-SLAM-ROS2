@@ -1,0 +1,276 @@
+# Both robot maps are available; enable one layer at a time.
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+- Class: rviz_common/Views
+  Name: Views
+- Class: rviz_common/Time
+  Name: Time
+  SyncMode: 0
+  SyncSource: ''
+Visualization Manager:
+  Class: ''
+  Name: root
+  Enabled: true
+  Value: true
+  Global Options:
+    Fixed Frame: map
+    Background Color: 35; 40; 48
+    Frame Rate: 30
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: Metric grid (1 m)
+    Enabled: false
+    Value: false
+    Cell Size: 1
+    Plane Cell Count: 40
+    Color: 100; 110; 125
+    Reference Frame: <Fixed Frame>
+  - Class: rviz_default_plugins/Map
+    Name: UGV ground map (/map)
+    Enabled: false
+    Value: false
+    Alpha: 0.9
+    Color Scheme: map
+    Draw Behind: true
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /map
+    Use Timestamp: false
+  - Class: rviz_default_plugins/Map
+    Name: UAV free-space map (/mapUAV)
+    Enabled: true
+    Value: true
+    Alpha: 0.9
+    Color Scheme: map
+    Draw Behind: true
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /mapUAV
+    Use Timestamp: false
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Live deskewed scan
+    Enabled: false
+    Value: false
+    Alpha: 0.45
+    Axis: Z
+    Autocompute Value Bounds:
+      Value: true
+    Color Transformer: AxisColor
+    Position Transformer: XYZ
+    Color: 40; 200; 255
+    Decay Time: 0
+    Size (Pixels): 2
+    Size (m): 0.06
+    Style: Points
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lio/cloud_world
+    Use Fixed Frame: true
+    Use rainbow: true
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Optimized 3D map
+    Enabled: false
+    Value: false
+    Alpha: 0.45
+    Axis: Z
+    Autocompute Value Bounds:
+      Value: true
+    Color Transformer: AxisColor
+    Position Transformer: XYZ
+    Color: 40; 200; 255
+    Decay Time: 0
+    Size (Pixels): 2
+    Size (m): 0.06
+    Style: Points
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lio_slam/map
+    Use Fixed Frame: true
+    Use rainbow: true
+  - Class: rviz_default_plugins/Path
+    Name: Optimized trajectory
+    Enabled: true
+    Value: true
+    Alpha: 1
+    Buffer Length: 1
+    Color: 30; 210; 95
+    Line Style: Lines
+    Line Width: 0.05
+    Pose Style: None
+    Offset:
+      X: 0
+      Y: 0
+      Z: 0.08
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lio_slam/path
+  - Class: rviz_default_plugins/Axes
+    Name: Robot (imu frame)
+    Enabled: true
+    Value: true
+    Reference Frame: imu
+    Length: 0.6
+    Radius: 0.06
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Accepted loop closures
+    Enabled: true
+    Value: true
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lio_slam/loop_markers
+  - Class: rviz_common/Group
+    Name: Terrain diagnostics (enable one layer)
+    Enabled: true
+    Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Floor height
+      Enabled: false
+      Value: false
+      Alpha: 0.9
+      Color Scheme: costmap
+      Draw Behind: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /visualization_floor_map
+      Use Timestamp: false
+    - Class: rviz_default_plugins/Map
+      Name: Ceiling height
+      Enabled: false
+      Value: false
+      Alpha: 0.9
+      Color Scheme: costmap
+      Draw Behind: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /visualization_ceiling_map
+      Use Timestamp: false
+    - Class: rviz_default_plugins/Map
+      Name: Floor slope
+      Enabled: false
+      Value: false
+      Alpha: 0.9
+      Color Scheme: costmap
+      Draw Behind: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /visualization_slope_map
+      Use Timestamp: false
+  - Class: rviz_common/Group
+    Name: Planner paths (optional)
+    Enabled: true
+    Displays:
+    - Class: rviz_default_plugins/Path
+      Name: 2D planner path
+      Enabled: false
+      Value: false
+      Alpha: 1
+      Buffer Length: 1
+      Color: 0; 170; 255
+      Line Style: Lines
+      Line Width: 0.05
+      Pose Style: None
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.08
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /plan
+    - Class: rviz_default_plugins/Path
+      Name: 3D lifted path
+      Enabled: false
+      Value: false
+      Alpha: 1
+      Buffer Length: 1
+      Color: 255; 150; 30
+      Line Style: Lines
+      Line Width: 0.05
+      Pose Style: None
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.08
+      Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /plan_3d
+  - Class: rviz_default_plugins/TF
+    Name: TF frames
+    Enabled: false
+    Value: false
+    Show Arrows: true
+    Show Axes: true
+    Show Names: true
+  Tools:
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  - Class: rviz_default_plugins/Measure
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Target Frame: <Fixed Frame>
+      Scale: 35
+      X: 4
+      Y: 0
+      Angle: 0
+      Near Clip Distance: 0.01
+      Value: TopDownOrtho (rviz)
+    Saved:
+    - Class: rviz_default_plugins/Orbit
+      Name: 3D map overview
+      Target Frame: <Fixed Frame>
+      Distance: 25
+      Pitch: 0.85
+      Yaw: 0.8
+      Focal Point:
+        X: 4
+        Y: 0
+        Z: 0
+      Near Clip Distance: 0.01
+      Value: Orbit (rviz)
+Window Geometry:
+  Width: 1440
+  Height: 900
+  X: 80
+  Y: 60
+  Hide Left Dock: false
+  Hide Right Dock: false

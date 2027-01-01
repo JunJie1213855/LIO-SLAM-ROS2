@@ -1,0 +1,30 @@
+loop_backend_node:
+  ros__parameters:
+    input_mode: topics
+    cloud_topic: /lio/cloud_world
+    odom_topic: /lio/odom
+    cloud_coordinates: odom
+    map_frame_id: map
+    odom_frame_id: world
+    body_frame_id: imu
+    sensor_frame_id: rslidar
+    body_from_sensor: [0.0, 0.0, 0.0, 180.0, 0.0, -90.0]
+    sync_tolerance_s: 0.05
+    sync_queue_size: 200
+    keyframe_distance_m: 1.0
+    keyframe_angle_deg: 10.0
+    keyframe_max_interval_s: 1.0
+    path_max_poses: 10000
+    descriptor: solid
+    solid_num_range: 40
+    solid_num_angle: 60
+    solid_num_height: 32
+    # Local bag's first raw scan spans about +0.26 to +88.13 degrees in rslidar.
+    # Mounted sensor coordinates, before T_imu_lidar flips Z.
+    solid_fov_up: 90.0
+    solid_fov_down: 0.0
+    solid_min_range: 1.0
+    solid_max_range: 60.0
+    solid_voxel_size: 0.3
+    solid_candidate_count: 30
+    solid_min_similarity: 0.99

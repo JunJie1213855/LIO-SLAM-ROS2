@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Synchronize world scans with SuperLIO poses and publish planar observations."""
+from collections import OrderedDict
+import math
+import numpy as np
+import rclpy
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import OccupancyGrid, Odometry
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import LaserScan, PointCloud2, PointField
+from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
+
+from terrain import project
+
+
+def xyz(msg):
+    fields = {f.name: f for f in msg.fields}
+    if any(name not in fields or fields[name].datatype != PointField.FLOAT32 or
+           fields[name].offset + 4 > msg.point_step for name in 'xyz'):
+        raise ValueError('Expected FLOAT32 x/y/z fields')
+    dtype = np.dtype(dict(names=list('xyz'), formats=['>f4' if msg.is_bigendian else '<f4']*3,
+                          offsets=[fields[k].offset for k in 'xyz'], itemsize=msg.point_step))
+    cloud = np.ndarray((msg.height, msg.width), dtype, buffer=msg.data,
+                       strides=(msg.row_step, msg.point_step))
+    return np.column_stack([cloud[k].ravel() for k in 'xyz'])
+
+
+class TerrainScan(Node):
+    def __init__(self):
+        super().__init__('terrain_scan')
+        defaults = dict(cloud_topic='/lio/cloud_world', odom_topic='/lio/odom',
+                        world_frame='world', body_frame='imu', yaw_offset_deg=0.0,
+                        sensor_height=0.8, resolution=0.2, min_range=1., max_range=15.,
+                        scan_bins=720, scan_time=0.1, ground_sectors=180,
+                        seed_radius=2.5, seed_tolerance=0.22, max_ground_gap=0.6,
+                        ground_model_deg=40., seed_fit_error=0.04,
+                        max_step=0.12, max_slope_deg=22., obstacle_min=0.14, clearance=1.6,
+                        allow_height_slice=False, slice_min_z=-0.12, slice_max_z=0.7,
+                        grid_rate_hz=3., sync_queue_size=30)
+        self.cfg = c = {k: self.declare_parameter(k, v).value for k, v in defaults.items()}
+        if (any(isinstance(v, float) and not math.isfinite(v) for v in c.values())
+                or min(c[k] for k in ('sensor_height', 'resolution', 'scan_time', 'grid_rate_hz',
+                                      'max_step', 'seed_tolerance', 'sync_queue_size')) <= 0
+                or not 0 < c['min_range'] < c['seed_radius'] <= c['max_range']
+                or not 0 < c['ground_sectors'] <= c['scan_bins']
+                or not 0 < c['obstacle_min'] < c['clearance']
+                or c['seed_fit_error'] <= 0 or not 0 < c['max_slope_deg'] <= c['ground_model_deg'] < 90 or c['max_ground_gap'] < c['resolution']
+                or c['slice_min_z'] >= c['slice_max_z']):
+            raise ValueError('Invalid projection geometry or timing parameters')
+        self.pending = OrderedDict()
+        self.last_stamp = self.last_grid = -1
+        self.tf = TransformBroadcaster(self)
+        self.fixed = StaticTransformBroadcaster(self)
+        mount = TransformStamped()
+        mount.header.frame_id = 'base_footprint'
+        mount.child_frame_id = 'scan_2d'
+        mount.transform.translation.z = c['sensor_height']
+        mount.transform.rotation.w = 1.
+        self.fixed.sendTransform(mount)
+        self.scan_pub = self.create_publisher(LaserScan, '/navmap/scan', 10)
+        self.cloud_pub = self.create_publisher(PointCloud2, '/navmap/cloud_2d', 5)
+        self.grid_pub = self.create_publisher(OccupancyGrid, '/navmap/traversability', 3)
+        reliability = (ReliabilityPolicy.RELIABLE if self.declare_parameter(
+            'reliable_inputs', True).value else ReliabilityPolicy.BEST_EFFORT)
+        qos = QoSProfile(depth=c['sync_queue_size'], reliability=reliability)
+        for kind, topic in [(Odometry, 'odom_topic'), (PointCloud2, 'cloud_topic')]:
+            self.create_subscription(kind, c[topic], self.receive, qos)
+
+    def receive(self, msg):
+        stamp = msg.header.stamp
+        t = stamp.sec * 10**9 + stamp.nanosec
+        if msg.header.frame_id != self.cfg['world_frame']:
+            self.get_logger().warning('Unexpected world frame', throttle_duration_sec=3.)
+            return
+        if t <= self.last_stamp:
+            return
+        pair = self.pending.setdefault(t, {})
+        pair[type(msg)] = msg
+        if len(pair) == 2:
+            del self.pending[t]
+            try:
+                self.process(t, pair[PointCloud2], pair[Odometry])
+                self.last_stamp = t
+            except (ValueError, TypeError) as exc:
+                self.get_logger().warning(str(exc), throttle_duration_sec=3.)
+        while len(self.pending) > self.cfg['sync_queue_size']:
+            self.pending.popitem(last=False)
+            self.get_logger().warning('Unmatched scan/odom stamps or frames', throttle_duration_sec=3.)
+
+    def process(self, t, cloud, odom):
+        c = self.cfg
+        if odom.child_frame_id != c['body_frame']:
+            raise ValueError('Unexpected odometry child frame')
+        pose = odom.pose.pose
+        q, p = pose.orientation, pose.position
+        if not np.isfinite([p.x, p.y, p.z, q.x, q.y, q.z, q.w]).all():
+            raise ValueError('Nonfinite odometry')
+        yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
+        yaw += math.radians(c['yaw_offset_deg'])
+        # SuperLIO has already applied full 3D attitude to the deskewed scan.
+        co, si = math.cos(yaw), math.sin(yaw)
+        points = (xyz(cloud) - [p.x, p.y, p.z]) @ np.array(
+            [[co, -si, 0.], [si, co, 0.], [0., 0., 1.]])
+        ranges, grid = project(points, c)
+        tf = TransformStamped()
+        tf.header.stamp = cloud.header.stamp
+        tf.header.frame_id = 'odom_2d'
+        tf.child_frame_id = 'base_footprint'
+        tf.transform.translation.x, tf.transform.translation.y = p.x, p.y
+        tf.transform.rotation.z = math.sin(yaw/2)
+        tf.transform.rotation.w = math.cos(yaw/2)
+        self.tf.sendTransform(tf)
+
+        scan = LaserScan()
+        scan.header.stamp = cloud.header.stamp
+        scan.header.frame_id = 'scan_2d'
+        scan.angle_min = -math.pi
+        scan.angle_increment = 2*math.pi / len(ranges)
+        scan.angle_max = scan.angle_min + (len(ranges)-1)*scan.angle_increment
+        scan.range_min, scan.range_max = c['min_range'], c['max_range']
+        scan.scan_time = c['scan_time']
+        scan.time_increment = 0.0
+        scan.ranges.frombytes(ranges.tobytes())
+        self.scan_pub.publish(scan)
+
+        valid = np.flatnonzero(np.isfinite(ranges))
+        angle = scan.angle_min + valid * scan.angle_increment
+        xy = np.zeros((len(valid), 3), dtype='<f4')
+        xy[:, 0] = ranges[valid] * np.cos(angle)
+        xy[:, 1] = ranges[valid] * np.sin(angle)
+        out = PointCloud2()
+        out.header = scan.header
+        out.height, out.width = 1, len(valid)
+        out.fields = [PointField(name=k, offset=4*i, datatype=PointField.FLOAT32, count=1)
+                      for i, k in enumerate('xyz')]
+        out.point_step, out.row_step = 12, xy.nbytes
+        out.is_dense = True
+        out.data = xy.tobytes()
+        self.cloud_pub.publish(out)
+
+        if self.last_grid < 0 or (t-self.last_grid)*1e-9 >= 1/c['grid_rate_hz']:
+            msg = OccupancyGrid()
+            msg.header = tf.header
+            msg.info.resolution = c['resolution']
+            msg.info.height, msg.info.width = grid.shape
+            origin = msg.info.origin
+            half = grid.shape[0] * c['resolution'] / 2
+            origin.position.x = p.x - half*(co-si)
+            origin.position.y = p.y - half*(si+co)
+            origin.orientation = tf.transform.rotation
+            msg.data.frombytes(grid.tobytes())
+            self.grid_pub.publish(msg)
+            self.last_grid = t
+
+
+def main():
+    rclpy.init()
+    node = TerrainScan()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

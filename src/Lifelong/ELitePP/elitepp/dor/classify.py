@@ -190,10 +190,16 @@ def classify(points, vmap, params=None, device=None):
         r = torch.tensor([-1, 0, 1], device=device)
         off26 = torch.cartesian_prod(r, r, r)
         off26 = off26[torch.any(off26 != 0, dim=1)]
-        n_idx, found = grid.find(grid.rel[weak].unsqueeze(1) + off26)
-        n_dyn = torch.zeros_like(found)
-        n_dyn[found] = corrected[n_idx[found]]
-        vote = torch.where(found.sum(1) > 0, n_dyn.sum(1) > (found.sum(1) / 2), corrected[weak])
+        # Read a single label snapshot across batches to keep voting synchronous.
+        vote = torch.empty_like(weak, dtype=torch.bool)
+        for start in range(0, len(weak), 32768):
+            batch = weak[start:start + 32768]
+            n_idx, found = grid.find(grid.rel[batch].unsqueeze(1) + off26)
+            counts = found.sum(1)
+            dynamic = (found & corrected[n_idx]).sum(1)
+            vote[start:start + len(batch)] = torch.where(
+                counts > 0, dynamic * 2 > counts, corrected[batch])
+            del n_idx, found, counts, dynamic
         mark(corrected, weak[vote & ~corrected[weak]], 5)
         corrected[weak] = vote
 

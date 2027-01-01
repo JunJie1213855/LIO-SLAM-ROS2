@@ -1,10 +1,15 @@
 #include "lio_node.h"
 
+#include <algorithm>
+#include <iomanip>
+#include <numeric>
+
 namespace se3_lio::ros2_node {
 
 LioNode::LioNode() : Node("se3_lio_node") {
     odom_frame_id_ = declare_parameter<std::string>("odom_frame_id", "map");
     body_frame_id_ = declare_parameter<std::string>("body_frame_id", "base_link");
+    benchmark_timer_ = declare_parameter<bool>("benchmark_timer", false);
     if (odom_frame_id_.empty() || body_frame_id_.empty() || odom_frame_id_ == body_frame_id_)
         throw std::invalid_argument("odom_frame_id and body_frame_id must be nonempty and distinct");
     std::string imu_topic, lidar_topic;
@@ -22,7 +27,9 @@ LioNode::LioNode() : Node("se3_lio_node") {
     // best_effort publisher (no data arrives), so subscribe best_effort here.
     // Keep a deep IMU queue for the high-rate stream.
     auto qos_imu = rclcpp::QoS(rclcpp::KeepLast(10000)).best_effort();
-    auto qos_best_effort = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort();
+    auto qos_lidar = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort();
+    if (this->declare_parameter<bool>("lidar_reliable", false))
+        qos_lidar.reliable();
     auto qos_reliable = rclcpp::QoS(rclcpp::KeepLast(10)).reliable();  // node outputs (odom/path/cloud)
 
     sub_imu_ = this->create_subscription<IMU_MSG_TYPE>(
@@ -30,11 +37,11 @@ LioNode::LioNode() : Node("se3_lio_node") {
 
     if (lidar_type_ == "livox") {
         sub_lidar_livox_ = create_subscription<livox_ros_driver2::msg::CustomMsg>(
-            lidar_topic, qos_best_effort,
+            lidar_topic, qos_lidar,
             [this](livox_ros_driver2::msg::CustomMsg::SharedPtr msg) { lidarCallback(msg); });
     } else {
         sub_lidar_points_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-            lidar_topic, qos_best_effort,
+            lidar_topic, qos_lidar,
             [this](sensor_msgs::msg::PointCloud2::SharedPtr msg) { lidarCallback(msg); });
     }
 
@@ -161,6 +168,22 @@ LioNode::~LioNode() {
     if (thread_.joinable()) {
         thread_.join();
     }
+    printBenchmarkSummary();
+}
+
+void LioNode::printBenchmarkSummary() {
+    if (!benchmark_timer_ || process_times_ms_.empty()) return;
+    std::vector<double> values = process_times_ms_;
+    std::sort(values.begin(), values.end());
+    const double mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+    const double median = values[values.size() / 2];
+    const double p95 = values[std::min(values.size() - 1,
+                                      static_cast<std::size_t>(0.95 * values.size()))];
+    std::cout << std::fixed << std::setprecision(6)
+              << "> [ StateProcess ] average time usage: " << mean
+              << " ms , called times: " << values.size() << "\n"
+              << "> [ StateProcess ] median: " << median << " ms, p95: " << p95
+              << " ms, max: " << values.back() << " ms" << std::endl;
 }
 
 void LioNode::imuCallback(const IMU_MSG_TYPE::SharedPtr _msg) {
@@ -335,6 +358,7 @@ void LioNode::process() {
                       << std::endl;
         }
 
+        const auto process_start = std::chrono::steady_clock::now();
         synced_measurement->lidar.points =
             transformPointCloud(synced_measurement->lidar.points, lidar_extrinsic_);
 
@@ -344,6 +368,10 @@ void LioNode::process() {
                   });
 
         se3_lio_pipeline_.estimatePose(synced_measurement);
+        const double process_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - process_start).count();
+        if (benchmark_timer_ && se3_lio_pipeline_.hasDeskewedScan())
+            process_times_ms_.push_back(process_ms);
 
         // Initialization scans have not been deskewed and cannot enter PGO.
         if (!se3_lio_pipeline_.hasDeskewedScan()) continue;
