@@ -62,7 +62,7 @@ ros2 launch navmap_ros robosense_airy.launch.py mode:=rpgo \
 
 还要检查两个关联因素：
 
-- **前端点云密度**：同文件的 `super_lio_node.ros__parameters.lio.sensor.voxel_fliter_size` 当前为 `0.2` m。若希望 10 cm 地图保留更细结构，可评估将其一起设为 `0.1`；已经被前端滤掉的细节不能靠缩小地图体素恢复。该覆盖块仅由 Airy 一键入口传给 SuperLIO；只运行 `navmap.launch.py` 时，应另外修改并重启已有 LIO。
+- **前端点云密度**：同文件的 `weg_lio_node.ros__parameters.lio.sensor.voxel_fliter_size` 当前为 `0.2` m。若希望 10 cm 地图保留更细结构，可评估将其一起设为 `0.1`；已经被前端滤掉的细节不能靠缩小地图体素恢复。该覆盖块仅由 Airy 一键入口传给 WEG-LIO；只运行 `navmap.launch.py` 时，应另外修改并重启已有 LIO。
 - **坡度阈值及邻域**：当前坡度实现随分辨率变化。修改 `resolution` 后应按下一节重新计算 `max_slope_ugv`；5×5 格在 0.2 m 分辨率下宽约 1 m，在 0.1 m 下宽约 0.5 m，坡度估计的实际空间尺度也随之改变。
 
 ### 当前坡度阈值的单位与换算
@@ -92,7 +92,7 @@ max_slope_ugv = resolution * tan(theta)
 | 文件 / 节点块 | 内容 |
 | --- | --- |
 | [robosense_airy.yaml](config/robosense_airy.yaml) / `navmap_octomap` | 输入、外参、体素分辨率、射线、概率模型、同步与缓存 |
-| 同文件 / `super_lio_node` | Airy 一键入口叠加的前端扫描输出和降采样配置 |
+| 同文件 / `weg_lio_node` | Airy 一键入口叠加的前端扫描输出和降采样配置 |
 | [map_conversion.yaml](config/map_conversion.yaml) / `map_conversion` | UGV/UAV 共用净空、UGV 坡度限制、边界评分、全量更新和 QoS |
 | [path_conversion.yaml](config/path_conversion.yaml) / `path_converter` | 路径高度偏移、碰撞球近似、路径点窗口和 QoS |
 | [rpgo_robosense_airy.yaml](config/rpgo_robosense_airy.yaml) / `loop_backend_node` | RPGO 输入适配、关键帧和 SOLiD 描述子 |
@@ -120,7 +120,7 @@ YAML 外层节点名必须与上表一致，参数写在该节点的 `ros__param
 | `max_keyframes` | `10000` 帧 | 可接受的优化路径长度上限，不是 OctoMap 的体素数量上限；超限会拒绝该路径，不会自动截断 |
 | `subscriber_qos_reliable` | `true` | 点云和里程计共用；若上游只提供 Best Effort，需设为 false 才能匹配 |
 
-Airy 的 `body_from_sensor` 与原始 SuperLIO 标定相符；SuperLIO 的 `lio.extrinsic.lidar_imu` 是平移加 3×3 旋转矩阵的 12 项形式，不能直接复制为这里的 6 项外参。雷达射线起点为每帧位姿变换后的传感器原点，不是 world 原点。
+Airy 的 `body_from_sensor` 与原始 WEG-LIO 标定相符；WEG-LIO 的 `lio.extrinsic.lidar_imu` 是平移加 3×3 旋转矩阵的 12 项形式，不能直接复制为这里的 6 项外参。雷达射线起点为每帧位姿变换后的传感器原点，不是 world 原点。
 
 ### OctoMap 概率模型
 
@@ -161,7 +161,7 @@ Airy 的 `body_from_sensor` 与原始 SuperLIO 标定相符；SuperLIO 的 `lio.
 
 ## RPGO 与前端的关联参数
 
-以下参数由 `rpgo` / `super_lio_slam` 读取，放在 NavMap 配置中是为了统一 Airy 接入，不能混同为地图分辨率。
+以下参数由 `rpgo` / `weg_lio` 读取，放在 NavMap 配置中是为了统一 Airy 接入，不能混同为地图分辨率。
 
 | 参数 | 当前值 | 调整影响 |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Airy 的 `body_from_sensor` 与原始 SuperLIO 标定相符；SuperLIO 的 `lio.
 | `solid_voxel_size` | `0.3` m | SOLiD 内部降采样，与 OctoMap resolution、前端扫描降采样是三个独立参数 |
 | `solid_num_range` / `solid_num_angle` / `solid_num_height` | `40` / `60` / `32` | 描述子分箱数量；增大会改变描述子几何和计算量，已有 Session 缓存的几何也需匹配 |
 | `solid_candidate_count` / `solid_min_similarity` | `30` / `0.99` | 回环候选数量与最低相似度，后者越大越严格；通过检索仍需配准及图优化验收 |
-| `lio.sensor.voxel_fliter_size` | `0.2` m | SuperLIO 前端点云降采样边长，影响输入扫描细节与前端计算，保留上游参数拼写 |
+| `lio.sensor.voxel_fliter_size` | `0.2` m | WEG-LIO 前端点云降采样边长，影响输入扫描细节与前端计算，保留上游参数拼写 |
 | `lio.output.map` / `lio.output.dense` / `lio.output.pub_step` | `true` / `false` / `1` | 当前每帧发布降采样扫描；dense=true 改为稠密扫描会明显增加点量。保留逐帧输出有利于 RPGO 和 NavMap 精确按时间戳对应扫描 |
 
 RPGO 的 `cloud_topic`、`odom_topic`、`cloud_coordinates`、frame_id 和 `body_from_sensor` 必须与 NavMap 和前端保持一致。仅增大 max_keyframes 不会让已被 RPGO 路径窗口排除的关键帧重新出现。
@@ -185,8 +185,8 @@ RPGO 的 `cloud_topic`、`odom_topic`、`cloud_coordinates`、frame_id 和 `body
 | `map_view:=ugv/uav` | 只选择初始 RViz 显示层；不切换机器人碰撞模型、不停止另一张地图 |
 | `use_sim_time` | Airy 一键入口默认 true，需 bag 提供 `/clock`；`navmap.launch.py` 默认 false；实机按实际时间源选择 |
 | `config` / `map_config` / `path_config` / `rpgo_config` | 分别替换输入/体素、地图转换、路径升维、RPGO Airy YAML |
-| `sensor_config` | SuperLIO 原始传感器配置；随后再叠加 config 文件内的 super_lio_node 块 |
-| `backend_config` / `registration_config` | RPGO 的回环图优化参数文件 / 配准参数文件，详见 [RPGO 说明](../../RPGO/README.md) |
+| `sensor_config` | WEG-LIO 原始传感器配置；随后再叠加 config 文件内的 weg_lio_node 块 |
+| `backend_config` / `registration_config` | RPGO 的回环图优化参数文件 / 配准参数文件，详见 [RPGO 说明](../../../RPGO/README.md) |
 | `map_topic` / `uav_map_topic` / `octomap_topic` | 集成入口默认 `/map` / `/mapUAV` / `/navmap/octomap_binary`；独立转换入口的 UGV 默认 `/mapUGV` |
 | `convert_path` / `path_in` / `path_out` | 默认 false / `/plan` / `/plan_3d`；路径升维开关与输入输出话题 |
 | `rviz` / `rviz_config` | Airy 入口默认打开 RViz；无图形界面运行用 rviz:=false，自定义预设用 rviz_config |

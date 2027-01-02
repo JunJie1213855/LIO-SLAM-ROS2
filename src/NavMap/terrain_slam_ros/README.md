@@ -2,7 +2,7 @@
 
 ## Airy 直接投影与 slam_toolbox
 
-`terrain_slam.launch.py` 运行 SuperLIO、`terrain_scan_node` 和异步 slam_toolbox。
+`terrain_slam.launch.py` 运行 WEG-LIO、`terrain_scan_node` 和异步 slam_toolbox。
 投影节点直接处理同一时间戳的 `/lio/cloud_world`、`/lio/odom`，使用逐帧去畸变扫描。可在工作区根目录单独构建这条链路。
 
 ```bash
@@ -23,7 +23,7 @@ source /opt/ros/humble/setup.bash
 ros2 bag play /home/ros/dataset/Robosense/robosenseAiry-slamtoolbox --clock --rate 1.0
 ```
 
-已有 SuperLIO 时添加 `start_lio:=false`。单独查看扫描和地形时添加 `start_slam:=false`，实机使用 `use_sim_time:=false`。启动时用 `config:=/绝对路径/terrain_airy.yaml` 和 `slam_config:=/绝对路径/slam_toolbox_airy.yaml` 指定参数。使用新 ROS domain 回放，或重启节点后再从头播放。每组 TF 和 /map 各由一个发布者负责。
+已有 WEG-LIO 时添加 `start_lio:=false`。单独查看扫描和地形时添加 `start_slam:=false`，实机使用 `use_sim_time:=false`。启动时用 `config:=/绝对路径/terrain_airy.yaml` 和 `slam_config:=/绝对路径/slam_toolbox_airy.yaml` 指定参数。使用新 ROS domain 回放，或重启节点后再从头播放。每组 TF 和 /map 各由一个发布者负责。
 
 | RViz 显示 | 含义 |
 | --- | --- |
@@ -40,11 +40,11 @@ ros2 bag play /home/ros/dataset/Robosense/robosenseAiry-slamtoolbox --clock --ra
 rviz2 -d "$(ros2 pkg prefix --share terrain_slam_ros)/rviz/terrain.rviz" -f map --ros-args -p use_sim_time:=true
 ```
 
-TF 关系为 `map → odom_2d → base_footprint → scan_2d`。适配器用 SuperLIO 水平位置与 yaw 发布中间一段，虚拟扫描原点在 IMU 正上方相同 XY，距底盘平面高度取 sensor_height。当前模型假设 IMU 与雷达共原点，车体前向由 yaw_offset_deg 标定。实际底盘存在安装偏移时需要先做外参换算。
+TF 关系为 `map → odom_2d → base_footprint → scan_2d`。适配器用 WEG-LIO 水平位置与 yaw 发布中间一段，虚拟扫描原点在 IMU 正上方相同 XY，距底盘平面高度取 sensor_height。当前模型假设 IMU 与雷达共原点，车体前向由 yaw_offset_deg 标定。实际底盘存在安装偏移时需要先做外参换算。
 
 ### 地形参数与观测限制
 
-[terrain_airy.yaml](config/terrain_airy.yaml) 开启逐帧稠密输出。输入点云和里程计必须同时间、同 world 系。可靠订阅匹配 SuperLIO，Best Effort 前端用 `reliable_inputs: false`。同步队列超限会丢弃未配对消息。
+[terrain_airy.yaml](config/terrain_airy.yaml) 开启逐帧稠密输出。输入点云和里程计必须同时间、同 world 系。可靠订阅匹配 WEG-LIO，Best Effort 前端用 `reliable_inputs: false`。同步队列超限会丢弃未配对消息。
 
 每帧在重力对齐的局部坐标系中沿各扇区由近向远跟踪最低回波。用上一段坡度预测下一格地面高度，检查高度突变和相邻扇区横坡。连续的超限纵坡只进入局部代价图。每个角度只保留最近实体命中，缺测、遮挡和地面跟踪中断处保留未知。局部图反映单帧采样证据，尚未覆盖车体足迹膨胀、完整净空验证或历史融合。
 
@@ -64,4 +64,4 @@ TF 关系为 `map → odom_2d → base_footprint → scan_2d`。适配器用 Sup
 
 ### 本地 Airy 回放检查
 
-完整 78.24 s bag 以 1 倍速回放。在独立 ROS domain 中记录 739 帧 SuperLIO 世界点云、623 帧扫描和对应二维点云，所有已发布扫描均可按时间戳匹配输入点云、里程计和动态 TF。扫描每帧有效束数中位数 201/720。监测到 80 次 /map 发布，最终 236×249 格，分辨率 0.05 m。局部通行图共 158 帧，每帧自由格均为 0。运行期间同步队列有未配对告警，输入点云到扫描输出存在损失。测试结果见工作区 `test_results/navmap/terrain_reliable/stats.json` 和 `airy.png`。合成测试覆盖连续坡道、斜坡起步、坡上障碍、陡坡、台阶、地面断档和地面缺失。
+完整 78.24 s bag 以 1 倍速回放。在独立 ROS domain 中记录 739 帧前端世界点云、623 帧扫描和对应二维点云，所有已发布扫描均可按时间戳匹配输入点云、里程计和动态 TF。扫描每帧有效束数中位数 201/720。监测到 80 次 /map 发布，最终 236×249 格，分辨率 0.05 m。局部通行图共 158 帧，每帧自由格均为 0。运行期间同步队列有未配对告警，输入点云到扫描输出存在损失。测试结果见工作区 `test_results/navmap/terrain_reliable/stats.json` 和 `airy.png`。合成测试覆盖连续坡道、斜坡起步、坡上障碍、陡坡、台阶、地面断档和地面缺失。该组记录来自 SuperLIO 时期的历史验证。

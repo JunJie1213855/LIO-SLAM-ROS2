@@ -11,7 +11,7 @@ One YAML profile per sensor, read at runtime by the generic ROS 2 node.
 | `radar_4d.yaml` | 4D imaging radar (sparse: submaps of 20 scans) |
 | `unitree_l1.yaml` | Unitree L1 with online loop closure |
 | `unitree_l1_no_loop.yaml` | Unitree L1 session recording with online loop closure disabled |
-| `urbannav.yaml` | UrbanNav with the SuperLIO VLP-32 input profile |
+| `urbannav.yaml` | UrbanNav with the WEG-LIO VLP-32 input profile |
 | [`tools/multi-session-slam/config/`](../../tools/multi-session-slam/config) | multi-session alignment (`lidar.yaml`, `radar_4d.yaml`) |
 
 Copy the closest one for a new sensor and pass its path as `config`.

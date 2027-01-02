@@ -1,5 +1,7 @@
 # NTU-VIRAL 前端对比实验报告
 
+> **历史基线说明**：本报告中的 Super-LIO 是已从仓库移除的旧前端；当前主线前端为 WEG-LIO。报告保留 Super-LIO 的原始测量结果和配置引用，用于与 SE(3)-LIO、WEG-LIO 对比，不代表当前仍可单独构建 `super_lio_slam`。
+
 - 日期：2027-01-01；更新：2027-01-02（WEG-LIO 对比 WEG 关闭 / 20-256 / 100-512；当前主结果关闭 WEG）
 - 工作区：`/home/ros/ros_ws/LIO-SLAM-ROS2`
 - 分支/基线：`main`，`2e21c06` 加本次基准改动

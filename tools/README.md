@@ -17,7 +17,7 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
   - core/                    # 应用实现和共享模块
   - configs/metrics.yaml     # 在线指标曲线的显示配置
   - nclt_se3_publisher.py    # 发布 NCLT 数据
-  - online_view_metrics.py   # 在线观测数量和 DALIO 最小特征值曲线
+  - online_view_metrics.py   # 在线观测数量和 WEG 最小特征值曲线
   - benchmark_lio_nodes.py   # 回放单个 LIO 节点并采集速度/内存/CPU
   - evaluate_ntu_viral.py    # NTU-VIRAL 位置 ATE 评估
   - summarize_ntu_viral.py   # 汇总 NTU-VIRAL 各方法结果
@@ -31,7 +31,7 @@ cd /home/ros/ros_ws/LIO-SLAM-ROS2
 | 脚本 | 功能 | 输入 → 输出 |
 | --- | --- | --- |
 | [view_global_map.py](view_global_map.py) | 统一选择 Open3D、Iridescence、Rerun 或 RViz 查看地图 | 全局 PCD、可选位姿 → 地图窗口；Rerun 可保存 `.rrd` |
-| [online_view_metrics.py](online_view_metrics.py) | 按 YAML 配置实时查看 SuperLIO 的有效观测数和 DALIO 最小特征值 | 配置 + 消息话题 → 时间轴曲线窗口 |
+| [online_view_metrics.py](online_view_metrics.py) | 按 YAML 配置实时查看 WEG-LIO 的有效观测数和 WEG 最小特征值 | 配置 + 消息话题 → 时间轴曲线窗口 |
 | [rpgo_offline_gui.py](rpgo_offline_gui.py) | 选择 Session、框选补检帧、调整阈值并运行离线 RPGO | 原 Session → 配置/选区快照及新优化结果 |
 | [nclt_se3_publisher.py](nclt_se3_publisher.py) | 发布 NCLT 原始雷达包、MS25 IMU 和仿真时钟 | `velodyne_hits.bin`、`ms25.csv` → ROS 2 话题 |
 | [benchmark_lio_nodes.py](benchmark_lio_nodes.py) | 回放只读 ROS 2 SQLite bag，启动一个 LIO 可执行文件并采样其速度、内存和 CPU | bag + 配置 + 可执行文件 → `summary.json`、`trajectory.tum`、`resources.csv` |
@@ -185,14 +185,14 @@ RViz 配置帧率为 5 FPS；关闭窗口会停止该工具启动的点云发布
 
 ## 在线观测指标：online_view_metrics.py
 
-SuperLIO 运行时，在另一个已加载工作区的终端中执行：
+WEG-LIO 运行时，在另一个已加载工作区的终端中执行：
 
 ```bash
 source install/setup.bash
 python3 tools/online_view_metrics.py
 ```
 
-默认读取 [configs/metrics.yaml](configs/metrics.yaml)。当前配置订阅 `/lio/observation/count`，每个接收样本对应一次 ESKF 迭代：上图为有效点到面观测数（DALIO 下为方向投影前的关联数）和输入点数，下图为 DALIO 最小特征值。普通 `Observe()` 路径发布 `NaN`，因此关闭 DALIO 时下方曲线留空。当前配置的 DALIO 参考线为 60，应与实际使用的 `lio.dalio.min_eigenvalue` 保持一致。
+默认读取 [configs/metrics.yaml](configs/metrics.yaml)。当前配置订阅 `/lio/observation/count`，每个接收样本对应一次 ESKF 迭代：上图为有效点到面观测数（WEG 下为方向投影前的关联数）和输入点数，下图为 WEG 最小特征值。普通路径发布 `NaN`，因此关闭 WEG 时下方曲线留空。参考线应与实际使用的 `lio.weg.min_eigenvalue` 保持一致。
 
 配置分为四部分：
 
@@ -294,14 +294,14 @@ IMU/点云话题，启动一个独立 LIO 可执行文件，并采样该进程�
 ```bash
 source install/setup.bash
 python3 tools/benchmark_lio_nodes.py \
-  --executable install/super_lio_slam/lib/super_lio_slam/super_lio_node \
+  --executable install/weg_lio/lib/weg_lio/weg_lio_node \
   --bag /home/ros/dataset/NTU-VIRAL/eee_01/eee_01 \
-  --config src/Location/SuperLIO/config/common/NTU.yaml \
+  --config src/Location/WEGLIO/config/common/NTU_adaptive.yaml \
   --odom-topic /lio/odom \
   --extra-param lio.eva.timer:=true \
   --extra-param lio.ros.reliable_lidar:=true \
   --rate 1.0 --node-log-level warn \
-  --output test_results/ntu_viral/superlio_fixed/eee_01
+  --output test_results/ntu_viral/weg_adaptive_only/eee_01
 ```
 
 SE(3)-LIO 使用 `/local/odometry`，并可用 `--extra-param lidar_reliable:=true
@@ -332,7 +332,7 @@ source /home/ros/ros_ws/livox_ros/install/setup.bash
 python3 tools/play_r3live.py --bag /home/ros/dataset/R3Live/degenerate_seq_00 --rate 1.0
 ```
 
-`--rate` 控制回放倍率，`--duration` 可限制回放的数据时间长度。节点应开启 `use_sim_time`。本机这份 R3LIVE 转换数据的 IMU 加速度已为 m/s²，Super-LIO 使用 `lio.sensor.imu_type: 0`。SE(3)-LIO 对应配置为 `src/Location/SE3LIO/ros/ros2/config/r3live.yaml`，其外参沿用项目 Super-LIO R3LIVE 配置。
+`--rate` 控制回放倍率，`--duration` 可限制回放的数据时间长度。节点应开启 `use_sim_time`。本机这份 R3LIVE 转换数据的 IMU 加速度已为 m/s²，WEG-LIO 使用 `lio.sensor.imu_type: 0`。SE(3)-LIO 对应配置为 `src/Location/SE3LIO/ros/ros2/config/r3live.yaml`，其外参沿用项目 WEG-LIO R3LIVE 配置。
 
 ## ELitePP 保留点与删除点对比
 

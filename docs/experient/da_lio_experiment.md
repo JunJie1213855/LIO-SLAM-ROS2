@@ -1,5 +1,7 @@
 # DA-LIO 实验性实现与结果报告
 
+> **历史文档**：本报告使用已被 WEG-LIO 取代的 Super-LIO/DA-LIO 实现。独立 Super-LIO 包已从仓库移除；当前前端请使用 `src/Location/WEGLIO`，相应实验能力由 `lio.weg.*` 配置承接。文中的 `src/Location/SuperLIO` 路径、`lio.dalio.*` 配置和测量结果仅作历史记录。
+
 - 日期：2026-12-27
 - 代码位置：`src/Location/SuperLIO`
 - 实验平台：Intel i7-10750H（6 核 12 线程）、15 GiB 内存、Ubuntu 22.04、ROS 2 Humble、Release 构建

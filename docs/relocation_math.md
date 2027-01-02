@@ -1,6 +1,6 @@
 # 重定位的坐标系、运动补偿、状态接管与协方差理论
 
-本文依据当前 SuperLIO_SLAM 重定位实现整理，更新于 2026-12-17。统一从参考地图世界系、局部 LIO 坐标系出发，推导固定局部系窗口地图、粗精配准、异步结果接管和 ESKF 协方差变换。
+本文依据当前 WEG-LIO 重定位实现整理，更新于 2027-01-02。统一从参考地图世界系、局部 LIO 坐标系出发，推导固定局部系窗口地图、粗精配准、异步结果接管和 ESKF 协方差变换。
 
 文中明确区分三类内容：
 
@@ -127,7 +127,7 @@ $$
 
 重力模长固定为传感器配置中的 `lio.sensor.gravity_norm`。实现使用标准差 0.3 m/s² 的加速度零偏先验，均值来自 `relocation.initial_accel_bias_m_s2`。恒速或转动不足时，重力与零偏的部分分量依赖该先验。通过时间覆盖、扫描配准、估计范围及联合残差检查后，将重力对齐到 S 系负 Z 方向，用估计的最新速度和零偏初始化 ESKF，局部位置取零。
 
-默认最短时长为 3 秒，最少 12 帧，初始化体素为 0.5 m。该阶段的观测窗口独立于进入 `LOCAL_TRACKING` 后的 `window_size`。实现见 [DynamicInitialization.cpp](../src/Location/SuperLIO/src/lio/DynamicInitialization.cpp)。
+默认最短时长为 3 秒，最少 12 帧，初始化体素为 0.5 m。该阶段的观测窗口独立于进入 `LOCAL_TRACKING` 后的 `window_size`。实现见 [DynamicInitialization.cpp](../src/Location/WEGLIO/src/lio/DynamicInitialization.cpp)。
 
 ### 3.3 局部状态传播
 
@@ -898,15 +898,15 @@ $$
 
 | 环节 | 当前代码 |
 |---|---|
-| 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [super_lio_reloc.cpp](../src/Location/SuperLIO/src/lio/super_lio_reloc.cpp) |
-| 固定 S 系点云、候选关键帧粗配准、参考地图裁剪、GICP 与重力检查 | [RelocationRegistration.cpp](../src/Location/SuperLIO/src/lio/RelocationRegistration.cpp) |
-| 配准快照与结果定义 | [RelocationRegistration.h](../src/Location/SuperLIO/include/lio/RelocationRegistration.h) |
-| 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/SuperLIO/include/lio/ESKF.h) |
-| ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/SuperLIO/src/lio/ESKF.cpp) |
+| 地图加载、IMU 初始化、局部跟踪、关键帧、任务与接管 | [weg_lio_reloc.cpp](../src/Location/WEGLIO/src/lio/weg_lio_reloc.cpp) |
+| 固定 S 系点云、候选关键帧粗配准、参考地图裁剪、GICP 与重力检查 | [RelocationRegistration.cpp](../src/Location/WEGLIO/src/lio/RelocationRegistration.cpp) |
+| 配准快照与结果定义 | [RelocationRegistration.h](../src/Location/WEGLIO/include/lio/RelocationRegistration.h) |
+| 误差状态排列与 18×18 协方差 | [ESKF.h](../src/Location/WEGLIO/include/lio/ESKF.h) |
+| ChangeReferenceFrame()、状态注入、传播缓存 | [ESKF.cpp](../src/Location/WEGLIO/src/lio/ESKF.cpp) |
 | 粗配准与几何内点检查 | [KissMatcherRegistration.cpp](../src/RPGO/src/core/KissMatcherRegistration.cpp) |
 | 精配准、覆盖率、MSE 和退化诊断 | [GicpRegistration.cpp](../src/RPGO/src/core/GicpRegistration.cpp) |
-| 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/Location/SuperLIO/src/ros/ROSWrapper.cpp) |
-| 启动和独立重定位参数 | [relocation.launch.py](../src/Location/SuperLIO/launch/relocation.launch.py)、[relocation.yaml](../src/Location/SuperLIO/config/relocation/relocation.yaml) |
+| 点云、位姿、TF 和参考系切换 | [ROSWrapper.cpp](../src/Location/WEGLIO/src/ros/ROSWrapper.cpp) |
+| 启动和独立重定位参数 | [relocation.launch.py](../src/Location/WEGLIO/launch/relocation.launch.py)、[relocation.yaml](../src/Location/WEGLIO/config/relocation/relocation.yaml) |
 
 当前实现的确定性参考系变换与其右乘姿态误差定义一致。完整的配准不确定性与相关性传播仍是后续工作。
 

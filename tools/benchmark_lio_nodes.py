@@ -6,12 +6,12 @@ The node is a standalone executable (no launch/RViz).  CPU percentages use
 
 Examples:
   python3 tools/benchmark_lio_nodes.py \
-    --executable install/super_lio_slam/lib/super_lio_slam/super_lio_node \
+    --executable install/weg_lio/lib/weg_lio/weg_lio_node \
     --bag /home/ros/dataset/NTU-VIRAL/eee_01/eee_01 \
-    --config src/Location/SuperLIO/config/common/NTU.yaml \
+    --config src/Location/WEGLIO/config/common/NTU_adaptive.yaml \
     --odom-topic /lio/odom \
-    --extra-param lio.eva.timer:=true \
-    --output test_results/ntu_viral/superlio_fixed/eee_01
+    --extra-param lio.eva.timer:=true --extra-param lio.ros.reliable_lidar:=true \
+    --output test_results/ntu_viral/weg_adaptive_only/eee_01
 """
 
 import argparse

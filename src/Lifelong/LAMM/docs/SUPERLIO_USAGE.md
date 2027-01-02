@@ -1,5 +1,10 @@
 # Using the Unitree SuperLIO exports
 
+> **Historical data note**: These Unitree exports were produced with the former SuperLIO
+> frontend, which has been removed from the repository. The current LiDAR-IMU frontend is
+> WEG-LIO. LAMM script names such as `prepare_superlio.py` and the archive directory name
+> `superlio_results` are retained for data compatibility.
+
 This example uses existing Unitree SuperLIO exports. Set workspace, source
 export and prepared-dataset paths for your machine:
 

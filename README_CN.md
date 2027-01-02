@@ -43,18 +43,18 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 
 从一次采集到长期使用，建图系统需要持续解决“当前位置在哪里、轨迹能否闭合、多次采集如何对齐、环境变化后地图如何更新”。本工作区对应组织了四个阶段：
 
-1. **在线建图与录制**：SuperLIO 或 SE(3)-LIO 融合 LiDAR 与 IMU；RPGO 检测回环、优化位姿图并保存 Session。
+1. **在线建图与录制**：WEG-LIO 或 SE(3)-LIO 融合 LiDAR 与 IMU；RPGO 检测回环、优化位姿图并保存 Session。
 2. **多会话对齐**：用 SOLiD、LAMM 或 Uni-Mapper 将不同批次采集变换到共同坐标系。
 3. **动态点移除与长期地图更新**：ELitePP、M-detector、FreeDOM 以及 OpenLMM 的 HMM-MOS / ERASOR 完成动态点清理或地图更新。
 4. **地图几何优化**：Uni-BA 优化稳定观测对应的位姿并重建地图。
 
 ![LIO-SLAM-ROS2 分层系统架构：运行底座、数据接入、算法处理、Session 与应用能力](docs/workflow.svg)
 
-参考地图重定位可独立使用：SuperLIO 先局部跟踪，再通过 SOLiD 候选检索、KISS-Matcher 粗配准和 GICP 精配准接入参考地图。
+参考地图重定位可独立使用：WEG-LIO 先局部跟踪，再通过 SOLiD 候选检索、KISS-Matcher 粗配准和 GICP 精配准接入参考地图。
 
 ## 主要功能
 
-- **可选前端**：SuperLIO、SE(3)-LIO，以及可选的纯 LiDAR 前端 KISS-ICP。
+- **可选前端**：WEG-LIO、SE(3)-LIO，以及可选的纯 LiDAR 前端 KISS-ICP。
 - **在线回环与图优化**：SC / SOLiD 候选检索，KISS-Matcher 与 small_gicp 配准，PCM3D 或 Huber 鲁棒处理及 iSAM2 增量求解。
 - **统一数据录制**：关键帧局部扫描、SC / SOLiD 两套描述子、时间戳、位姿和 g2o，便于复用同一批数据比较算法。
 - **多会话合并**：统一 `session_align` 启动入口，支持三种对齐方法和标准化输出。
@@ -83,7 +83,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/Location/` | SuperLIO、SE3LIO、KISS-ICP 前端 |
+| `src/Location/` | WEG-LIO、SE3LIO、KISS-ICP 前端 |
 | `src/Descriptor/` | SC 与 SOLiD 描述子和独立入口 |
 | `src/RPGO/` | 在线回环、图优化、Session 录制与离线补检 |
 | `src/Lifelong/SessionAlign/` | 对齐、地图更新、BA 的统一任务入口 |
@@ -222,13 +222,13 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_on_shutdown:=true
 ```
 
-* Super-LIO
+* WEG-LIO
 ```bash
 # 终端 1 - 前端 LIO
 source install/setup.bash
-# Super-LIO
-ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/liloc.yaml" \
+# WEG-LIO
+ros2 launch weg_lio lio.launch.py \
+  sensor_config:="$PWD/src/Location/WEGLIO/config/common/liloc.yaml" \
   use_sim_time:=true \
   rviz:=false
 
@@ -265,6 +265,8 @@ ros2 bag play /path/to/LiLOC/session-A \
 点云消息类型须为 `livox_ros_driver2/msg/CustomMsg`。若转换后仍保留 ROS 1 的 `livox_ros_driver` 包名，需先适配消息类型再回放，仅重命名话题不够。
 
 需要在线回环与 Session 录制时，在前端启动后、bag 回放前启动 RPGO，命令见 [RPGO 说明](src/RPGO/README.md)。前端与 RPGO 适配器使用一致的 LiLOC 传感器外参，前后端均设置 `use_sim_time:=true`。录制结束时先正常停止 RPGO，确认 `Saved complete session`，再停止前端。
+
+RPGO 的 `superlio_*.yaml` 适配器文件名和 `superlio.rviz` 布局是历史兼容命名；其话题与外参已对应 WEG-LIO。
 
 ### 2. 对齐已有 Session
 
@@ -459,7 +461,7 @@ ros2 launch session_align ba.launch.py config:="$RUN_DIR/ba.yaml"
 
 ### 5. 参考地图重定位与离线工具
 
-- **重定位**：准备参考 PCD 和同坐标系 Session，按 [重定位指南](docs/5.relocation.md) 配置 SuperLIO。
+- **重定位**：准备参考 PCD 和同坐标系 Session，按 [重定位指南](docs/5.relocation.md) 配置 WEG-LIO。
 - **离线回环补检**：运行下面的命令，选择已有 Session 与补检区域，点击补检即可
 
 ```bash

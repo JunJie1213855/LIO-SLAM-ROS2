@@ -11,7 +11,7 @@
 
 | 功能包 | 执行与参数说明 |
 | --- | --- |
-| `super_lio_slam` | [前端及参考地图重定位](../src/Location/SuperLIO/README.md#parameters) |
+| `weg_lio` | [前端及参考地图重定位](../src/Location/WEGLIO/README.md#执行入口与参数说明) |
 | `se3_lio` | [SE(3)-LIO、运行时读取器及 t/R 外参](../src/Location/SE3LIO/README.md#parameters) |
 | `kiss_icp` | [纯 LiDAR 里程计与 TF](../src/Location/KISS-ICP/ros/README.md#parameters) |
 | `rpgo` | [配置覆盖、回环、配准、图优化与 Session/地图保存](../src/RPGO/README.md#parameters) |
@@ -108,7 +108,7 @@ MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --executor sequential --
 source install/setup.bash
 ```
 
-更新多个模块时使用整个工作区的构建命令。首次只编译 SuperLIO 时用 `--packages-up-to super_lio_slam`，同时构建其 RPGO 依赖。
+更新多个模块时使用整个工作区的构建命令。首次只编译 WEG-LIO 时用 `--packages-up-to weg_lio`，同时构建其 RPGO 依赖。
 
 离线 CLI 与绑定的 CMake 选项分别为 `RPGO_BUILD_SESSION_RECHECK` 和 `RPGO_BUILD_OFFLINE_PYTHON`，默认均为 `ON`。
 若之前在缓存中关闭过它们，重新配置时将它们设置为 `ON`。
@@ -170,16 +170,16 @@ mkdir -p "$OUT"
 
 ### 选择 Unitree 前端
 
-参数含义分别见 [SuperLIO](../src/Location/SuperLIO/README.md#parameters) 和
+参数含义分别见 [WEG-LIO](../src/Location/WEGLIO/README.md#执行入口与参数说明) 和
 [SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters)。
 
-在终端 1 任选一种启动方式。在终端 2 启动 RPGO 时，将 `FRONTEND` 设为对应的 `superlio` 或 `se3_lio`。
+在终端 1 任选一种启动方式。在终端 2 启动 RPGO 时，将 `FRONTEND` 设为对应的 `weg_lio` 或 `se3_lio`。
 
-**Super-LIO**
+**WEG-LIO**
 
 ```bash
-SENSOR_CONFIG="$WS_DIR/src/Location/SuperLIO/config/common/unitree_l1.yaml"
-ros2 launch super_lio_slam lio.launch.py \
+SENSOR_CONFIG="$WS_DIR/src/Location/WEGLIO/config/common/unitree_l1.yaml"
+ros2 launch weg_lio lio.launch.py \
   sensor_config:="$SENSOR_CONFIG" \
   use_sim_time:=true rviz:=false
 ```
@@ -211,11 +211,13 @@ echo "$RUN"
 终端 2 首次使用 `SESSION=session-1`。第二次改为 `SESSION=session-2`，再执行同一条启动命令：
 
 ```bash
-FRONTEND=superlio  # 选 SE(3)-LIO 时改为 se3_lio
+FRONTEND=weg_lio  # 选 SE(3)-LIO 时改为 se3_lio
 SESSION=session-1
 case "$FRONTEND" in
-  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_unitree.yaml" ;;
-  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/indoor.yaml" ;;
+  weg_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_unitree.yaml"
+           RVIZ_CONFIG="$WS_DIR/src/RPGO/ros2/rviz/superlio.rviz" ;;
+  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/indoor.yaml"
+           RVIZ_CONFIG="$WS_DIR/src/RPGO/ros2/rviz/se3_lio.rviz" ;;
 esac
 ros2 launch rpgo rpgo.launch.py \
   backend_config:="$WS_DIR/src/RPGO/config/backend/indoor.yaml" \
@@ -224,10 +226,12 @@ ros2 launch rpgo rpgo.launch.py \
   descriptor_config:="$WS_DIR/src/RPGO/config/descriptor/indoor.yaml" \
   session_dir:="$SESSIONS/$SESSION" \
   use_sim_time:=true rviz:=true \
-  rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz"
+  rviz_config:="$RVIZ_CONFIG"
 ```
 
-Unitree 本例按室内场景加载四类 `indoor.yaml` 配置（Super-LIO 使用其专用 adapter）；默认选择 SOLiD，改用 SC 时只加 `descriptor:=sc`，仍保留室内的两套门槛。SC 距离上限 `0.10`、SOLiD 相似度下限 `0.99`，源子图和当前帧的配准覆盖率均须 `>90%`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和描述子文件中的视场、范围与实际数据对齐。具体参数、覆盖顺序和离线分箱限制见 [RPGO 描述子配置](../src/RPGO/README.md#描述子独立配置)。
+Unitree 本例按室内场景加载四类 `indoor.yaml` 配置（WEG-LIO 使用其专用 adapter）；默认选择 SOLiD，改用 SC 时只加 `descriptor:=sc`，仍保留室内的两套门槛。SC 距离上限 `0.10`、SOLiD 相似度下限 `0.99`，源子图和当前帧的配准覆盖率均须 `>90%`。只录制而不启用单会话闭环时，加 `enable_loop_closing:=false`。两种录制方式都会保存 SC 和 SOLiD 描述子。更换传感器时，将 adapter 的 `body_from_sensor` 和描述子文件中的视场、范围与实际数据对齐。具体参数、覆盖顺序和离线分箱限制见 [RPGO 描述子配置](../src/RPGO/README.md#描述子独立配置)。
+
+RPGO 的 `superlio_*` 适配器文件名和 `superlio.rviz` 布局保留兼容命名，对应 WEG-LIO。
 
 终端 3 等 `Loop backend ready` 后播放对应的数据。第二次也把这里的 `SESSION` 改为 `session-2`。
 
@@ -331,15 +335,15 @@ ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 ### 选择 UrbanNav 前端
 
 `config` 与 `sensor_config` 属于不同前端，参数分别见
-[SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters) 和 [SuperLIO](../src/Location/SuperLIO/README.md#parameters)。
+[SE(3)-LIO](../src/Location/SE3LIO/README.md#parameters) 和 [WEG-LIO](../src/Location/WEGLIO/README.md#执行入口与参数说明)。
 
 在终端 1 任选一种启动方式。SE(3)-LIO 的 UrbanNav 配置使用运行时参数 `lidar_type: velodyne`，两份配置使用相同的 UrbanNav 雷达外参。
 
-**Super-LIO**
+**WEG-LIO**
 
 ```bash
-ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$WS_DIR/src/Location/SuperLIO/config/common/urbannav.yaml" \
+ros2 launch weg_lio lio.launch.py \
+  sensor_config:="$WS_DIR/src/Location/WEGLIO/config/common/urbannav.yaml" \
   use_sim_time:=true rviz:=false
 ```
 
@@ -351,7 +355,7 @@ ros2 launch se3_lio run.launch.py \
   use_sim_time:=true rviz:=false
 ```
 
-本例 UrbanNav 点云没有逐点时间字段。Super-LIO 使用扫描时间，SE(3)-LIO 根据方位角估计逐点时间。
+本例 UrbanNav 点云没有逐点时间字段。WEG-LIO 使用扫描时间，SE(3)-LIO 根据方位角估计逐点时间。
 
 ### 启动 RPGO 并录制 Session
 
@@ -360,14 +364,16 @@ ros2 launch se3_lio run.launch.py \
 在终端 2 将 `FRONTEND` 设为终端 1 所选的前端，第一次录制时设置任务目录。两条路线均使用 SOLiD 和室外 CPU VGICP。
 
 ```bash
-FRONTEND=se3_lio  # 选 Super-LIO 时改为 superlio
+FRONTEND=se3_lio  # 选 WEG-LIO 时改为 weg_lio
 RUN="$OUT/urbannav_${FRONTEND}_$(date +%Y%m%d_%H%M%S)"
 SESSIONS="$RUN/sessions"
 mkdir -p "$SESSIONS"
 
 case "$FRONTEND" in
-  superlio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_urbannav.yaml" ;;
-  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/outdoor.yaml" ;;
+  weg_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/superlio_urbannav.yaml"
+           RVIZ_CONFIG="$WS_DIR/src/RPGO/ros2/rviz/superlio.rviz" ;;
+  se3_lio) ADAPTER_CONFIG="$WS_DIR/src/RPGO/config/adapter/outdoor.yaml"
+           RVIZ_CONFIG="$WS_DIR/src/RPGO/ros2/rviz/se3_lio.rviz" ;;
 esac
 ```
 
@@ -381,13 +387,14 @@ ros2 launch rpgo rpgo.launch.py \
   adapter_config:="$ADAPTER_CONFIG" \
   descriptor_config:="$WS_DIR/src/RPGO/config/descriptor/outdoor.yaml" \
   use_sim_time:=true \
-  rviz:=true rviz_config:="$WS_DIR/src/RPGO/ros2/rviz/$FRONTEND.rviz" \
+  rviz:=true rviz_config:="$RVIZ_CONFIG" \
   save_map_path:="$RUN/${SESSION}_optimized_map.pcd" save_map_on_shutdown:=true \
   session_dir:="$SESSIONS/$SESSION"
 ```
 
-UrbanNav 本例使用室外 `outdoor.yaml` 配置（Super-LIO 使用其专用 adapter）。
+UrbanNav 本例使用室外 `outdoor.yaml` 配置（WEG-LIO 使用其专用 adapter）。
 SC 距离上限 `0.20`、SOLiD 相似度下限 `0.95`，源子图和当前帧覆盖率均须 `>80%`；
+RPGO 的 `superlio_*` 适配器文件名和 `superlio.rviz` 布局保留兼容命名，对应 WEG-LIO。
 切换 SC 时加 `descriptor:=sc`。四类参数的分工和单位见 [RPGO 场景配置](../src/RPGO/README.md#室内--室外参数对比)。
 
 ### 回放与保存
@@ -515,13 +522,13 @@ python3 -m unittest tests.test_nclt_se3_publisher -v
 
 ## 四、参考地图重定位
 
-停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的地图路径。重定位先从配套 RPGO Session 检索候选，再用 KISS-Matcher 粗配准和 CPU GICP 精配准。默认读取参考 PCD 同目录下的 `session/`。采样和验收参数见 [SuperLIO 参数说明](../src/Location/SuperLIO/README.md#执行入口与参数说明)。
+停止当前建图后，用与采集传感器匹配的配置加载参考 PCD。以 UrbanNav 为例，`MAP` 填第三节保存的地图路径。重定位先从配套 RPGO Session 检索候选，再用 KISS-Matcher 粗配准和 CPU GICP 精配准。默认读取参考 PCD 同目录下的 `session/`。采样和验收参数见 [WEG-LIO 参数说明](../src/Location/WEGLIO/README.md#执行入口与参数说明)。
 
 ```bash
 MAP="/absolute/path/to/optimized_map.pcd"
-RELOC_CFG="$PWD/src/Location/SuperLIO/config/relocation/relocation.yaml"
-ros2 launch super_lio_slam relocation.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/urbannav.yaml" \
+RELOC_CFG="$PWD/src/Location/WEGLIO/config/relocation/relocation.yaml"
+ros2 launch weg_lio relocation.launch.py \
+  sensor_config:="$PWD/src/Location/WEGLIO/config/common/urbannav.yaml" \
   relocation_config:="$RELOC_CFG" \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
@@ -535,16 +542,16 @@ ros2 topic echo /lio/relocation/status \
   --qos-durability transient_local --qos-reliability reliable
 ```
 
-如果 Session 位于其他目录，在启动命令中加 `reference_session:=...`，并确认 Session 的优化位姿与参考图位于同一坐标系。配置见 [SuperLIO README](../src/Location/SuperLIO/README.md)，理论见 [重定位数学说明](relocation_math.md)。
+如果 Session 位于其他目录，在启动命令中加 `reference_session:=...`，并确认 Session 的优化位姿与参考图位于同一坐标系。配置见 [WEG-LIO README](../src/Location/WEGLIO/README.md)，理论见 [重定位数学说明](relocation_math.md)。
 
 ### NCLT 从指定时间重定位
 
-在工作区根目录加载 ROS 2 和工作区环境，先启动重定位。`MAP` 指向此前保存的 NCLT 地图，默认使用地图同目录下的 `session/`，也可以用 `reference_session` 指定配套 RPGO Session。Super-LIO 先从 Session 检索候选地点，再做附近的点云配准。
+在工作区根目录加载 ROS 2 和工作区环境，先启动重定位。`MAP` 指向此前保存的 NCLT 地图，默认使用地图同目录下的 `session/`，也可以用 `reference_session` 指定配套 RPGO Session。WEG-LIO 先从 Session 检索候选地点，再做附近的点云配准。
 
 ```bash
 MAP="$PWD/maps/nclt/2012-02-02_teaser/optimized_map.pcd"
-ros2 launch super_lio_slam relocation.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/nclt_raw.yaml" \
+ros2 launch weg_lio relocation.launch.py \
+  sensor_config:="$PWD/src/Location/WEGLIO/config/common/nclt_raw.yaml" \
   map_path:="$MAP" use_sim_time:=true rviz:=true
 ```
 
@@ -557,11 +564,11 @@ python3 tools/nclt_se3_publisher.py --dataset-root "$DATASET" \
   --date 2012-02-02 --start-offset "$START" --rate 1.0 --imu-orientation
 ```
 
-`--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 Super-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。候选配准失败时，继续用后续扫描检索并重试。
+`--start-offset` 以当日首个雷达包为零点，单位是数据秒。`--imu-orientation` 使用同一天的 `ms25_euler.csv`，为 WEG-LIO 的默认 `imu_orientation` 模式提供姿态。进入 `LOCAL_TRACKING` 后可以看局部地图，进入 `WORLD_MAP_TRACKING` 后才算完成重定位。候选配准失败时，继续用后续扫描检索并重试。
 
 ### MCD 运动片段动态初始化与窗口重定位
 
-MCD NTU 原始 Ouster IMU 使用 `dynamic` 启动。下面加载已有合并结果，先在固定局部系中维护最近 5 个成功跟踪帧，再后台检索与配准。参数含义见 [Super-LIO README](../src/Location/SuperLIO/README.md#执行入口与参数说明)，状态与配准流程见 [重定位指南](5.relocation.md)。
+MCD NTU 原始 Ouster IMU 使用 `dynamic` 启动。下面加载已有合并结果，先在固定局部系中维护最近 5 个成功跟踪帧，再后台检索与配准。参数含义见 [WEG-LIO README](../src/Location/WEGLIO/README.md#执行入口与参数说明)，状态与配准流程见 [重定位指南](5.relocation.md)。
 
 终端一启动重定位。`RUN` 指向已经完成合并的实验目录。
 
@@ -574,9 +581,9 @@ export OMP_NUM_THREADS=2
 export OMP_WAIT_POLICY=PASSIVE
 export RUN="$PWD/maps/MCD_full_20261216_retry"
 
-ros2 launch super_lio_slam relocation.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/mcd_ouster_adaptive.yaml" \
-  relocation_config:="$PWD/src/Location/SuperLIO/config/relocation/mcd_dynamic.yaml" \
+ros2 launch weg_lio relocation.launch.py \
+  sensor_config:="$PWD/src/Location/WEGLIO/config/common/mcd_ouster_adaptive.yaml" \
+  relocation_config:="$PWD/src/Location/WEGLIO/config/relocation/mcd_dynamic.yaml" \
   map_path:="$RUN/aligned/optimized_map.pcd" \
   reference_session:="$RUN/aligned" \
   imu_initialization_mode:=dynamic \
@@ -639,7 +646,7 @@ Open3D 自动叠加对应的优化位姿、编号圆球及轨迹；左上角可�
 | `solid_multi_session align.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid`、`lamm` 或 `uni_mapper` |
 | 旧版动态点移除脚本 | `ros2 launch session_align update.launch.py config:=...`，YAML 中显式设置 `method` |
 | 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm` |
-| SuperLIO 旧 `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
+| 已移除的旧 SuperLIO `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
 | 粗配准配置或命令行使用 `teaserpp` | YAML 和在线 Launch 改用 `kiss_matcher`，离线补检用 `--coarse-registration-method kiss_matcher`。自定义参数迁移见 [RPGO README](../src/RPGO/README.md#旧粗配准配置迁移) |
 
 模块独立运行入口见 [SOLiD README](../src/Descriptor/SOLID/README.md) 和 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。旧录制目录有完整扫描、描述子、时间戳和 g2o 时，可以直接进入第二节的对齐步骤。

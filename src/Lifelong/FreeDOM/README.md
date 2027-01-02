@@ -62,12 +62,12 @@ ros2 launch freedom run_freedom.launch.py rviz:=false \
   save_map_path:=$PWD/map_output/
 ```
 
-### SuperLIO + UrbanNav
+### WEG-LIO + UrbanNav
 
-SuperLIO broadcasts the front-end pose as TF `world -> imu`. FreeDOM subscribes
+WEG-LIO broadcasts the front-end pose as TF `world -> imu`. FreeDOM subscribes
 to the raw LiDAR frame and therefore also needs `imu -> velodyne`. Start the
 UrbanNav IMU-to-LiDAR static transform (same extrinsic as
-`super_lio_slam/config/common/urbannav.yaml`) in a separate terminal:
+`src/Location/WEGLIO/config/common/urbannav.yaml`) in a separate terminal:
 ```bash
 WS_DIR=/path/to/LIO-SLAM-ROS2
 source /opt/ros/humble/setup.bash
@@ -79,14 +79,14 @@ ros2 run tf2_ros static_transform_publisher \
   --frame-id imu --child-frame-id velodyne
 ```
 
-Then run SuperLIO, FreeDOM, and the bag in separate terminals:
+Then run WEG-LIO, FreeDOM, and the bag in separate terminals:
 ```bash
-# 1) SuperLIO front-end
-ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$WS_DIR/src/Location/SuperLIO/config/common/urbannav.yaml" \
+# 1) WEG-LIO front-end
+ros2 launch weg_lio lio.launch.py \
+  sensor_config:="$WS_DIR/src/Location/WEGLIO/config/common/urbannav.yaml" \
   use_sim_time:=true rviz:=false
 
-# 2) FreeDOM in SuperLIO's world frame
+# 2) FreeDOM in WEG-LIO's world frame
 mkdir -p "$WS_DIR/maps/urbannav/freedom"
 ros2 launch freedom run_freedom.launch.py \
   config:="$WS_DIR/src/Lifelong/FreeDOM/config/urbannav.yaml" \
@@ -101,9 +101,9 @@ ros2 bag play /path/to/UrbanNav/2020-03-14-16-45-35 \
   --clock --rate 0.5 --topics /velodyne_points /imu/data
 ```
 
-FreeDOM only receives the raw `/velodyne_points`; SuperLIO supplies the
+FreeDOM only receives the raw `/velodyne_points`; WEG-LIO supplies the
 `world -> imu` pose and FreeDOM builds its own dynamic-free map. Wait until
-SuperLIO logs `KF init done` / `Map init done` and FreeDOM starts printing
+WEG-LIO publishes `/lio/odom` and FreeDOM starts printing
 `lidar_transform: pointcloud recieved`. Before the TF chain is available,
 FreeDOM logs `no tf available` and skips those frames.
 
@@ -112,7 +112,7 @@ Save the FreeDOM static map after at least one frame has been integrated:
 ros2 topic pub -r 1 -t 3 /save_map std_msgs/msg/Empty "{}"
 ```
 
-The generated static map is in SuperLIO's `world` frame. If RPGO is also
+The generated static map is in WEG-LIO's `world` frame. If RPGO is also
 running, it publishes `map -> world`; you can use `map_tf_frame:=map` to write
 in the map frame, but FreeDOM integrates scans online and will not retroactively
 move earlier points after a later loop correction. For a loop-closed map use

@@ -1,5 +1,7 @@
 # 拆分验证记录（2026-11-26）
 
+> **历史验证记录**：本页完成于 Super-LIO 被 WEG-LIO 取代之前。文中的 `super_lio_slam`、SuperLIO CTest 及相关路径仅作历史记录；当前前端包为 `weg_lio`，WEG-LIO 测试见其 README 与 CTest。
+
 本页前几节记录的是迁移到 small_gicp 之前的版本。当前构建命令见 [RPGO README](../README.md)。
 
 环境：WSL Ubuntu 22.04、ROS 2 Humble、GCC、CUDA 12.1、RTX 4060 Ti。源码所在工作区 `/home/ros/rosws/SuperLIO_GLIM_ROS2`。验证使用独立的 `build/refactor_ros` 和 `install/refactor_ros`。验证完成后已按要求移除 `src/rpgo` 软链接；这些历史构建产物引用旧源码路径，重新构建应使用 README 中显式指定包路径的命令及新的构建目录。

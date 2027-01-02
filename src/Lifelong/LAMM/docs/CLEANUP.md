@@ -25,7 +25,7 @@ Previously bundled data were moved, preserving every file's SHA-256, into:
 
 The archive contains 608 files
 (12.11 MiB). Use the new data path in the
-[SuperLIO example](SUPERLIO_USAGE.md). Current real-run directories under
+[historical SuperLIO example](SUPERLIO_USAGE.md). Current real-run directories under
 `maps/` were not changed. Archived results retain their original diagnostic
 status; moving them does not make previously disconnected sessions aligned.
 

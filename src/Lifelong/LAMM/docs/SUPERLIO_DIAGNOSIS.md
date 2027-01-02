@@ -1,5 +1,8 @@
 # SuperLIO run diagnosis
 
+> **Historical record**: this diagnosis concerns exports produced by the former SuperLIO
+> frontend, which has been removed from the repository; the current frontend is WEG-LIO.
+
 The supplied log shows a clean exit, but no successful cross-session alignment. Original `pose_correct/multi_graph.txt` reports two disconnected session components, no accepted loop constraints, and the original debug log has 88 searches with a best score of zero and no candidate reaching the four-triangle geometric-verification gate.
 
 A reproduction using the same inputs and `config_multi_mapping.yaml` writes isolated results to `/tmp/lamm-superlio-diagnose` rather than replacing the user's previous outputs. Added diagnostics found:

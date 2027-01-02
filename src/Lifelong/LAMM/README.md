@@ -230,7 +230,7 @@ this migration scope.
 
 The unused ROS 1 `livox_ros_driver`, ROS 1 `.launch` files and RViz presets, historical logs, local paper PDFs and preview images have been removed. ROS 2 `.launch.py` files, `rviz_cfg/ros2.rviz`, algorithm configuration files and required algorithm headers are retained.
 Previously bundled datasets/results are archived outside the source tree in
-`$WS/maps/lamm_source_archive/`: `superlio_results/`, `kitti_gt/` and
+`$WS/maps/lamm_source_archive/`: `superlio_results/` (historical SuperLIO exports), `kitti_gt/` and
 `m_detector_poses.txt`. Their file contents are unchanged. Empty `Log/` directories ignore newly generated logs.
 
 This offline pipeline does not require a hardware driver. Live Livox acquisition requires a separately installed ROS 2 driver such as `livox_ros_driver2`; live driver integration is outside this offline pipeline.

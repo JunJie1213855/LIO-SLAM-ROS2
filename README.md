@@ -43,18 +43,18 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 
 A mapping system must track the sensor, close loops, align repeated surveys, and keep its map useful as the environment changes. This workspace organizes those tasks into four stages:
 
-1. **Online mapping and recording**: SuperLIO or SE(3)-LIO fuses LiDAR and IMU measurements; RPGO closes loops, optimizes the pose graph, and records Sessions.
+1. **Online mapping and recording**: WEG-LIO or SE(3)-LIO fuses LiDAR and IMU measurements; RPGO closes loops, optimizes the pose graph, and records Sessions.
 2. **Multi-session alignment**: SOLiD, LAMM, or Uni-Mapper brings separate surveys into a shared frame.
 3. **Dynamic-point removal and lifelong map updates**: ELitePP, M-detector, FreeDOM, and OpenLMM's HMM-MOS / ERASOR clean or update the map.
 4. **Geometric refinement**: Uni-BA optimizes poses associated with stable observations and reconstructs the map.
 
 ![Layered architecture: runtime, data inputs, algorithms, Sessions, and applications](docs/workflow_en.svg)
 
-Reference-map relocalization is also available independently: SuperLIO tracks locally, then uses SOLiD retrieval, KISS-Matcher coarse registration, and GICP refinement to enter the reference-map frame.
+Reference-map relocalization is also available independently: WEG-LIO tracks locally, then uses SOLiD retrieval, KISS-Matcher coarse registration, and GICP refinement to enter the reference-map frame.
 
 ## Features
 
-- **Frontend choices**: SuperLIO, SE(3)-LIO, and optional LiDAR-only KISS-ICP.
+- **Frontend choices**: WEG-LIO, SE(3)-LIO, and optional LiDAR-only KISS-ICP.
 - **Loop closure and graph optimization**: SC / SOLiD retrieval, KISS-Matcher and small_gicp registration, PCM3D or Huber robust handling, and incremental iSAM2 optimization.
 - **Reusable recordings**: local keyframe scans, both SC and SOLiD descriptors, timestamps, poses, and g2o graphs for comparing methods on the same data.
 - **Multi-session merging**: one `session_align` entry point for three alignment methods and standardized outputs.
@@ -83,7 +83,7 @@ Install ROS 2 and the required native libraries before building. See [shared dep
 
 | Path | Contents |
 | --- | --- |
-| `src/Location/` | SuperLIO, SE3LIO, and KISS-ICP frontends |
+| `src/Location/` | WEG-LIO, SE3LIO, and KISS-ICP frontends |
 | `src/Descriptor/` | SC and SOLiD descriptors and standalone entry points |
 | `src/RPGO/` | Online loops, graph optimization, Session recording, and offline rechecks |
 | `src/Lifelong/SessionAlign/` | Unified alignment, map-update, and BA tasks |
@@ -225,13 +225,13 @@ ros2 launch rpgo rpgo.launch.py \
   save_map_on_shutdown:=true
 ```
 
-**SuperLIO**
+**WEG-LIO**
 
 ```bash
 # Terminal 1 — LIO frontend
 source install/setup.bash
-ros2 launch super_lio_slam lio.launch.py \
-  sensor_config:="$PWD/src/Location/SuperLIO/config/common/liloc.yaml" \
+ros2 launch weg_lio lio.launch.py \
+  sensor_config:="$PWD/src/Location/WEGLIO/config/common/liloc.yaml" \
   use_sim_time:=true \
   rviz:=false
 
@@ -268,6 +268,8 @@ ros2 bag play /path/to/LiLOC/session-A \
 The LiDAR topic must use `livox_ros_driver2/msg/CustomMsg`. If conversion retains the ROS 1 package name `livox_ros_driver`, adapt the message type before replay; renaming the topic alone is insufficient.
 
 For loop closure and Session recording, start RPGO after the frontend and before bag playback; see the [RPGO guide](src/RPGO/README.md). Use the same LiLOC sensor extrinsics for the frontend and RPGO adapter. Both nodes should use `use_sim_time:=true`. Stop RPGO normally and wait for `Saved complete session` before stopping the frontend.
+
+RPGO adapter filenames (`superlio_*.yaml`) and its `superlio.rviz` layout retain a legacy name for compatibility; their topics and extrinsics match WEG-LIO.
 
 ### 2. Align existing Sessions
 
@@ -465,7 +467,7 @@ ros2 launch session_align ba.launch.py config:="$RUN_DIR/ba.yaml"
 
 ### 5. Reference-map relocalization and offline tools
 
-- **Relocalization**: prepare a reference PCD and a Session in the same frame, then configure SuperLIO using the [relocalization guide](docs/5.relocation.md).
+- **Relocalization**: prepare a reference PCD and a Session in the same frame, then configure WEG-LIO using the [relocalization guide](docs/5.relocation.md).
 - **Offline loop rechecks**: run the command below, select an existing Session and recheck regions, then start the recheck in the GUI.
 
 ```bash
