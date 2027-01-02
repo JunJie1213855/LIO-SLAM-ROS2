@@ -56,7 +56,7 @@ class UniBAWorkflowTest(unittest.TestCase):
         self.assertEqual(options.algorithm_parameters, {'hba.final_global_ba': False})
 
     def test_both_modes_call_unified_package(self):
-        for method in ['balm', 'hba']:
+        for method in ['balm', 'hba', 'ada_hba']:
             work = self.root / method / 'input'
             def native(package, executable, config, parameters):
                 self.assertEqual((package, executable), ('uni_ba', 'uni_ba'))
@@ -77,7 +77,7 @@ class UniBAWorkflowTest(unittest.TestCase):
         graph.write_text(f'ODOM 0 1 1 0 0 0 0 0 1 {info}\n')
         preview = self.root / 'preview'
         preview.mkdir()
-        for method in ['balm', 'hba']:
+        for method in ['balm', 'hba', 'ada_hba']:
             options = self.options(method)
             options.graph_file = graph
             options.algorithm_parameters = {'factors.lidar_ba_enabled': False,

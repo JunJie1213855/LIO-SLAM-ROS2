@@ -219,7 +219,7 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |
 | `params_file` | update 可选 | M-detector 检测参数 YAML |
 | `update` | BA 必填 | 更新结果目录中的 `update.yaml` |
-| `method` | BA 必填 | Uni-BA 的 `hba` 或 `balm` 模式 |
+| `method` | BA 必填 | Uni-BA 的 `hba`、`balm` 或 `ada_hba` 模式 |
 | `min_points` | BA，`1` | 参与优化的稳定扫描最少点数，按原始稳定观测数筛选 |
 | `stride` | BA，`1` | 对筛选后的帧序列每隔 N 帧取一帧 |
 | `hba_layers` | BA，`2` | HBA 层数，仅 HBA 使用，窗口不足时自动结束递归 |

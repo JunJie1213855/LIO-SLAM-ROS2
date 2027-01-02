@@ -1,3 +1,5 @@
+import csv
+import json
 import pathlib
 import subprocess
 import sys
@@ -44,11 +46,12 @@ class SessionTest(unittest.TestCase):
                 return subprocess.run([
                     str(BINARY), '--ros-args', '--params-file', str(CONFIG / f'{mode}.yaml'),
                     '-p', f'session_dir:={session}', '-p', f'output_dir:={output}',
+                    '-p', f'profile_csv:={root / (mode+".csv")}',
                     '-p', 'solver.max_outer_iterations:=2',
                     '-p', 'hba.window_size:=5', '-p', 'hba.stride:=3',
                     *extra], capture_output=True, text=True, timeout=90)
 
-            for mode in ['balm', 'hba']:
+            for mode in ['balm', 'hba', 'ada_hba']:
                 output = root / mode
                 completed = execute(output, mode, '-p', f'graph_file:={graph}',
                                     '-p', 'factors.odometry_enabled:=true',
@@ -57,11 +60,27 @@ class SessionTest(unittest.TestCase):
                 if mode == 'hba':
                     self.assertIn('hierarchical optimization complete; propagated poses=', completed.stderr)
                     self.assertNotIn('final original-frame joint refinement', completed.stderr)
+                with (root / (mode+'.csv')).open() as stream:
+                    profile = list(csv.reader(stream))
+                self.assertTrue(all(len(row)==12 for row in profile))
+                self.assertEqual(profile[0][4], 'monotonic_s')
                 rows = (output / 'optimized_poses.txt').read_text().splitlines()
                 self.assertEqual(len(rows), count)
                 last = list(map(float, rows[-1].split()))
-                self.assertLess(abs(last[3] - .03*(count-1)), .01)
-                self.assertLess(abs(last[7]), .01)
+                self.assertLess(abs(last[3] - .03*(count-1)), .01, mode)
+                self.assertLess(abs(last[7]), .01, mode)
+                if mode in ('hba', 'ada_hba'):
+                    hierarchy = json.loads((output / 'hierarchy/regions.json').read_text())
+                    self.assertEqual(hierarchy['coordinate_frame'], 'map')
+                    for level in {region['level'] for region in hierarchy['regions']}:
+                        ids = [frame for region in hierarchy['regions'] if region['level'] == level
+                               for frame in region['frames']]
+                        self.assertEqual(sorted(ids), list(range(count)))
+                    for region in hierarchy['regions']:
+                        self.assertTrue((output / 'hierarchy' / region['cloud']).is_file())
+                        if region['parent'] >= 0:
+                            parent = hierarchy['regions'][region['parent']]
+                            self.assertTrue(set(region['frames']).issubset(parent['frames']))
                 self.assertTrue((output / 'Scans').is_symlink())
                 self.assertFalse((output / '.ba_incomplete').exists())
                 self.assertTrue((output / 'resolved.yaml').exists())

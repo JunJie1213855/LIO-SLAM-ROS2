@@ -61,8 +61,8 @@ def stage_config(stage, filename):
     if method == 'balm2':
         method = 'balm'
     visualization = data.get('visualization', 'after')
-    if method not in ('balm', 'hba') or visualization not in ('live', 'after'):
-        raise ValueError('Expected method balm/hba and visualization live/after')
+    if method not in ('balm', 'hba', 'ada_hba') or visualization not in ('live', 'after'):
+        raise ValueError('Expected method balm/hba/ada_hba and visualization live/after')
     if visualization == 'live' and method != 'balm':
         raise ValueError('Live iteration output requires Uni-BA balm mode')
     options = {}

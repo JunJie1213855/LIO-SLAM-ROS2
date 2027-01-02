@@ -48,7 +48,7 @@ The squared residual norm equals `N * lambda_min(C)`. `uniform` weighting divide
 
 GTSAM LM jointly accumulates LiDAR factors, prior factors and odometry/loop BetweenFactors. Loop factors use configurable Huber loss. LiDAR Huber loss is optional and applies to the entire whitened leaf residual block. The solver uses the Gauss-Newton Hessian approximation `J.transpose() * J` with LM damping. The original BALM2 exact second-order eigenvalue Hessian is a possible later extension.
 
-A global first-pose prior is required. Local HBA windows use a constrained first pose to define their coordinate frame. Graph connectivity is checked before optimization. A window with no retained planes can still optimize through measured pose edges. Disconnected problems report the frame and outer iteration, and HBA reports the failing window range and layer. Connectivity alone does not guarantee geometric observability in a single-plane or other degenerate scene. Use measured odometry where needed.
+A global first-pose prior is required. Local windows use a tight Gaussian coordinate anchor to permit positive-definite Cholesky elimination, and returned poses are re-expressed to exactly restore the first input pose. Adaptive local solves independently anchor actual disconnected factor components. Graph connectivity is checked before optimization. A window with no retained planes can still optimize through measured pose edges. Disconnected problems report the frame and outer iteration, and HBA reports the failing window range and layer. Connectivity alone does not guarantee geometric observability in a single-plane or other degenerate scene. Use measured odometry where needed.
 
 ## HBA implementation and limits
 
@@ -70,4 +70,59 @@ Package metadata currently uses a placeholder maintainer email, `maintainer@exam
 
 ## SessionAlign integration
 
-SessionAlign BA tasks call `uni_ba` in `balm` or `hba` mode and export a standard Session after stable-frame selection. Its optional `graph_file` must use selected-frame numbering. `algorithm_parameters` can override solver and hierarchy parameters. `preview_poses` publishes atomic KITTI-format snapshots after each BALM outer iteration and the final output for visualization. The old `balm2` and `hba` ROS packages have been removed.
+SessionAlign BA tasks call `uni_ba` in `balm` or `hba` mode and export a standard Session after stable-frame selection. Its optional `graph_file` must use selected-frame numbering. Adaptive mode uses `method: ada_hba`. `algorithm_parameters` can override solver and hierarchy parameters. `preview_poses` publishes atomic KITTI-format snapshots after each BALM outer iteration and the final output for visualization. The old `balm2` and `hba` ROS packages have been removed.
+
+## Ada-HBA
+
+Select `algorithm: ada_hba` or `config/ada_hba.yaml`. This new mode follows the region-partitioning method in the supplied DIVE-Mapping note. It samples each scan, estimates target normals with local PCA, and searches spatial candidate frames within a capped travel-dependent radius. Under the current input alignment, nearest-neighbor distances are fitted by EM with a truncated half-normal/uniform mixture. The scale M-step includes the truncation normalization term and uses bounded one-dimensional minimization. At the default correspondence cutoff, the scale has a 1 cm numerical floor. Global support divides posterior inlier mass by all source sample points, including unsupported points. The divergence is sigma divided by the square root of global support.
+
+Accepted edges accumulate posterior-weighted point-to-plane information. Rotation scaling uses `ada.reference_length`, effective rank is the exponential of normalized eigenvalue entropy, and graph weight is trace/6 times `(effective_rank/6)^ada.rank_beta`. Sampling and spatial candidate counts are bounded by `ada.samples` and `ada.neighbors`. Candidate geometry is directional from lower to higher frame ID. Travel is accumulated in input order, with search radius capped by `ada.max_radius`.
+
+Geometry-connected components are partitioned by scanning twelve edge-weight thresholds and evaluating Normalized Cut in the original weighted graph. Regions above `ada.target_frames` are split when admissible weak boundaries exist. `ada.max_frames` is a hard node budget. If no admissible weak boundary is found above that budget, adjacency-ordered bisection limits the solve size. Singleton regions retain their input geometry. Region members can be nonconsecutive original frames. Region BA reuses BALM. Cross-region measurements are transformed into anchor coordinates before recursion, and the terminal anchor graph is solved without an all-original-frame LiDAR BA.
+
+Enabled original measurements are retained. Partitioning rechecks induced connectivity after every split, including hard-budget bisection. Spatially connected candidate graphs and voxel-plane factor graphs are different. Adaptive local solves anchor each actual factor component and optimize its observable part rather than skipping an entire region. Local regions use dynamically scheduled workers, preserving deterministic region assembly order.
+
+Geometry verification groups all candidate pairs sharing a target frame. Each worker builds that target's search structure once and shares its normal cache across those pairs. At most `min(hba.threads, ada.cache_frames)` targets are active. Results are restored to canonical candidate order before partitioning. This avoids whole-session KD-tree residency and LRU rebuild thrashing.
+
+After hierarchy propagation, `ada.reconcile` enables sparse original-frame fusion. It re-evaluates divergence/information for frame pairs sharing a leaf BA region, projects relative-pose errors onto observable eigen-directions (`ada.observability`), and caps normalized information eigenvalues (`ada.information_cap`). Pre-BA poses are no longer inserted as geometric measurement edges. Original enabled odometry/loop constraints remain in the final graph. Input-trajectory trust regularization uses `ada.translation_prior` metres and `ada.rotation_prior` radians; either zero disables the joint prior. This is regularization toward an already globally aligned input, not a new altitude, gravity or GNSS observation. Its statistical strength requires dataset validation. Geometric relative measurements are influenced by local BA, which also uses odometry, so these derived edges are correlated approximations rather than exact independent marginals.
+
+This implementation requires an already aligned input trajectory. RAP/GICP initial registration remains outside its scope. Height stability from input regularization is not evidence of absolute accuracy by itself.
+
+```bash
+ros2 run uni_ba uni_ba --ros-args \
+  --params-file src/BA/Uni-BA/config/ada_hba.yaml \
+  -p session_dir:=/absolute/path/to/session \
+  -p downsample_size:=0.3 -p hba.merged_downsample_size:=0.2
+```
+
+SessionAlign BA tasks also accept `method: ada_hba`; its `algorithm_parameters` mapping forwards the `ada.*` options.
+
+## Region exports
+
+HBA and Ada-HBA export regions by default. Set `export_submaps: false` to disable, or change `submap_export_resolution` from its 0.3 m default. Exported clouds use optimization-input geometry, with this additional export downsampling. They use final world coordinates aligned to the input first pose. They show region ownership rather than intermediate local optimization states.
+
+```text
+result/hierarchy/
+  regions.json             # global region IDs, levels, parents, members, colors, layer colors, bounds
+  frame_regions.csv        # level, region ID, original frame ID
+  geometry_edges.csv       # Ada-HBA pre-BA divergence, support, rank and edge weight
+  level_0/region_0.pcd      # packed RGB, layer hue and per-region brightness
+  level_1/region_....pcd
+```
+
+At each recorded level every original frame has exactly one owner. Fixed HBA exports the uniquely owned submap geometry, while neighboring optimization windows may overlap. Parent IDs refer to the containing region at the next level. A parent of -1 indicates no next-level containing region. Level zero groups original frames. Geometry-edge node IDs refer to their current hierarchy level. The next level's node order follows the previous level's region order. Each PCD contains final-position points of its original members.
+
+```bash
+ros2 run uni_ba view_regions.py /absolute/path/to/result --list
+ros2 run uni_ba view_regions.py /absolute/path/to/result --level 0
+```
+
+The interactive viewer uses Open3D. `--list` only requires Python's standard library. Higher levels can be selected with `--level 1`, etc. Region export occurs before the Session completion marker is removed, so failed exports remain marked incomplete.
+
+Execution also writes `performance.json` with input, optimization, hierarchy export, full map export and total wall times. `regions.json` includes `level_color_rgb`. The viewer supports `--all-levels --color-by level` for combined layer-color display.
+
+## Profiling
+
+Build with `-DUNI_BA_ENABLE_PROFILING=ON` to retain symbols and frame pointers in the Release binary. Set `profile_csv` to a file in an existing directory to log stage boundaries, monotonic time, wall time, process CPU time, RSS, VmHWM, anonymous RSS, frames and point inventories. The timer is thread-safe and nested. Parallel task durations cannot be summed as wall time. Stage RSS includes persistent data and allocator-retained pages, and is not exclusive allocation attribution.
+
+User-mode perf sampling can be collected with `perf record -e cpu-clock:u -F 49 --call-graph dwarf,4096 -- <command>`, subject to the host's perf permissions. The comparison artifacts retain perf stat counters, raw perf data, stage CSVs and separate external process-memory samples. Downsampling uses count/centroid-only hashed accumulators and preserves sorted deterministic output.

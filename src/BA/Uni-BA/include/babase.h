@@ -1,6 +1,7 @@
 #pragma once
 
 #include "voxelmap.hpp"
+#include "profiling.hpp"
 
 #include <gtsam/nonlinear/NonlinearFactorGraph.h>
 #include <gtsam/nonlinear/Values.h>
@@ -26,12 +27,52 @@ struct Edge {
 };
 
 /*
+ * @brief 记录一个分层区域所包含的原始帧，供最终坐标系下导出子图。
+ */
+struct RegionRecord {
+  int level;                       // 原始帧层从零开始。
+  std::vector<size_t> frames;       // 本区域拥有的原始帧索引。
+};
+
+/*
+ * @brief 保存分区及几何验证指标，优化后统一序列化。
+ */
+struct HierarchyTrace {
+  std::vector<RegionRecord> regions;  // 各层互不重复归属的区域。
+  std::vector<std::string> metrics;   // 几何边指标 CSV 行。
+};
+
+/*
  * @brief 保存 BALM 与 HBA 共用的因子、求解器和分层参数。
  *
  * 长度单位为米，角度单位为弧度。sigma 参数为标准差。
  * 使用前通过 validate() 检查参数范围。
  */
 struct Config {
+  std::shared_ptr<Profiler> profiler;  // 可选阶段时间和内存记录器。
+  std::string profile_context = "BA";  // 当前层及区域的采样上下文。
+  bool component_anchors = false;      // 局部失连时分别锚定实际因子连通分量。
+  int ada_cache_frames = 16;           // 几何验证同时驻留的目标 KD 树上限。
+  bool ada_reconcile = true;           // 是否用原始测量和后验几何边融合全部原始帧。
+  double ada_information_cap = 25.;    // 归一化几何信息的最大特征值。
+  double ada_observability = 1e-3;     // 几何因子保留方向的相对特征值阈值。
+  double ada_translation_prior = .5;  // 输入已对齐轨迹的平移正则标准差，米，零关闭。
+  double ada_rotation_prior = .03;    // 输入轨迹旋转正则标准差，弧度，零关闭。
+
+  std::shared_ptr<HierarchyTrace> hierarchy; // 可选分区导出记录器。
+  double ada_radius = 2.5;             // 空间候选基础搜索半径，米。
+  double ada_max_radius = 30.;         // 空间候选搜索半径上限，米。
+  double ada_drift = .01;              // 累计行程的名义漂移比例。
+  double ada_distance = 1.;            // 近邻对应残差截断距离，米。
+  double ada_divergence = .75;         // 几何散度接受上限，米。
+  double ada_support = .05;            // 全部采样点的最小后验支持比例。
+  double ada_length = 5.;              // 信息矩阵旋转尺度归一化长度，米。
+  double ada_beta = 2.;                // 有效秩惩罚指数。
+  int ada_samples = 300;               // 每帧用于几何验证的最大采样点数。
+  int ada_neighbors = 8;               // 每帧最大空间候选帧数。
+  int ada_target = 120;                // 触发进一步区域划分的软帧数阈值。
+  int ada_max_frames = 240;            // 区域硬帧数预算。
+  int ada_min_frames = 3;              // 阈值分割时非孤立区域的最小规模。
   std::string preview_poses;             // 可选的原始帧迭代位姿快照路径，用于在线预览。
   MapConfig map;                         // 自适应八叉树和平面提取参数。
   bool prior = true;                     // 是否为全局首帧添加位姿先验。
@@ -62,6 +103,7 @@ struct Config {
  * poses 与 clouds 按帧一一对应，所有边端点均使用本问题的局部帧索引。
  */
 struct Problem {
+  std::vector<std::vector<size_t>> members; // 上层帧到原始帧的归属，空表示直接按索引对应。
   Poses poses;                 // 各帧从局部坐标系到当前世界坐标系的初始位姿。
   std::vector<Cloud> clouds;    // 各帧局部坐标系下的有限点集。
   std::vector<Edge> edges;      // 里程计与回环测量，是否启用由 Config 决定。
