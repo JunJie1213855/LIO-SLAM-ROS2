@@ -13,7 +13,8 @@ from evaluate_ntu_viral import evaluate, read_tum
 METHOD_LABELS = {
     "superlio_fixed": "Super-LIO (fixed)",
     "se3lio": "SE(3)-LIO",
-    "weg_adaptive_weg": "WEG-LIO (adaptive+WEG)",
+    "weg_adaptive_only": "WEG-LIO (adaptive only)",
+    "weg_adaptive_weg": "WEG-LIO (adaptive+WEG, 100/512)",
 }
 SEQUENCES = ("eee_01", "sbs_01", "nya_01")
 

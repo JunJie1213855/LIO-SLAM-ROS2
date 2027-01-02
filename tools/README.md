@@ -306,7 +306,9 @@ python3 tools/benchmark_lio_nodes.py \
 
 SE(3)-LIO 使用 `/local/odometry`，并可用 `--extra-param lidar_reliable:=true
 --extra-param benchmark_timer:=true` 开启可靠点云订阅和 `StateProcess` 计时。
-WEG-LIO 使用 `/lio/odom`，其配置为 `config/common/NTU_adaptive_weg.yaml`。
+WEG-LIO 使用 `/lio/odom`；当前 NTU 自适应-only 配置为
+`config/common/NTU_adaptive.yaml`（`lio.weg.enable: false`），WEG-on 对比配置为
+`config/common/NTU_adaptive_weg.yaml`。
 `evaluate_ntu_viral.py` 按 LEICA 位置真值计算位置 ATE；`summarize_ntu_viral.py`
 汇总各序列/方法到 `summary.csv`、`summary.md`。完整 NTU-VIRAL 实验见
 [实验报告](../docs/experient/ntu_viral_experiment.md)。

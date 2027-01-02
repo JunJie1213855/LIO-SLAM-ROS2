@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert SOLiD local scans and aligned TUM trajectories to HBA/BALM2 inputs."""
+"""Convert SOLiD local scans and aligned TUM trajectories to a Uni-BA Session."""
 
 import argparse
 import json
@@ -21,8 +21,8 @@ def parse_args():
                         help='对齐轨迹目录，默认 INPUT/aligned')
     parser.add_argument('--sessions', nargs='+', metavar='NAME',
                         help='session 名称及顺序；默认按名称读取全部 *_aligned_tum.txt')
-    parser.add_argument('--format', choices=('both', 'hba', 'balm2'), default='both',
-                        help='输出格式，默认 both；分别放在 OUTPUT/hba、OUTPUT/balm')
+    parser.add_argument('--format', choices=('uni_ba', 'both', 'hba', 'balm2'), default='uni_ba',
+                        help='导出统一 Session 到 OUTPUT/session，旧格式名称作为兼容别名')
     parser.add_argument('--order', choices=('session', 'timestamp'), default='session',
                         help='默认按 session 拼接；timestamp 仅适合共享时间基准的会话')
     return parser.parse_args()
@@ -69,7 +69,7 @@ def export(args):
     export_frames(frames, args.output.expanduser().absolute(), args.format)
 
 
-def export_frames(frames, output, output_format):
+def export_frames(frames, output, output_format='uni_ba'):
     """Save local scans and ordered (stamp, session, id, scan, xyz, rotation) records."""
     if output.exists() or output.is_symlink():
         raise ValueError(f'请使用新的输出目录：{output}')
@@ -77,33 +77,19 @@ def export_frames(frames, output, output_format):
     # Stage beside the destination; failed conversions leave no partial BA folder.
     with tempfile.TemporaryDirectory(prefix=f'.{output.name}-', dir=output.parent) as tmp:
         stage = Path(tmp)
-        hba = stage / 'hba'
-        balm = stage / 'balm/datas/benchmark_realworld'
-        if output_format in ('both', 'hba'):
-            (hba / 'pcd').mkdir(parents=True)
-        if output_format in ('both', 'balm2'):
-            balm.mkdir(parents=True)
-        hba_poses, balm_matrices, manifest = [], [], []
+        session = stage / 'session'
+        (session / 'Scans').mkdir(parents=True)
+        matrices, stamps, manifest = [], [], []
         for index, (stamp, name, frame, scan, xyz, rotation) in enumerate(frames):
-            qx, qy, qz, qw = rotation.as_quat()
-            if output_format in ('both', 'hba'):
-                hba_poses.append([*xyz, qw, qx, qy, qz])
-                shutil.copy2(scan, hba / 'pcd' / f'{index:06d}.pcd')
-            if output_format in ('both', 'balm2'):
-                transform = np.eye(4)
-                transform[:3, :3] = rotation.as_matrix()
-                transform[:3, 3] = xyz
-                # BALM2's real-world reader stores the timestamp at (3, 3).
-                transform[3, 3] = stamp
-                balm_matrices.append(transform)
-                shutil.copy2(scan, balm / f'full{index}.pcd')
+            transform = np.eye(4)
+            transform[:3, :3] = rotation.as_matrix()
+            transform[:3, 3] = xyz
+            matrices.append(transform[:3].reshape(12))
+            stamps.append(stamp)
+            shutil.copy2(scan, session / 'Scans' / f'{index:06d}.pcd')
             manifest.append(dict(index=index, session=name, frame=frame, stamp=stamp))
-        if hba_poses:
-            np.savetxt(hba / 'pose.json', hba_poses, fmt='%.17g')
-            shutil.copy2(hba / 'pose.json', hba / 'pose_initial.json')
-        if balm_matrices:
-            np.savetxt(balm / 'alidarPose.csv', np.vstack(balm_matrices),
-                       delimiter=',', fmt='%.17g')
+        np.savetxt(session / 'optimized_poses.txt', matrices, fmt='%.17g')
+        np.savetxt(session / 'times.txt', stamps, fmt='%.17g')
         (stage / 'frame_manifest.json').write_text(
             json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         # Recheck before publishing, so a pre-existing output is never reused.

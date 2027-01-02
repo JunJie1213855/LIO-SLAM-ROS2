@@ -18,8 +18,7 @@
   <exec_depend>python3-open3d</exec_depend>
   <exec_depend>python3-scipy</exec_depend>
   <exec_depend>m_detector</exec_depend>
-  <exec_depend>balm2</exec_depend>
-  <exec_depend>hba</exec_depend>
+  <exec_depend>uni_ba</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>

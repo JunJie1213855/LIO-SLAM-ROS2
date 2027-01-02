@@ -58,11 +58,13 @@ def stage_config(stage, filename):
                          algorithm_config=path('algorithm_config') if data.get('algorithm_config') else None,
                          algorithm_parameters=parameters)
     method = data['method']
+    if method == 'balm2':
+        method = 'balm'
     visualization = data.get('visualization', 'after')
-    if method not in ('balm2', 'hba') or visualization not in ('live', 'after'):
-        raise ValueError('Expected method balm2/hba and visualization live/after')
-    if visualization == 'live' and method != 'balm2':
-        raise ValueError('Live iteration output requires BALM2')
+    if method not in ('balm', 'hba') or visualization not in ('live', 'after'):
+        raise ValueError('Expected method balm/hba and visualization live/after')
+    if visualization == 'live' and method != 'balm':
+        raise ValueError('Live iteration output requires Uni-BA balm mode')
     options = {}
     for key, default in dict(stride=1, min_points=1, hba_layers=2, threads=4).items():
         value = data.get(key, default)
@@ -72,5 +74,10 @@ def stage_config(stage, filename):
     voxel = data.get('voxel', 2.0)
     if type(voxel) not in (int, float) or not isfinite(voxel) or voxel <= 0:
         raise ValueError('voxel must be positive and finite')
-    return Namespace(output=output, update=path('update'), method=method, voxel=float(voxel),
+    parameters = data.get('algorithm_parameters', {})
+    if not isinstance(parameters, dict) or any(not isinstance(key, str) for key in parameters):
+        raise ValueError('algorithm_parameters must be a mapping with string keys')
+    return Namespace(algorithm_parameters=parameters,
+                     graph_file=path('graph_file') if data.get('graph_file') else None,
+                     output=output, update=path('update'), method=method, voxel=float(voxel),
                      visualization=visualization, **options)

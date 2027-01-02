@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update Sessions and refine poses with HBA or BALM2."""
+"""Update Sessions and refine poses with Uni-BA."""
 
 from contextlib import contextmanager
 from pathlib import Path
@@ -96,38 +96,27 @@ def frames_for_ba(update_dir, pair, initial, stride, min_points):
 
 
 def run_ba(args, work, frames, config_file, preview=None):
-    export_frames(frames, work, args.method)
-    if args.method == 'hba':
-        required = 10
-        for _ in range(args.hba_layers - 1):
-            # HBA uses windows of ten frames with a five-frame step.
-            required = 10 + 5 * (required - 2) + 1
-        if len(frames) < required:
-            raise ValueError(f'HBA with {args.hba_layers} layers needs at least {required} stable frames; '
-                             f'only {len(frames)} selected')
-        hba = work / 'hba'
-        run_node('hba', 'hba', config_file, dict(data_path=str(hba), pcd_name_fill_num=6,
-                                                total_layer_num=args.hba_layers, thread_num=args.threads))
-        rows = np.loadtxt(hba / 'pose.json', ndmin=2)
-        if rows.shape != (len(frames), 7) or not np.isfinite(rows).all():
-            raise ValueError('Invalid HBA pose output')
-        result = np.tile(np.eye(4), (len(frames), 1, 1))
-        result[:, :3, 3] = rows[:, :3]
-        result[:, :3, :3] = Rotation.from_quat(rows[:, [4, 5, 6, 3]]).as_matrix()
-        # HBA writes poses relative to its first frame. Restore the map gauge.
-        anchor = np.eye(4)
-        anchor[:3, :3] = frames[0][5].as_matrix()
-        anchor[:3, 3] = frames[0][4]
-        return anchor @ result
-
-    output = work / 'optimized.txt'
-    parameters = dict(
-        file_path=str(work / 'balm'), output_poses=str(output), voxel_size=args.voxel,
-        interactive=False, keep_alive=False)
+    export_frames(frames, work)
+    output = work.parent / 'ba_result'
+    parameters = {
+        'algorithm': 'balm' if args.method == 'balm2' else args.method,
+        'session_dir': str(work / 'session'),
+        'output_dir': str(output),
+        'save_map': False,
+        'voxelmap.voxel_size': args.voxel,
+        'hba.levels': args.hba_layers,
+        'hba.threads': args.threads,
+        # 筛选稳定扫描后原图编号会改变，使用与导出帧对应的显式测量图。
+        'factors.odometry_enabled': False,
+        'factors.loop_enabled': False,
+    }
+    parameters.update(getattr(args, 'algorithm_parameters', {}))
+    if getattr(args, 'graph_file', None):
+        parameters['graph_file'] = str(args.graph_file)
     if preview is not None:
         parameters['preview_poses'] = str(preview / 'current.txt')
-    run_node('balm2', 'benchmark_realworld', config_file, parameters)
-    return load_poses(output, len(frames))
+    run_node('uni_ba', 'uni_ba', config_file, parameters)
+    return load_poses(output / 'optimized_poses.txt', len(frames))
 
 
 def propagate_corrections(initial, ids, refined):

@@ -1,6 +1,6 @@
 # NTU-VIRAL (Ouster OS1, /os1_cloud_node1/points + /imu/imu).
 # Adaptive voxelization (GenZ-LIO PD controller) plus the experimental WEG path.
-# Initial leaf 0.5 m, bounds 0.02..1.0 m; WEG uses the README starting point
+# Initial leaf 0.5 m, bounds 0.02..1.0 m; WEG uses the tuned parameters
 # min_eigenvalue 100.0, batch_size 512, dense_max_points 8000.
 /**:
   ros__parameters:

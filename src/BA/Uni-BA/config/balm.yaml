@@ -1,0 +1,34 @@
+uni_ba:
+  ros__parameters:
+    algorithm: balm
+    save_map: true
+    downsample_size: 0.1
+    factors:
+      prior_enabled: true
+      odometry_enabled: false
+      loop_enabled: false
+      lidar_ba_enabled: true
+      prior_rotation_sigma: 0.0001
+      prior_translation_sigma: 0.0001
+      lidar_sigma: 0.05
+      lidar_weight_mode: point_count
+      loop_huber: 1.345
+      lidar_huber: 0.0
+    voxelmap:
+      voxel_size: 2.0
+      max_depth: 2
+      min_points: 16
+      min_frames: 2
+      eigen_ratio: 0.0625
+      min_eigen_gap: 0.000001
+    solver:
+      max_outer_iterations: 5
+      max_lm_iterations: 10
+      relative_cost_tolerance: 0.0001
+    hba:
+      final_global_ba: false
+      levels: 3
+      window_size: 10
+      stride: 5
+      threads: 4
+      merged_downsample_size: 0.05
