@@ -71,6 +71,8 @@ def export(args):
 
 def export_frames(frames, output, output_format='uni_ba'):
     """Save local scans and ordered (stamp, session, id, scan, xyz, rotation) records."""
+    if output_format not in ('uni_ba', 'both', 'hba', 'balm2'):
+        raise ValueError('Expected Uni-BA Session export format')
     if output.exists() or output.is_symlink():
         raise ValueError(f'请使用新的输出目录：{output}')
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -313,11 +313,11 @@ WEG-LIO 使用 `/lio/odom`；当前 NTU 自适应-only 配置为
 汇总各序列/方法到 `summary.csv`、`summary.md`。完整 NTU-VIRAL 实验见
 [实验报告](../docs/experient/ntu_viral_experiment.md)。
 
-## HBA / BALM2 与多会话处理
+## Uni-BA 与多会话处理
 
-HBA 和 BALM2 已支持通过 `session_dir` 原生读取 `Scans/` 与 `optimized_poses.txt`，
+Uni-BA 已支持通过 `session_dir` 原生读取 `Scans/` 与 `optimized_poses.txt`，
 不需要 `tools/` 中的转换脚本。参数和执行命令见 [BA 指南](../docs/4.lidar_mapba.md)、
-[HBA README](../src/BA/HBA/README.md)、[BALM2 README](../src/BA/BALM/README.md)。
+[Uni-BA README](../src/BA/Uni-BA/README.md)。
 多会话对齐、动态点移除与 BA 串联流程使用 [SessionAlign](../src/Lifelong/SessionAlign/README.md)。
 
 各可运行入口均支持 `python3 tools/<脚本名>.py --help`；内部模块由入口自动加载。

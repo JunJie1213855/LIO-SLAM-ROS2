@@ -32,6 +32,7 @@ struct Edge {
  * 使用前通过 validate() 检查参数范围。
  */
 struct Config {
+  std::string preview_poses;             // 可选的原始帧迭代位姿快照路径，用于在线预览。
   MapConfig map;                         // 自适应八叉树和平面提取参数。
   bool prior = true;                     // 是否为全局首帧添加位姿先验。
   bool odometry = false;                 // 是否使用输入图中的里程计边。
@@ -65,6 +66,13 @@ struct Problem {
   std::vector<Cloud> clouds;    // 各帧局部坐标系下的有限点集。
   std::vector<Edge> edges;      // 里程计与回环测量，是否启用由 Config 决定。
 };
+
+/*
+ * @brief 将当前轨迹原子写入可选预览文件，空路径时直接返回。
+ * @param path 预览文件路径，其父目录由调用方创建。
+ * @param poses 按输入帧排列的局部到世界位姿。
+ */
+void writePreview(const std::string& path, const Poses& poses);
 
 /*
  * @brief 用每个体素内的质心对点云降采样。

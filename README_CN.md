@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 1. **在线建图与录制**：SuperLIO 或 SE(3)-LIO 融合 LiDAR 与 IMU；RPGO 检测回环、优化位姿图并保存 Session。
 2. **多会话对齐**：用 SOLiD、LAMM 或 Uni-Mapper 将不同批次采集变换到共同坐标系。
 3. **动态点移除与长期地图更新**：ELitePP、M-detector、FreeDOM 以及 OpenLMM 的 HMM-MOS / ERASOR 完成动态点清理或地图更新。
-4. **地图几何优化**：HBA 或 BALM2 优化稳定观测对应的位姿并重建地图。
+4. **地图几何优化**：Uni-BA 优化稳定观测对应的位姿并重建地图。
 
 ![LIO-SLAM-ROS2 分层系统架构：运行底座、数据接入、算法处理、Session 与应用能力](docs/workflow.svg)
 
@@ -58,7 +58,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 - **在线回环与图优化**：SC / SOLiD 候选检索，KISS-Matcher 与 small_gicp 配准，PCM3D 或 Huber 鲁棒处理及 iSAM2 增量求解。
 - **统一数据录制**：关键帧局部扫描、SC / SOLiD 两套描述子、时间戳、位姿和 g2o，便于复用同一批数据比较算法。
 - **多会话合并**：统一 `session_align` 启动入口，支持三种对齐方法和标准化输出。
-- **长期地图维护**：ELitePP 和 M-detector 地图更新、FreeDOM 自由空间动态点移除、HMM-MOS / ERASOR OpenLMM 过滤，以及 HBA / BALM2 离线优化。
+- **长期地图维护**：ELitePP 和 M-detector 地图更新、FreeDOM 自由空间动态点移除、HMM-MOS / ERASOR OpenLMM 过滤，以及 Uni-BA 离线优化。
 - **参考地图重定位**：结合参考 PCD 与同坐标系 Session，支持大地图候选检索与配准验收。
 - **交互工具**：离线 RPGO 补检 GUI、NCLT 原始数据发布和 Open3D / Iridescence / Rerun / RViz 地图查看。
 - **数据集配置与示例**：Unitree L1、UrbanNav、NCLT 与 Livox Avia；话题、逐点时间和外参按实际数据配置。
@@ -70,7 +70,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 | 操作系统 / ROS | Ubuntu 22.04、ROS 2 Humble |
 | 构建 | C++ 工具链、CMake、colcon；默认 Release、symlink-install |
 | 数学与点云 | Eigen、PCL、OpenCV、yaml-cpp、OpenMP |
-| 图优化 / BA | GTSAM（含 unstable）、Ceres（BALM2） |
+| 图优化 / BA | GTSAM（含 unstable） |
 | 配准 | 仓库内的 KISS-Matcher、small_gicp；KISS-Matcher 还依赖 TBB、ROBIN、FLANN、LZ4 |
 | 日志 | glog、gflags |
 | 传感器 | 已构建并加载的 Livox ROS 2 驱动环境 |
@@ -91,7 +91,7 @@ https://github.com/user-attachments/assets/e204918c-0d59-4d86-831b-975476042a10
 | `src/Lifelong/FreeDOM/` | 自由空间动态点移除、在线节点和离线 Session 处理 |
 | `src/Lifelong/LAMM/` | 多会话合并与动态点清理 |
 | `src/Lifelong/uni-mapper/` | OpenLMM / Uni-Mapper 集成 |
-| `src/BA/` | HBA 与 BALM2 |
+| `src/BA/` | Uni-BA |
 | `thirdparty/` | 工作区共用配准依赖 |
 | `tools/` | NCLT 发布器、离线 RPGO GUI、地图查看器 |
 | `tests/` | 工作区脚本与数据交接回归测试 |
@@ -432,7 +432,7 @@ HMM-MOS／ERASOR 的红色图层表示原始观测中距静态输出超过 `stab
 后续 BA 的 `update` 字段应指向**所选输出目录中的结果清单**，例如 `updated_elitepp/update.yaml`、`updated_m_detector/update.yaml`、`updated_hmm_mos/update.yaml` 或 `updated_erasor/update.yaml`，不能填写本节的输入任务 YAML。完整参数和 BA 静态观测定义见 [更新方法选择](src/Lifelong/SessionAlign/README.md#选择地图更新方法)。
 
 ### 4.雷达地图 BA 调整
-仓库集成 HBA 和 BALM2 算法，用来优化地图中的位姿和点云，使用方法如下，创建对应的配置文件
+仓库集成 Uni-BA 算法，用来优化地图中的位姿和点云，使用方法如下，创建对应的配置文件
 
 ```bash
 SESSIONS="$PWD/maps/LiLOC/sessions"
@@ -442,10 +442,10 @@ touch $RUN_DIR/ba.yaml
 
 文件 `ba.yaml` 的内容如下（这里以 M-detector 输出为例；选择其他更新方法时，替换 `update` 路径）：
 ```yaml
-# balm2 或者 hba 都可以
-method: balm2
+# balm 或者 hba 都可以
+method: balm
 update: updated_m_detector/update.yaml
-output_dir: ba_balm2
+output_dir: ba_uni_ba
 min_points: 1000
 stride: 1
 voxel: 2.0
@@ -499,7 +499,7 @@ Session/
 | 前端、回环与录制 | [LIO / RPGO](docs/1.lio_loop_rpgo.md) |
 | 多会话对齐 | [地图合并](docs/2.map_merge.md) |
 | 动态点移除与地图更新 | [SessionAlign 更新方法](src/Lifelong/SessionAlign/README.md#选择地图更新方法) |
-| 地图几何优化 | [HBA / BALM2](docs/4.lidar_mapba.md) |
+| 地图几何优化 | [Uni-BA](docs/4.lidar_mapba.md) |
 | 参考地图重定位 | [运行说明](docs/5.relocation.md) · [数学说明](docs/relocation_math.md) |
 | 地图与状态显示 | [可视化指南](docs/6.visualization.md) |
 | 各包入口与参数 | [功能包索引](docs/quickstart.md#功能包执行与参数索引) |

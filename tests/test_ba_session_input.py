@@ -1,4 +1,4 @@
-"""Exercise the shared native reader/exporter used by HBA and BALM2."""
+"""Exercise the shared native reader/exporter used by Uni-BA."""
 from pathlib import Path
 import shlex
 import subprocess

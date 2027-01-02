@@ -67,3 +67,7 @@ Package metadata currently uses a placeholder maintainer email, `maintainer@exam
 ## Verification
 
 `core_test.cpp` compares every analytical LiDAR Jacobian column to central differences, checks compressed residual equivalence and both weight modes, extracts octree planes, solves synthetic three-plane scenes, exercises multilevel HBA with tail frames and parallel windows, and checks graph-only and disconnected-graph behavior. `session_test.py` exercises the executable, both YAML profiles, four-factor input, full-resolution map export, and error handling through a temporary Session.
+
+## SessionAlign integration
+
+SessionAlign BA tasks call `uni_ba` in `balm` or `hba` mode and export a standard Session after stable-frame selection. Its optional `graph_file` must use selected-frame numbering. `algorithm_parameters` can override solver and hierarchy parameters. `preview_poses` publishes atomic KITTI-format snapshots after each BALM outer iteration and the final output for visualization. The old `balm2` and `hba` ROS packages have been removed.

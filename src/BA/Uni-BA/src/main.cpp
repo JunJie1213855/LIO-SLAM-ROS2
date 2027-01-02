@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
   try {
     // 将 ROS 参数集中转换为求解器配置，读取完毕后统一校验数值范围。
     uni_ba::Config c;
+    c.preview_poses = node->declare_parameter("preview_poses", c.preview_poses);
     const auto algorithm = node->declare_parameter("algorithm", "balm");
     const auto session = node->declare_parameter("session_dir", "");
     const auto output = node->declare_parameter("output_dir", "");
@@ -82,6 +83,7 @@ int main(int argc, char** argv) {
     // 纯位姿图直接调用统一求解器，启用 LiDAR 时按算法类型选择分层流程。
     const auto result = algorithm == "hba" && c.lidar ? uni_ba::HBA(c).optimize(problem) : uni_ba::BALM(c).optimize(problem);
     // 求解完成后创建独立输出目录，Session 导出器在成功时移除未完成标记。
+    uni_ba::writePreview(c.preview_poses, result);
     const auto result_dir = ba_session::new_output(input, output, "uni_ba_" + algorithm);
     ba_session::Poses poses;
     for (const auto& pose : result) poses.push_back(pose.matrix());

@@ -4,6 +4,8 @@
 #include <gtsam/slam/PriorFactor.h>
 #include <Eigen/Cholesky>
 #include <fstream>
+#include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <numeric>
@@ -137,6 +139,24 @@ void validate(const Config& c) {
     throw std::runtime_error("Invalid map, solver or hierarchy configuration");
   if (c.weight_mode != "point_count" && c.weight_mode != "uniform")
     throw std::runtime_error("weight_mode must be point_count or uniform");
+}
+
+void writePreview(const std::string& path, const Poses& poses) {
+  if (path.empty()) return;
+  const auto temporary = path + ".tmp";
+  std::ofstream file;
+  file.exceptions(std::ios::badbit | std::ios::failbit);
+  file.open(temporary);
+  file << std::setprecision(17);
+  for (const auto& pose : poses) {
+    const auto matrix = pose.matrix();
+    for (int row = 0; row < 3; ++row)
+      for (int column = 0; column < 4; ++column)
+        file << matrix(row,column) << (row == 2 && column == 3 ? '\n' : ' ');
+  }
+  file.close();
+  // 显示进程每次只会读到完整快照，局部 HBA 窗口不写入原始帧预览。
+  std::filesystem::rename(temporary, path);
 }
 
 Cloud downsample(const Cloud& cloud, double resolution) {
@@ -300,6 +320,12 @@ Poses BALM::solve(const Problem& problem, bool local_anchor) const {
     // 前后误差在同一固定关联图上比较，避免将重建关联带来的变化当作下降量。
     const double before = graph.error(values);
     values = gtsam::LevenbergMarquardtOptimizer(graph, values, parameters).optimize();
+    if (!local_anchor && !config_.preview_poses.empty()) {
+      Poses preview;
+      for (size_t i = 0; i < problem.poses.size(); ++i)
+        preview.push_back(values.at<gtsam::Pose3>(i));
+      writePreview(config_.preview_poses, preview);
+    }
     const double after = graph.error(values);
     if (!std::isfinite(after)) throw std::runtime_error("Nonfinite BA objective");
     std::clog << "Uni-BA frames=" << current.size() << " outer=" << outer

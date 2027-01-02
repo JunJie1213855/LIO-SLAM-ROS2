@@ -18,8 +18,7 @@
 | `scancontext_ros2` | [独立描述子提取与显示](../src/Descriptor/SC/README.md#parameters) |
 | `solid_ros`、`solid_multi_session` | [独立录制、跨会话检索与对齐](../src/Descriptor/SOLID/README.md#parameters) |
 | `session_align` | [三阶段任务 YAML 与清单交接](../src/Lifelong/SessionAlign/README.md#parameters) |
-| `hba` | [分层优化、采样尺度与辅助入口](../src/BA/HBA/README.md#parameters) |
-| `balm2` | [真实数据 BA 与算法实验入口](../src/BA/BALM/README.md#parameters) |
+| `uni_ba` | [BALM/HBA 模式、分层优化与采样尺度](../src/BA/Uni-BA/README.md#configuration) |
 | `btc_loop` | [LAMM 多会话合并与结果导出](../src/Lifelong/LAMM/btc_test-master/README.md#parameters) |
 | `m_detector` | [LAMM 动态点双向清理](../src/Lifelong/LAMM/M-detector/README.md#parameters) |
 | `elite` | [首会话、后续会话及长期地图更新](../src/Lifelong/ELitePP/README.md#parameters) |
@@ -283,7 +282,7 @@ ros2 launch session_align align.launch.py config:="$RUN/align.yaml"
 检测视场和其他参数见
 [M-detector 参数表](../src/Lifelong/LAMM/M-detector/README.md#parameters)；
 BA 任务字段见 [SessionAlign](../src/Lifelong/SessionAlign/README.md#parameters)，
-求解器入口分别见 [HBA](../src/BA/HBA/README.md#parameters) 和 [BALM2](../src/BA/BALM/README.md#parameters)。
+求解器入口见 [Uni-BA](../src/BA/Uni-BA/README.md#configuration)。
 
 以下命令接上一步。若对齐时改了 `output_dir`，同步替换合并 Session 路径。
 Unitree L1 的示例在任务中设置检测视场，完整模板见
@@ -311,9 +310,9 @@ ros2 launch session_align update.launch.py config:="$RUN/update.yaml"
 
 ```bash
 cat > "$RUN/ba.yaml" <<'YAML'
-method: balm2
+method: balm
 update: updated/update.yaml
-output_dir: ba_balm2
+output_dir: ba_uni_ba
 min_points: 1000
 stride: 1
 voxel: 2.0
@@ -323,7 +322,7 @@ YAML
 ros2 launch session_align ba.launch.py config:="$RUN/ba.yaml"
 ```
 
-`visualization: live` 显示 BALM2 迭代位姿和抽样稳定点云，最终地图重建后切换为优化前后对比。用 `after` 只显示完成结果。选择 HBA 时设置 `method: hba`、`visualization: after` 和新的 `output_dir`。HBA 默认两层，至少需要 51 个参与优化的稳定帧。BA 输出包括 `final_map.pcd`、`poses/` 和 `ba.yaml`。
+`visualization: live` 显示 Uni-BA balm 迭代位姿和抽样稳定点云，最终地图重建后切换为优化前后对比。用 `after` 只显示完成结果。选择 HBA 时设置 `method: hba`、`visualization: after` 和新的 `output_dir`。HBA 默认两层，短序列自动结束分层。BA 输出包括 `final_map.pcd`、`poses/` 和 `ba.yaml`。
 
 ## 三、UrbanNav 在线回环与地图保存
 
@@ -639,7 +638,7 @@ Open3D 自动叠加对应的优化位姿、编号圆球及轨迹；左上角可�
 | `solid_ros solid.launch.py`，在线回环或录制 Session | `rpgo rpgo.launch.py`，用 `descriptor_config:=.../descriptor/solid.yaml`（Unitree 选 `solid_unitree.yaml`）和 `session_dir:=...` |
 | `solid_multi_session align.launch.py` | `ros2 launch session_align align.launch.py config:=...`，YAML 中选 `solid`、`lamm` 或 `uni_mapper` |
 | 旧版动态点移除脚本 | `ros2 launch session_align update.launch.py config:=...`，YAML 中显式设置 `method` |
-| 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm2` |
+| 统一对齐结果转 BA 并导出 PCD | `ros2 launch session_align ba.launch.py config:=...`，YAML 中选 `hba` 或 `balm` |
 | SuperLIO 旧 `slam.launch.py`、SE(3)-LIO 旧组合入口或前端参数 `enable_loop_backend` | 所选前端单独启动，回环统一用 `ros2 launch rpgo rpgo.launch.py` |
 | 粗配准配置或命令行使用 `teaserpp` | YAML 和在线 Launch 改用 `kiss_matcher`，离线补检用 `--coarse-registration-method kiss_matcher`。自定义参数迁移见 [RPGO README](../src/RPGO/README.md#旧粗配准配置迁移) |
 
@@ -656,7 +655,7 @@ BA 使用逐帧稳定扫描及对应的位姿，所以需要保留结果清单�
 ```bash
 UPDATE_MANIFEST="/path/to/updated/update.yaml"
 BA_RUN="$(mktemp -d "$OUT/ba_resume.XXXXXX")"
-METHOD=balm2  # 也可设为 hba
+METHOD=balm  # 也可设为 hba
 
 cat > "$BA_RUN/ba.yaml" <<YAML
 method: $METHOD
@@ -668,7 +667,7 @@ YAML
 ros2 launch session_align ba.launch.py config:="$BA_RUN/ba.yaml"
 ```
 
-输出写到 `$BA_RUN/result/`，包含 `final_map.pcd`、优化后轨迹和结果清单 `ba.yaml`。RViz 默认开启，可以切换优化前后的图层。BALM2 可改用 `visualization: live` 查看迭代，追加 `rviz:=false` 可关闭可视化。
+输出写到 `$BA_RUN/result/`，包含 `final_map.pcd`、优化后轨迹和结果清单 `ba.yaml`。RViz 默认开启，可以切换优化前后的图层。Uni-BA balm 模式可改用 `visualization: live` 查看迭代，追加 `rviz:=false` 可关闭可视化。
 
 
 ## 八、其他功能包的独立运行
@@ -676,23 +675,19 @@ ros2 launch session_align ba.launch.py config:="$BA_RUN/ba.yaml"
 以下命令从工作区根目录、已加载 `install/setup.bash` 的终端运行。
 占位输入须先按链接中的格式准备；这些入口分别执行，不是同一任务的连续步骤。
 
-### 单个 RPGO Session 直接运行 HBA
+### 单个 RPGO Session 直接运行 Uni-BA
 
-准备工具和结果坐标约定见 [BA 指南](4.lidar_mapba.md)，
-`total_layer_num`、线程、三种采样尺度及文件编号含义见 [HBA README](../src/BA/HBA/README.md#parameters)。
-下面的四层配置针对本机 5006 帧 NCLT 输入，小序列按 README 减少层数。
+输入、测量图和输出格式见 [BA 指南](4.lidar_mapba.md)。长序列使用 HBA 模式。
 
 ```bash
-SESSION=/absolute/path/to/recorded_session
-HBA_DATA="$OUT/hba_$(date +%Y%m%d_%H%M%S)"
-ros2 launch hba hba.launch.py \
-  session_dir:="$SESSION" output_dir:="$HBA_DATA" save_map:=true \
-  total_layer_num:=4 thread_num:=2 \
-  downsample_size:=0.3 global_downsample_size:=0.5 \
-  merged_downsample_size:=0.3 rviz:=false
+ros2 run uni_ba uni_ba --ros-args \
+  --params-file src/BA/Uni-BA/config/hba.yaml \
+  -p session_dir:=/absolute/path/to/recorded_session \
+  -p downsample_size:=0.3 -p hba.merged_downsample_size:=0.2 \
+  -p hba.threads:=2 -p hba.final_global_ba:=false
 ```
 
-完成后用第六节的 Open3D 查看 `$HBA_DATA/optimized_map.pcd`，显示阶段默认不降采样。
+输出 `optimized_map.pcd` 可用第六节的 Open3D 查看。
 
 ### KISS-ICP：纯 LiDAR 前端
 
@@ -761,8 +756,7 @@ ros2 action send_goal /open_lmm_ros/execute \
 
 ### 单个 RPGO Session 直接运行 BA
 
-HBA 与 BALM2 现均支持 `session_dir:=/absolute/path/to/session`，直接读取 `Scans/` 和
+Uni-BA 现均支持 `session_dir:=/absolute/path/to/session`，直接读取 `Scans/` 和
 `optimized_poses.txt`，无需转换脚本。也可指定包含 `session/` 的运行目录。
-完整命令、输出与 NCLT 分层参数见 [BA 指南](4.lidar_mapba.md#单个-rpgo-session-直接运行-hba--balm2)，
-参数说明见 [HBA](../src/BA/HBA/README.md#直接读取-rpgo-session) 和
-[BALM2](../src/BA/BALM/README.md#直接读取-rpgo-session)。
+完整命令、输出与 NCLT 分层参数见 [BA 指南](4.lidar_mapba.md#单个-rpgo-session-直接运行-ba)，
+参数说明见 [Uni-BA](../src/BA/Uni-BA/README.md#build-and-run)。

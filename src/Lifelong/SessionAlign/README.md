@@ -1,6 +1,6 @@
 # SessionAlign
 
-统一启动离线会话对齐、动态点移除 / 地图更新和 HBA/BALM2 优化。对齐支持 SOLiD、LAMM 和 Uni-Mapper。输入格式和算法差异见 [地图对齐实现](../../../docs/2.map_merge.md)。
+统一启动离线会话对齐、动态点移除 / 地图更新和 Uni-BA 优化。对齐支持 SOLiD、LAMM 和 Uni-Mapper。输入格式和算法差异见 [地图对齐实现](../../../docs/2.map_merge.md)。
 
 ## 构建
 
@@ -219,16 +219,18 @@ ros2 launch session_align ba.launch.py config:=/absolute/path/to/ba.yaml rviz:=f
 | `map_voxel_size` | align，`0.2` m | 合并地图保存体素分辨率 |
 | `params_file` | update 可选 | M-detector 检测参数 YAML |
 | `update` | BA 必填 | 更新结果目录中的 `update.yaml` |
-| `method` | BA 必填 | `hba` 或 `balm2` |
+| `method` | BA 必填 | Uni-BA 的 `hba` 或 `balm` 模式 |
 | `min_points` | BA，`1` | 参与优化的稳定扫描最少点数，按原始稳定观测数筛选 |
 | `stride` | BA，`1` | 对筛选后的帧序列每隔 N 帧取一帧 |
-| `hba_layers` | BA，`2` | HBA 层数，仅 HBA 使用，每层至少需 10 个位姿 |
+| `hba_layers` | BA，`2` | HBA 层数，仅 HBA 使用，窗口不足时自动结束递归 |
 | `threads` | BA，`4` | HBA 工作线程设置 |
-| `voxel` | BA，`2.0` | BALM2 平面关联的初始体素尺寸，米，不是最终地图保存分辨率 |
-| `visualization` | BA，`after` | `after` 显示最终对比；`live` 仅 BALM2 支持 |
+| `voxel` | BA，`2.0` | Uni-BA 平面关联的初始体素尺寸，米，不是最终地图保存分辨率 |
+| `graph_file` | BA，可选 | 与筛选后的帧编号对应的测量图 |
+| `algorithm_parameters` | BA，可选 | Uni-BA ROS 参数覆盖，如 `hba.final_global_ba` |
+| `visualization` | BA，`after` | `after` 显示最终对比；`live` 用于 balm 模式 |
 
-该统一入口目前没有透传独立 HBA 的三个采样 Launch 参数。
-单 Session、长序列 HBA 及其内存配置见 [HBA](../../BA/HBA/README.md#parameters)。
+通过 `algorithm_parameters` 可覆盖 Uni-BA 数值参数，测量图需对应筛选后的帧编号。
+单 Session、分层 HBA 及其内存配置见 [HBA](../../BA/Uni-BA/README.md#configuration)。
 对齐算法参数分别见 [SOLiD](../../Descriptor/SOLID/README.md#parameters)、
 [LAMM](../LAMM/README.md) 和 [Uni-Mapper](../uni-mapper/README.md)。更新算法参数见
 [ELitePP](../ELitePP/README.md)、[M-detector](../LAMM/M-detector/README.md#parameters) 和

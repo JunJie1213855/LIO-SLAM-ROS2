@@ -46,7 +46,7 @@ A mapping system must track the sensor, close loops, align repeated surveys, and
 1. **Online mapping and recording**: SuperLIO or SE(3)-LIO fuses LiDAR and IMU measurements; RPGO closes loops, optimizes the pose graph, and records Sessions.
 2. **Multi-session alignment**: SOLiD, LAMM, or Uni-Mapper brings separate surveys into a shared frame.
 3. **Dynamic-point removal and lifelong map updates**: ELitePP, M-detector, FreeDOM, and OpenLMM's HMM-MOS / ERASOR clean or update the map.
-4. **Geometric refinement**: HBA or BALM2 optimizes poses associated with stable observations and reconstructs the map.
+4. **Geometric refinement**: Uni-BA optimizes poses associated with stable observations and reconstructs the map.
 
 ![Layered architecture: runtime, data inputs, algorithms, Sessions, and applications](docs/workflow_en.svg)
 
@@ -58,7 +58,7 @@ Reference-map relocalization is also available independently: SuperLIO tracks lo
 - **Loop closure and graph optimization**: SC / SOLiD retrieval, KISS-Matcher and small_gicp registration, PCM3D or Huber robust handling, and incremental iSAM2 optimization.
 - **Reusable recordings**: local keyframe scans, both SC and SOLiD descriptors, timestamps, poses, and g2o graphs for comparing methods on the same data.
 - **Multi-session merging**: one `session_align` entry point for three alignment methods and standardized outputs.
-- **Map maintenance**: ELitePP and M-detector updates, FreeDOM free-space dynamic removal, HMM-MOS / ERASOR OpenLMM filters, and offline HBA / BALM2 refinement.
+- **Map maintenance**: ELitePP and M-detector updates, FreeDOM free-space dynamic removal, HMM-MOS / ERASOR OpenLMM filters, and offline Uni-BA refinement.
 - **Reference-map relocalization**: reference PCD plus a Session in the same frame, with candidate retrieval and registration acceptance checks.
 - **Interactive tools**: offline RPGO loop-recheck GUI, NCLT raw-data publisher, and Open3D / Iridescence / Rerun / RViz map viewers.
 - **Dataset configurations and examples**: Unitree L1, UrbanNav, NCLT, and Livox Avia; configure topics, per-point timing, and extrinsics for the actual input.
@@ -70,7 +70,7 @@ Reference-map relocalization is also available independently: SuperLIO tracks lo
 | OS / ROS | Ubuntu 22.04, ROS 2 Humble |
 | Build | C++ toolchain, CMake, colcon; Release and symlink-install by default |
 | Math and point clouds | Eigen, PCL, OpenCV, yaml-cpp, OpenMP |
-| Graph optimization / BA | GTSAM including unstable; Ceres for BALM2 |
+| Graph optimization / BA | GTSAM including unstable |
 | Registration | Bundled KISS-Matcher and small_gicp; KISS-Matcher also requires TBB, ROBIN, FLANN, and LZ4 |
 | Logging | glog, gflags |
 | Sensor interface | A built and sourced Livox ROS 2 driver environment |
@@ -91,7 +91,7 @@ Install ROS 2 and the required native libraries before building. See [shared dep
 | `src/Lifelong/FreeDOM/` | Free-space dynamic-point removal, online node, and offline Session processing |
 | `src/Lifelong/LAMM/` | Multi-session merging and dynamic-point cleaning |
 | `src/Lifelong/uni-mapper/` | OpenLMM / Uni-Mapper integration |
-| `src/BA/` | HBA and BALM2 |
+| `src/BA/` | Uni-BA |
 | `thirdparty/` | Shared registration dependencies |
 | `tools/` | NCLT publisher, offline RPGO GUI, and map viewers |
 | `tests/` | Workspace script and data-handoff regression tests |
@@ -436,7 +436,7 @@ For BA, point `update` to the **result manifest inside the selected output direc
 
 ### 4. LiDAR map bundle adjustment
 
-HBA and BALM2 refine map poses and point clouds. Create the task configuration:
+Uni-BA refines map poses and point clouds. Create the task configuration:
 
 ```bash
 RUN_DIR="$PWD/maps/LiLOC"
@@ -446,16 +446,16 @@ touch "$RUN_DIR/ba.yaml"
 Save the following as `$RUN_DIR/ba.yaml`. This example uses the M-detector output; change `update` to the chosen method's result manifest:
 
 ```yaml
-method: balm2
+method: balm
 update: updated_m_detector/update.yaml
-output_dir: ba_balm2
+output_dir: ba_uni_ba
 min_points: 1000
 stride: 1
 voxel: 2.0
 visualization: live
 ```
 
-Set `method: hba` to use HBA, with `visualization: after`; live visualization is supported only by BALM2.
+Set `method: hba` to use hierarchical Uni-BA with `visualization: after`; `balm` supports live previews.
 
 Run BA:
 
@@ -508,7 +508,7 @@ The detailed guides below are currently in Chinese; both README editions provide
 | Frontends, loops, and recording | [LIO / RPGO](docs/1.lio_loop_rpgo.md) |
 | Multi-session alignment | [Map merging](docs/2.map_merge.md) |
 | Dynamic-point removal and map updates | [SessionAlign update methods](src/Lifelong/SessionAlign/README.md#选择地图更新方法) |
-| Geometric map refinement | [HBA / BALM2](docs/4.lidar_mapba.md) |
+| Geometric map refinement | [Uni-BA](docs/4.lidar_mapba.md) |
 | Reference-map relocalization | [Run guide](docs/5.relocation.md) · [Mathematical notes](docs/relocation_math.md) |
 | Map and status visualization | [Viewer guide](docs/6.visualization.md) |
 | Package entry points and parameters | [Package index](docs/quickstart.md#功能包执行与参数索引) |
